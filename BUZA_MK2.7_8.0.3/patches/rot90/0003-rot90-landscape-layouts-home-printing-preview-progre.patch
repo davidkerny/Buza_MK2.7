@@ -1,0 +1,517 @@
+From 7e58d244733dc6fd7e6fdc2628f18ac2a75ffdf1 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 1 Dec 2026 00:19:09 +0100
+Subject: [PATCH 03/15] rot90: landscape layouts (home, printing, preview,
+ progress, error, liveZ, moveZ, crash, fw help, splash, welcome) + sim helpers
+
+---
+ CMakeLists.txt                     |  4 ++++
+ include/guiconfig/GuiDefaults.hpp  | 12 ++++++++++--
+ src/common/bsod_gui.cpp            |  2 +-
+ src/gui/ScreenPrintingModel.cpp    | 12 +++++++++++-
+ src/gui/dialogs/liveadjust_z.cpp   | 12 +++++++++++-
+ src/gui/dialogs/print_progress.cpp | 16 ++++++++++++++++
+ src/gui/gcode_description.cpp      | 13 +++++++++++--
+ src/gui/gcode_description.hpp      |  6 +++++-
+ src/gui/guimain.cpp                |  4 ++++
+ src/gui/screen_crash_recovery.cpp  | 10 +++++++++-
+ src/gui/screen_error.cpp           | 14 ++++++++++++++
+ src/gui/screen_help_fw_update.cpp  | 17 +++++++++++++++++
+ src/gui/screen_home.cpp            | 23 ++++++++++++++++++++---
+ src/gui/screen_move_z.hpp          | 12 +++++++++++-
+ src/gui/screen_printing.cpp        | 11 +++++++++++
+ src/gui/screen_splash.cpp          |  9 ++++++++-
+ src/guiapi/src/window_msgbox.cpp   | 21 +++++++++++++++++++++
+ 17 files changed, 184 insertions(+), 14 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f181008a..12ce64b3 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -47,6 +47,10 @@ option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignore
+ if(BUZA_ROT90_SWEMU)
+   add_compile_definitions(BUZA_ROT90_SWEMU=1)
+ endif()
++option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
++if(BUZA_SIM_SKIP_INIT)
++  add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
++endif()
+ 
+ include(ProjectOptions.cmake)
+ 
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 5d60f4bd..9d306a8b 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -40,7 +40,11 @@ struct GuiDefaults {
+     static constexpr auto HeaderTextFont { Font::special };
+     static constexpr size_t HeaderItemHeight { 16 };
+     static constexpr size_t HeaderHeight { HeaderItemHeight + HeaderPadding.top + HeaderPadding.bottom };
++#if BUZA_ROT90
++    static constexpr Rect16 PreviewThumbnailRect = { (ScreenWidth - 220) / 2, HeaderHeight + 12, 220, 124 }; // BUZA_ROT90: centered
++#else
+     static constexpr Rect16 PreviewThumbnailRect = { 10, HeaderHeight + 12, 220, 124 };
++#endif
+ 
+     static constexpr size_t SlicerProgressImgWidth { 240 }; // Cannot be changed without consulting slicer
+     static constexpr size_t OldSlicerProgressImgWidth { 200 }; // Cannot be changed, also supported progress img width
+@@ -51,10 +55,10 @@ struct GuiDefaults {
+     static constexpr size_t ProgressBarHeight { 10 };
+ 
+ #if BUZA_ROT90
+-    // TODO BUZA_ROT90: the slicer makes a 240x240 progress thumbnail; landscape has only 160 px -> layout TBD
++    // BUZA_ROT90: the slicer's 240x240 progress thumbnail fills the left part, texts go to the 80 px right column
+     static constexpr size_t ProgressThumbnailWidth { SlicerProgressImgWidth };
+     static constexpr size_t ProgressThumbnailHeight { SlicerProgressImgHeight };
+-    static constexpr Rect16 ProgressThumbnailRect = { (ScreenWidth - ProgressThumbnailWidth) / 2, 0, ProgressThumbnailWidth, ScreenHeight - ProgressTextHeight - ProgressBarHeight };
++    static constexpr Rect16 ProgressThumbnailRect = { 0, 0, ProgressThumbnailWidth, ProgressThumbnailHeight };
+ #else
+     static constexpr size_t ProgressThumbnailWidth { ScreenWidth };
+     static constexpr size_t ProgressThumbnailHeight { ScreenHeight - ProgressTextHeight - ProgressBarHeight };
+@@ -207,7 +211,11 @@ struct GuiDefaults {
+     static constexpr uint8_t DefaultCornerRadius = 8;
+ #if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+     static const constexpr Rect16 RedscreenTitleRect = Rect16(10, 24, GuiDefaults::ScreenWidth - 20, 20);
++#if BUZA_ROT90
++    static const constexpr Rect16 RedscreenDescriptionRect = Rect16(10, 50, 212, 128); // BUZA_ROT90: QR code on the right
++#else
+     static const constexpr Rect16 RedscreenDescriptionRect = Rect16(10, 50, GuiDefaults::ScreenWidth - 20, 130);
++#endif
+     static const constexpr Rect16 MMUNoticeTitleRect = Rect16(0, 0, 0, 0); // Not used on MINI
+     static const constexpr Rect16 MMUNoticeTextRect = Rect16(0, 0, 0, 0); // Not used on MINI
+ 
+diff --git a/src/common/bsod_gui.cpp b/src/common/bsod_gui.cpp
+index e37c3468..ad251cd7 100644
+--- a/src/common/bsod_gui.cpp
++++ b/src/common/bsod_gui.cpp
+@@ -241,7 +241,7 @@ static void fallback_bsod(const char *fmt, const char *file_name, int line_numbe
+     }
+ 
+     // Draw buffer
+-    render_text_align(Rect16(8, 10, 230, 290),
++    render_text_align(Rect16(8, 10, GuiDefaults::ScreenWidth - 10, GuiDefaults::ScreenHeight - 30), // BUZA_ROT90: was fixed 230x290 (portrait)
+         string_view_utf8::MakeRAM(fallback_bsod_text), Font::small, COLOR_NAVY, COLOR_WHITE,
+         { 0, 0, 0, 0 }, { Align_t::LeftTop(), is_multiline::yes });
+ 
+diff --git a/src/gui/ScreenPrintingModel.cpp b/src/gui/ScreenPrintingModel.cpp
+index 1b7711f2..57d81870 100644
+--- a/src/gui/ScreenPrintingModel.cpp
++++ b/src/gui/ScreenPrintingModel.cpp
+@@ -9,7 +9,11 @@
+ #include "window_icon.hpp"
+ namespace {
+ constexpr uint16_t btn_size = GuiDefaults::ButtonIconSize;
++#if BUZA_ROT90
++constexpr uint16_t btn_y_offset = 104; // BUZA_ROT90: buttons row above the footer (footer starts at 192)
++#else
+ constexpr uint16_t btn_y_offset = 185;
++#endif
+ constexpr uint16_t btn_text_spacing = 5;
+ constexpr uint16_t text_height = 17;
+ 
+@@ -26,9 +30,15 @@ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+     { img::disconnect_80x80, img::disconnect_80x80_focused, img::disconnect_80x80_disabled },
+     { img::set_ready_80x80, img::set_ready_80x80_focused, img::set_ready_80x80_disabled },
+ };
+-#elif HAS_MINI_DISPLAY()
++#elif HAS_MINI_DISPLAY() && BUZA_ROT90
++inline constexpr uint16_t btn_spacing = 40;
++inline constexpr uint16_t btn_padding = (320 - 3 * 64 - 2 * btn_spacing) / 2;
++#endif
++#if HAS_MINI_DISPLAY()
++    #if !BUZA_ROT90
+ inline constexpr uint16_t btn_padding = 8;
+ inline constexpr uint16_t btn_spacing = 16;
++    #endif
+ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+     { img::settings_64x64, img::settings_64x64_focused, img::settings_64x64_disabled },
+     { img::pause_64x64, img::pause_64x64_focused, img::pause_64x64_disabled },
+diff --git a/src/gui/dialogs/liveadjust_z.cpp b/src/gui/dialogs/liveadjust_z.cpp
+index 0e7eb019..0ebf7cce 100644
+--- a/src/gui/dialogs/liveadjust_z.cpp
++++ b/src/gui/dialogs/liveadjust_z.cpp
+@@ -174,9 +174,19 @@ void WindowLiveAdjustZ_withText::windowEvent(window_t *sender, GUI_event_t event
+ /*****************************************************************************/
+ // LiveAdjustZ
+ static constexpr const padding_ui8_t textPadding = { 10, 5, 0, 0 };
++#if BUZA_ROT90
++static constexpr const Rect16 nozzleRect = Rect16((GuiDefaults::ScreenWidth / 2) - 24, 120 - 35, 48, 48);
++#else
+ static constexpr const Rect16 nozzleRect = Rect16((GuiDefaults::ScreenWidth / 2) - 24, 120, 48, 48);
++#endif
+ 
+-#if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++// BUZA_ROT90 landscape: same drawing as portrait, shifted right by 40 and up by 35 px (text needs fewer lines)
++static constexpr const Rect16 textRect = Rect16(0, 28, GuiDefaults::ScreenWidth, 2 * 30);
++static constexpr const point_i16_t adjuster_pt = point_i16_t(75 + 40, 205 - 35);
++static constexpr const point_i16_t scale_pt = point_i16_t(45 + 40, 125 - 35);
++
++#elif HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+ static constexpr const Rect16 textRect = Rect16(0, 32, GuiDefaults::ScreenWidth, 4 * 30);
+ static constexpr const point_i16_t adjuster_pt = point_i16_t(75, 205);
+ static constexpr const point_i16_t scale_pt = point_i16_t(45, 125);
+diff --git a/src/gui/dialogs/print_progress.cpp b/src/gui/dialogs/print_progress.cpp
+index afa75075..dba789fe 100644
+--- a/src/gui/dialogs/print_progress.cpp
++++ b/src/gui/dialogs/print_progress.cpp
+@@ -90,7 +90,11 @@ PrintProgress::PrintProgress(window_t *parent)
+                              ,
+                              text_value_height),
+           is_multiline::no)
++#if BUZA_ROT90
++    , info_text(this, Rect16(text_left_side_offset, text_baseline_y + text_label_height, info_text_width, text_value_height), is_multiline::yes)
++#else
+     , info_text(this, Rect16(text_left_side_offset, text_baseline_y + text_label_height, info_text_width, text_value_height), is_multiline::no)
++#endif
+     , progress_bar(this, Rect16(Left(), GuiDefaults::ProgressThumbnailRect.Height(), Width(), GuiDefaults::ProgressBarHeight))
+     , progress_num(this, Rect16(Width() - progress_num_x_offset, progress_num_y_baseline, progress_num_width, progress_num_height))
+     , thumbnail(this, GuiDefaults::ProgressThumbnailRect, GuiDefaults::OldSlicerProgressImgWidth)
+@@ -117,6 +121,18 @@ PrintProgress::PrintProgress(window_t *parent)
+ 
+     progress_num.SetAlignment(Align_t::Center());
+     progress_num.set_font(progress_num_font);
++
++#if BUZA_ROT90
++    // BUZA_ROT90 landscape: thumbnail 240x240 on the left, right column (x 240..320) with %, time and bar
++    progress_num.SetRect(Rect16(242, 16, 76, 34));
++    estime_label.SetRect(Rect16(244, 70, 74, text_label_height));
++    estime_value.SetRect(Rect16(244, 70 + text_label_height + text_value_y_offset, 74, text_value_height));
++    estime_value.set_font(Font::normal);
++    info_text.SetRect(Rect16(244, 70, 74, 60));
++    info_text.set_font(Font::normal);
++    progress_bar.SetRect(Rect16(244, 150, 72, GuiDefaults::ProgressBarHeight));
++    more_icon.SetRect(Rect16(320 - 4 - icon_size_x, 200, icon_size_x, icon_size_y));
++#endif
+ }
+ 
+ void PrintProgress::init_gcode_info() {
+diff --git a/src/gui/gcode_description.cpp b/src/gui/gcode_description.cpp
+index 38be9c1a..ea3325b4 100644
+--- a/src/gui/gcode_description.cpp
++++ b/src/gui/gcode_description.cpp
+@@ -9,7 +9,9 @@ size_t description_line_t::title_width(const string_view_utf8 &title_str) {
+ }
+ 
+ size_t description_line_t::value_width(const string_view_utf8 &title_str) {
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++    return (SCREEN_WIDTH - PADDING * 2) / 2 - 8 - title_width(title_str) - 1; // BUZA_ROT90: half-width cell
++#elif HAS_MINI_DISPLAY()
+     return SCREEN_WIDTH - PADDING * 2 - title_width(title_str) - 1;
+ #endif
+ #if HAS_LARGE_DISPLAY()
+@@ -26,7 +28,14 @@ description_line_t::description_line_t(window_frame_t *frame)
+ }
+ 
+ void description_line_t::update(bool has_preview_thumbnail, size_t row, const string_view_utf8 &title_str, stdext::inplace_function<void(std::span<char> buffer)> make_value) {
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++    {
++        const int16_t cell_x = PADDING + (row % 2) * ((SCREEN_WIDTH - PADDING * 2) / 2 + 8);
++        const int16_t cell_w = (SCREEN_WIDTH - PADDING * 2) / 2 - 8;
++        title.SetRect(Rect16(cell_x, calculate_y(has_preview_thumbnail, row), title_width(title_str), LINE_HEIGHT));
++        value.SetRect(Rect16(cell_x + cell_w - value_width(title_str), calculate_y(has_preview_thumbnail, row), value_width(title_str), LINE_HEIGHT));
++    }
++#elif HAS_MINI_DISPLAY()
+     title.SetRect(Rect16(PADDING, calculate_y(has_preview_thumbnail, row), title_width(title_str), LINE_HEIGHT));
+     value.SetRect(Rect16(SCREEN_WIDTH - PADDING - value_width(title_str), calculate_y(has_preview_thumbnail, row), value_width(title_str), LINE_HEIGHT));
+ #endif
+diff --git a/src/gui/gcode_description.hpp b/src/gui/gcode_description.hpp
+index b967fa85..8d193af7 100644
+--- a/src/gui/gcode_description.hpp
++++ b/src/gui/gcode_description.hpp
+@@ -33,7 +33,11 @@ struct description_line_t {
+ private:
+     static constexpr size_t calculate_y(bool has_preview_thumbnail, size_t row) {
+         size_t y = 0;
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++        // BUZA_ROT90: 2x2 grid below the thumbnail (buttons start at 210)
++        y = has_preview_thumbnail ? GuiDefaults::PreviewThumbnailRect.Bottom() + 3 : TITLE_HEIGHT + 2 * PADDING;
++        return y + (row / 2) * (LINE_HEIGHT + 3);
++#elif HAS_MINI_DISPLAY()
+         y = TITLE_HEIGHT + 2 * PADDING;
+         if (has_preview_thumbnail) {
+             y += THUMBNAIL_HEIGHT + PADDING;
+diff --git a/src/gui/guimain.cpp b/src/gui/guimain.cpp
+index 8da125cb..7c73e27c 100644
+--- a/src/gui/guimain.cpp
++++ b/src/gui/guimain.cpp
+@@ -159,6 +159,10 @@ void init_screens() {
+     }
+ #endif
+ 
++#if BUZA_SIM_SKIP_INIT
++    // BUZA simulator-only build: skip first-run wizard/network/printer setup to reach the home screen
++    return;
++#endif
+     bool should_show_welcome_screen = false;
+ 
+ #if HAS_SELFTEST()
+diff --git a/src/gui/screen_crash_recovery.cpp b/src/gui/screen_crash_recovery.cpp
+index f810e389..28acf544 100644
+--- a/src/gui/screen_crash_recovery.cpp
++++ b/src/gui/screen_crash_recovery.cpp
+@@ -35,7 +35,15 @@
+ 
+ using namespace crash_recovery;
+ 
+-    #if HAS_MINI_DISPLAY()
++    #if HAS_MINI_DISPLAY() && BUZA_ROT90
++// BUZA_ROT90 landscape: wider text needs fewer lines, everything moved up and centered (+40 px)
++static constexpr size_t row_1 = 74; // icon
++static constexpr size_t row_3 = 170; // line
++static constexpr size_t col_0 = 50;
++static constexpr Rect16 icon_nozzle_rc { 137, row_1 - 5, 48, 48 };
++static constexpr Rect16 icon_nozzle_crash_rc { 137 - 26, row_1, 48, 48 };
++static constexpr size_t row_nok_shift = -31;
++    #elif HAS_MINI_DISPLAY()
+ static constexpr size_t row_1 = 109; // icon
+ static constexpr size_t row_3 = 205; // line
+ static constexpr size_t col_0 = 10;
+diff --git a/src/gui/screen_error.cpp b/src/gui/screen_error.cpp
+index 21a63032..8f8cdd17 100644
+--- a/src/gui/screen_error.cpp
++++ b/src/gui/screen_error.cpp
+@@ -18,6 +18,18 @@
+ using namespace crash_dump;
+ using namespace bsod_details;
+ 
++#if BUZA_ROT90
++// BUZA_ROT90 landscape 320x240: description left, QR right, info lines at the bottom
++static const constexpr Rect16 QR_rect = Rect16(228, 52, 82, 82);
++static const constexpr Rect16 link_rect = Rect16(10, 196, 210, 13);
++static const constexpr Rect16 printer_model_rect = Rect16(10, 211, 150, 13);
++static const constexpr Rect16 help_txt_rect = Rect16(10, 182, 210, 13);
++static const constexpr Rect16 title_line_rect = Rect16(10, 44, 300, 1);
++static const constexpr Rect16 fw_version_rect = Rect16(160, 211, 150, 13);
++static const constexpr Rect16 scan_me_rect = Rect16(228, 136, 82, 13);
++static const constexpr Rect16 debug_info_rect = Rect16(10, 225, 300, 13);
++static const constexpr Rect16 bsod_msg_rect = Rect16(10, GuiDefaults::RedscreenDescriptionRect.Top(), GuiDefaults::RedscreenDescriptionRect.Width(), 26);
++#else
+ static const constexpr Rect16 QR_rect = GuiDefaults::EnableDialogBigLayout ? Rect16(350, 85, 100, 100) : Rect16(150, 190, 80, 80);
+ static const constexpr Rect16 link_rect = GuiDefaults::EnableDialogBigLayout ? Rect16(30, 270, 200, 20) : Rect16(10, 225, 130, 13);
+ static const constexpr Rect16 printer_model_rect = GuiDefaults::EnableDialogBigLayout ? Rect16(210, 270, 240, 20) : Rect16(10, 267, 220, 13);
+@@ -28,6 +40,8 @@ static const constexpr Rect16 scan_me_rect = GuiDefaults::EnableDialogBigLayout
+ static const constexpr Rect16 debug_info_rect = GuiDefaults::EnableDialogBigLayout ? Rect16(30, 290, 420, 20) : Rect16(10, 285, 220, 13);
+ static const constexpr Rect16 bsod_msg_rect = GuiDefaults::EnableDialogBigLayout ? Rect16(30, GuiDefaults::RedscreenDescriptionRect.Top(), GuiDefaults::RedscreenDescriptionRect.Width(), 40) : Rect16(10, GuiDefaults::RedscreenDescriptionRect.Top(), GuiDefaults::RedscreenDescriptionRect.Width(), 26);
+ 
++#endif
++
+ static constexpr const char *const txt_error = N_("ERROR");
+ static constexpr const char *const txt_help = N_("More details at");
+ static constexpr const char *const txt_scanme = N_("Scan me");
+diff --git a/src/gui/screen_help_fw_update.cpp b/src/gui/screen_help_fw_update.cpp
+index 445b7293..ff3e17e7 100644
+--- a/src/gui/screen_help_fw_update.cpp
++++ b/src/gui/screen_help_fw_update.cpp
+@@ -28,6 +28,23 @@ static const constexpr Rect16 descr_rect = Rect16(col_0, row_0, col_0_w, descr_h
+ static const constexpr Rect16 QR_rect = Rect16(col_1, row_0, GuiDefaults::QRSize, GuiDefaults::QRSize);
+ static const constexpr Rect16 help_rect = Rect16(col_0, row_1, tot_w, height(Font::normal) * 4);
+ static constexpr const char *txt_descr = N_("Download and copy the firmware (.bbf) file to the USB flash drive. Insert the drive into the printer and turn it on or restart it. Confirm the installation of the new firmware.");
++#elif HAS_MINI_DISPLAY() && BUZA_ROT90
++// BUZA_ROT90 landscape: both descriptions left, QR right, help below, Back button at the bottom
++constexpr size_t col_0 = 10;
++constexpr size_t col_0_w = 190;
++constexpr size_t col_1 = 210;
++constexpr size_t col_1_w = GuiDefaults::QRSize;
++constexpr size_t tot_w = 300;
++
++constexpr size_t descr1_h = height(Font::special) * 3;
++constexpr size_t descr2_h = height(Font::special) * 5;
++constexpr size_t row_1 = row_0 + descr1_h + 4 + descr2_h + 2;
++static const constexpr Rect16 descr_rect = Rect16(col_0, row_0, col_0_w, descr1_h);
++static const constexpr Rect16 descr_rect2 = Rect16(col_0, row_0 + descr1_h + 4, col_0_w, descr2_h);
++static const constexpr Rect16 QR_rect = Rect16(col_1, row_0, GuiDefaults::QRSize, GuiDefaults::QRSize);
++static const constexpr Rect16 help_rect = Rect16(col_0, row_1, tot_w, height(Font::special) * 3);
++static constexpr const char *txt_descr = N_("Download the firmware (.bbf) file to the USB flash drive.");
++static constexpr const char *txt_descr2 = N_("Insert the drive into the printer and turn it on or restart it. Confirm the installation.");
+ #elif HAS_MINI_DISPLAY()
+ constexpr size_t col_0 = 10;
+ constexpr size_t col_0_w = 120;
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index b494f368..cd3fe286 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -92,7 +92,18 @@ constexpr size_t iconNonMMUId = 2;
+ constexpr size_t iconMMUId = 6;
+ constexpr size_t buttonFilamentIndex = 2;
+ 
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++// BUZA_ROT90 landscape 320x240: 2 rows x 3 buttons fill the body (header 24, footer from 192), logo does not fit
++constexpr size_t buttonsXSpacing = 36;
++constexpr size_t buttonTextWidth = 96;
++constexpr size_t buttonTextHeight = 13; // font_regular_7x13
++
++constexpr size_t buttonTopOffset = 27;
++constexpr size_t buttonTextTopOffset = buttonTopOffset + 64 + 1;
++constexpr size_t buttonRowPitch = 64 + 20;
++
++constexpr Rect16 logoRect = Rect16(0, 0, 0, 0);
++#elif HAS_MINI_DISPLAY()
+ constexpr size_t buttonsXSpacing = 15;
+ constexpr size_t buttonTextWidth = 80;
+ constexpr size_t buttonTextHeight = 13; // font_regular_7x13
+@@ -102,6 +113,9 @@ constexpr size_t buttonTextTopOffset = 155;
+ 
+ constexpr Rect16 logoRect = Rect16(41, 31, 158, 40);
+ #endif
++#if !(HAS_MINI_DISPLAY() && BUZA_ROT90)
++constexpr size_t buttonRowPitch = GuiDefaults::ButtonIconVerticalSpacing + GuiDefaults::ButtonIconSize;
++#endif
+ 
+ #if HAS_LARGE_DISPLAY()
+ constexpr size_t buttonsXSpacing = 40;
+@@ -119,7 +133,7 @@ constexpr size_t buttonsTextsLeftOffset = (GuiDefaults::ScreenWidth - 3 * button
+ static constexpr Rect16 buttonRect(size_t col, size_t row) {
+     return Rect16(
+         buttonsLeftOffset + (buttonsXSpacing + GuiDefaults::ButtonIconSize) * col,
+-        buttonTopOffset + (GuiDefaults::ButtonIconVerticalSpacing + GuiDefaults::ButtonIconSize) * row,
++        buttonTopOffset + buttonRowPitch * row,
+         GuiDefaults::ButtonIconSize,
+         GuiDefaults::ButtonIconSize);
+ }
+@@ -127,7 +141,7 @@ static constexpr Rect16 buttonRect(size_t col, size_t row) {
+ static constexpr Rect16 buttonTextRect(size_t col, size_t row) {
+     return Rect16(
+         buttonsTextsLeftOffset + (buttonsXSpacing + GuiDefaults::ButtonIconSize) * col,
+-        buttonTextTopOffset + (GuiDefaults::ButtonIconVerticalSpacing + GuiDefaults::ButtonIconSize) * row,
++        buttonTextTopOffset + buttonRowPitch * row,
+         buttonTextWidth,
+         buttonTextHeight);
+ }
+@@ -224,6 +238,9 @@ screen_home_data_t::screen_home_data_t()
+     // clang-format on
+ 
+     EnableLongHoldScreenAction();
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++    logo.Hide();
++#endif
+     window_frame_t::ClrMenuTimeoutClose();
+     window_frame_t::ClrOnSerialClose(); // don't close on Serial print
+ 
+diff --git a/src/gui/screen_move_z.hpp b/src/gui/screen_move_z.hpp
+index db6c8084..64f78424 100644
+--- a/src/gui/screen_move_z.hpp
++++ b/src/gui/screen_move_z.hpp
+@@ -45,7 +45,17 @@ private:
+     static constexpr Font font { GuiDefaults::FontBig };
+     static constexpr font_size_t font_size { resource_font_size(font) };
+ 
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++    // BUZA_ROT90 landscape: portrait layout centered (+40 px) and compressed vertically
++    static constexpr Rect16 infoText_rc { 0, 28, 320, 40 };
++    static constexpr Rect16 closeText_rc { 0, 68, 320, 40 };
++    static constexpr Rect16 icon_rc { 80 + 40, 118, 81, 55 };
++    static constexpr Rect16 rightText_rc { 160 + 47, 135, 70, 21 };
++    static constexpr Rect16 leftText_rc { 160 - 47 - 56, 135, 56, 21 };
++    static constexpr Rect16 text_rc { 40, 195, 114, 21 };
++    static constexpr Rect16 numb_rc { 40 + 126, 195, 114, 21 };
++    static constexpr Rect16 arrows_rc { 40 + 113, 195, 14, 21 };
++#elif HAS_MINI_DISPLAY()
+     static constexpr Rect16 infoText_rc { 0, 45, 240, 60 };
+     static constexpr Rect16 closeText_rc { 0, 90, 240, 60 };
+     static constexpr Rect16 icon_rc { 80, 154, 81, 55 };
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index c25770bd..5c9e804f 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -179,6 +179,16 @@ screen_printing_data_t::screen_printing_data_t()
+     , rotating_circles(this, rotating_circles_rect, std::to_underlying(CurrentlyShowing::_count))
+ #endif
+ #if HAS_MINI_DISPLAY()
++#if BUZA_ROT90
++    // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
++    , w_filename(this, Rect16(10, 25, 300, 22))
++    , w_progress(this, Rect16(10, 49, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
++    , w_progress_txt(this, Rect16(4, 66, 92, 30)) // font: Normal (11x18 px)
++    , w_time_label(this, Rect16(98, 63, 104, 18), is_multiline::no)
++    , w_time_value(this, Rect16(98, 81, 104, 20), is_multiline::no)
++    , w_etime_label(this, Rect16(206, 63, 112, 18), is_multiline::no)
++    , w_etime_value(this, Rect16(206, 81, 112, 20), is_multiline::yes)
++#else
+     , w_filename(this, Rect16(10, 33, 220, 29))
+     , w_progress(this, Rect16(10, 70, GuiDefaults::RectScreen.Width() - 2 * 10, 16))
+     , w_progress_txt(this, Rect16(10, 86, GuiDefaults::RectScreen.Width() - 2 * 10, 30)) // font: Normal (11x18 px)
+@@ -186,6 +196,7 @@ screen_printing_data_t::screen_printing_data_t()
+     , w_time_value(this, Rect16(10, 148, 101, 20), is_multiline::no)
+     , w_etime_label(this, Rect16(130, 128, 101, 20), is_multiline::no)
+     , w_etime_value(this, Rect16(120, 148, 111, 37), is_multiline::yes)
++#endif
+ #elif HAS_LARGE_DISPLAY()
+     , w_filename(this, Rect16(30, 38, 420, 24))
+     , w_progress(this, Rect16(30, 65, GuiDefaults::RectScreen.Width() - 2 * 30, 16))
+diff --git a/src/gui/screen_splash.cpp b/src/gui/screen_splash.cpp
+index 0d5172e0..637b1c16 100644
+--- a/src/gui/screen_splash.cpp
++++ b/src/gui/screen_splash.cpp
+@@ -18,7 +18,14 @@
+ #include <option/resources.h>
+ #include <version/version.hpp>
+ 
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && BUZA_ROT90
++    #define SPLASHSCREEN_PROGRESSBAR_X ((320 - 206) / 2) // BUZA_ROT90: centered on 320 px
++    #define SPLASHSCREEN_PROGRESSBAR_Y 148
++    #define SPLASHSCREEN_PROGRESSBAR_W 206
++    #define SPLASHSCREEN_PROGRESSBAR_H 12
++    #define SPLASHSCREEN_VERSION_Y     165
++
++#elif HAS_MINI_DISPLAY()
+     #define SPLASHSCREEN_PROGRESSBAR_X 16
+     #define SPLASHSCREEN_PROGRESSBAR_Y 148
+     #define SPLASHSCREEN_PROGRESSBAR_W 206
+diff --git a/src/guiapi/src/window_msgbox.cpp b/src/guiapi/src/window_msgbox.cpp
+index b35f1d6f..d67e96f3 100644
+--- a/src/guiapi/src/window_msgbox.cpp
++++ b/src/guiapi/src/window_msgbox.cpp
+@@ -216,11 +216,24 @@ MsgBoxIconPepaCentered::MsgBoxIconPepaCentered(Rect16 rect, const PhaseResponses
+     text.SetAlignment(Align_t::Center());
+ }
+ 
++#if BUZA_ROT90
++// BUZA_ROT90 (landscape 320x240): big icon on the left, text on the right, buttons at the bottom
++static constexpr int16_t buza_rot90_icon_w = 110;
++static constexpr int16_t buza_rot90_body_h = GuiDefaults::ScreenHeight - GuiDefaults::HeaderHeight - GuiDefaults::ButtonHeight;
++#endif
++
+ Rect16 MsgBoxIconPepaCentered::getTextRect() {
++#if BUZA_ROT90
++    return Rect16(buza_rot90_icon_w, GuiDefaults::HeaderHeight + 10, GuiDefaults::ScreenWidth - buza_rot90_icon_w - 6, buza_rot90_body_h - 20);
++#else
+     return Rect16(10, GuiDefaults::HeaderHeight + 147, GuiDefaults::ScreenWidth - 10, 23 * 4);
++#endif
+ }
+ 
+ Rect16 MsgBoxIconPepaCentered::getIconRect() {
++#if BUZA_ROT90
++    return Rect16(0, GuiDefaults::HeaderHeight, buza_rot90_icon_w, buza_rot90_body_h);
++#endif
+     return Rect16(0, GuiDefaults::HeaderHeight, GuiDefaults::ScreenWidth, 140);
+ }
+ 
+@@ -244,10 +257,18 @@ MsgBoxIconnedError::MsgBoxIconnedError(Rect16 rect, const PhaseResponses &resp,
+ MsgBoxIconnedWait::MsgBoxIconnedWait(Rect16 rect, const PhaseResponses &resp, size_t def_btn,
+     const string_view_utf8 &txt, is_multiline multiline)
+     : MsgBoxIconned(rect, resp, def_btn, txt, multiline, &img::hourglass0_26x39) {
++#if BUZA_ROT90
++    icon.SetRect(Rect16(0, GuiDefaults::HeaderHeight, buza_rot90_icon_w, buza_rot90_body_h));
++#else
+     icon.SetRect(Rect16(0, GuiDefaults::HeaderHeight, GuiDefaults::ScreenWidth, 140));
++#endif
+     icon.SetAlignment(Align_t::Center());
+ 
++#if BUZA_ROT90
++    text.SetRect(Rect16(buza_rot90_icon_w, GuiDefaults::HeaderHeight + 10, GuiDefaults::ScreenWidth - buza_rot90_icon_w - 6, buza_rot90_body_h - 20));
++#else
+     text.SetRect(Rect16(10, GuiDefaults::HeaderHeight + 147, GuiDefaults::ScreenWidth - 10, 23 * 4));
++#endif
+     text.SetAlignment(Align_t::Center());
+ }
+ 
+-- 
+2.56.0
+

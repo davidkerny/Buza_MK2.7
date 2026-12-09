@@ -1,0 +1,31 @@
+From 5092ab5aa38f018659d3169e8e24a794ecbc89a4 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 00:21:52 +0100
+Subject: [PATCH 10/15] rot90: accept Prusa's MADCTL readback set E0/F0/F8 (SWD
+ showed F0 -> reinit+redraw every 2 s)
+
+---
+ src/guiapi/src/st7789v.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index a14c7b5a..df9d98ae 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -468,6 +468,13 @@ uint8_t buza_learned[8];
+ uint8_t buza_learned_cnt = 0;
+ 
+ bool buza_known_good(uint8_t v) {
++    // Measured over SWD on the printer (diag build D): with MADCTL 0xA0 the panel reads back F0 / F8 / E8 -
++    // the same mostly-ones garbage Prusa accepts for portrait (E0/F0/F8). F0 was rejected (looked like a
++    // shifted reset value), so the screen was re-initialised + fully redrawn every ~2 s = the flicker.
++    // Accept exactly Prusa's set too -> detection is as strong as the original firmware.
++    if (v == 0xE0 || v == 0xF0 || v == 0xF8) {
++        return true;
++    }
+     for (int n = 0; n <= 4; ++n) {
+         if (v == buza_shifted(ST7789V_DEF_MADCTL, n)) {
+             return true;
+-- 
+2.56.0
+

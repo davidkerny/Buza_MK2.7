@@ -1,0 +1,26 @@
+From 389a29d5fe36c70235bf8f96ee6c2fb18b5f0d3e Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 1 Dec 2026 11:06:19 +0100
+Subject: [PATCH 04/15] rot90: MADCTL 0xA0 = knob on the right (0x60 put it on
+ the left, checked on printer)
+
+---
+ src/guiapi/src/st7789v.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index e03b9d52..45e99703 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -28,7 +28,7 @@
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+     // MV (row/column exchange) + one mirror = 90 deg. 0xA0 = MY|MV, 0x60 = MX|MV (the other direction)
+     #ifndef BUZA_ROT90_MADCTL
+-        #define BUZA_ROT90_MADCTL 0x60 // knob on the RIGHT (panel turned 90 deg CCW). Upside down? use 0xA0
++        #define BUZA_ROT90_MADCTL 0xA0 // knob on the RIGHT (verified on printer: 0x60 = knob on the LEFT)
+     #endif
+ constexpr static uint8_t ST7789V_DEF_MADCTL = BUZA_ROT90_MADCTL;
+ #else
+-- 
+2.56.0
+

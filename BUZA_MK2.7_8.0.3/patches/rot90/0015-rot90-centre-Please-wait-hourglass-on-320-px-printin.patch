@@ -1,0 +1,49 @@
+From 1040a859eeea94d0ee899790b09fe93f7a92b511 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Fri, 4 Dec 2026 10:36:02 +0100
+Subject: [PATCH 15/15] rot90: centre Please-wait hourglass on 320 px, printing
+ screen file name 312 px wide
+
+---
+ src/gui/screen_printing.cpp           | 2 +-
+ src/gui/standard_frame/frame_wait.cpp | 8 ++++++++
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 5c9e804f..7b11578f 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -181,7 +181,7 @@ screen_printing_data_t::screen_printing_data_t()
+ #if HAS_MINI_DISPLAY()
+ #if BUZA_ROT90
+     // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
+-    , w_filename(this, Rect16(10, 25, 300, 22))
++    , w_filename(this, Rect16(4, 25, 312, 22))
+     , w_progress(this, Rect16(10, 49, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+     , w_progress_txt(this, Rect16(4, 66, 92, 30)) // font: Normal (11x18 px)
+     , w_time_label(this, Rect16(98, 63, 104, 18), is_multiline::no)
+diff --git a/src/gui/standard_frame/frame_wait.cpp b/src/gui/standard_frame/frame_wait.cpp
+index 884af263..7751e7d3 100644
+--- a/src/gui/standard_frame/frame_wait.cpp
++++ b/src/gui/standard_frame/frame_wait.cpp
+@@ -1,9 +1,17 @@
+ #include "frame_wait.hpp"
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
+ 
+ namespace {
+ 
+ const constexpr int animation_y = 130; // animation anchor point on Y axis
++#if BUZA_ROT90
++// BUZA_ROT90: centre the 26 px hourglass on the 320 px wide frame (110 was the portrait 240 px value)
++const constexpr int animation_x = GuiDefaults::ScreenWidth / 2 - 13;
++#else
+ const constexpr int animation_x = GuiDefaults::EnableDialogBigLayout ? 220 : 110; // animation anchor point on X axis
++#endif
+ const constexpr int text_y_offset = GuiDefaults::EnableDialogBigLayout ? 30 : 10; // text point on y axis
+ const constexpr int second_text_y_offset = GuiDefaults::EnableDialogBigLayout ? 67 : 45; // text point on y axis
+ 
+-- 
+2.56.0
+

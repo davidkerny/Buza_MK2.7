@@ -1,0 +1,119 @@
+From f14400fb568ca0a3ed9d0c8599d057bacd2e54bd Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 1 Dec 2026 11:16:33 +0100
+Subject: [PATCH 06/15] rot90: MADCTL reset check learns readback after init;
+ optional NO_RESET_CHECK test build
+
+---
+ src/guiapi/src/st7789v.cpp | 77 ++++++++++++++++++++++++++++++++------
+ 1 file changed, 66 insertions(+), 11 deletions(-)
+
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index ee3ce8aa..be17d2c4 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -34,6 +34,9 @@ constexpr static uint8_t ST7789V_DEF_MADCTL = BUZA_ROT90_MADCTL;
+ #else
+ constexpr static uint8_t ST7789V_DEF_MADCTL = 0xC0; // memory data access control (mirror XY)
+ #endif
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++static void buza_rot90_learn_madctl();
++#endif
+ constexpr static uint8_t ST7789V_DEF_COLMOD = 0x05; // interface pixel format (5-6-5, hi-color)
+ 
+ struct st7789v_config_t {
+@@ -426,21 +429,70 @@ void st7789v_cmd_ramrd(uint8_t *pdata, uint16_t size) {
+     st7789v_rd(pdata, size);
+ }
+ 
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++// BUZA_ROT90: the MADCTL readback is unreliable (shifted by a few bits, 1s shifted in - Prusa's accepted values
++// 0xE0/0xF0/0xF8 are 0xC0 shifted by 1/2/3). The original check knew only 0xC0, so the rotated display was
++// re-initialised every 2 s (white flash). We accept our value shifted by 0..4 bits plus whatever we actually read
++// right after init (learned). A reset panel has MADCTL 0x00 -> reads 0x00/0x80/0xC0/0xE0/0xF0 -> never accepted.
++namespace {
++constexpr uint8_t buza_shifted(uint8_t v, int n) { return n == 0 ? v : static_cast<uint8_t>((v >> n) | (0xFF << (8 - n))); }
++constexpr bool buza_is_reset_value(uint8_t v) {
++    for (int n = 0; n <= 4; ++n) {
++        if (v == buza_shifted(0x00, n)) {
++            return true;
++        }
++    }
++    return v == 0xFF;
++}
++uint8_t buza_learned[8];
++uint8_t buza_learned_cnt = 0;
++
++bool buza_known_good(uint8_t v) {
++    for (int n = 0; n <= 4; ++n) {
++        if (v == buza_shifted(ST7789V_DEF_MADCTL, n)) {
++            return true;
++        }
++    }
++    for (uint8_t i = 0; i < buza_learned_cnt; ++i) {
++        if (buza_learned[i] == v) {
++            return true;
++        }
++    }
++    return false;
++}
++} // namespace
++
++static bool buza_rot90_madctl_changed(uint8_t v) {
++    #if BUZA_ROT90_NO_RESET_CHECK
++    // test build: never re-initialise the display (to find out if the flashing comes from this check)
++    (void)v;
++    return false;
++    #endif
++    if (buza_known_good(v)) {
++        return false;
++    }
++    return true;
++}
++
++static void buza_rot90_learn_madctl() {
++    buza_learned_cnt = 0;
++    for (int k = 0; k < 8; ++k) {
++        uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
++        st7789v_cmd_rd(CMD_MADCTLRD, pdata);
++        const uint8_t v = pdata[1];
++        if (buza_is_reset_value(v) || buza_known_good(v) || buza_learned_cnt >= std::size(buza_learned)) {
++            continue;
++        }
++        buza_learned[buza_learned_cnt++] = v;
++    }
++}
++#endif
++
+ bool st7789v_is_reset_required() {
+     uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
+     st7789v_cmd_rd(CMD_MADCTLRD, pdata);
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+-    // BUZA_ROT90: the MADCTL readback arrives shifted right by 1..3 bits with 1s shifted in (Prusa's accepted
+-    // values 0xE0/0xF0/0xF8 are exactly 0xC0 shifted by 1/2/3). The original check only knew 0xC0, so with the
+-    // rotated MADCTL the display was re-initialised every second (white flash). Same rule for our value:
+-    {
+-        constexpr auto shifted = [](uint8_t v, int n) { return static_cast<uint8_t>((v >> n) | (0xFF << (8 - n))); };
+-        constexpr uint8_t ok1 = shifted(ST7789V_DEF_MADCTL, 1), ok2 = shifted(ST7789V_DEF_MADCTL, 2), ok3 = shifted(ST7789V_DEF_MADCTL, 3);
+-        static_assert(shifted(0xC0, 1) == 0xE0 && shifted(0xC0, 2) == 0xF0 && shifted(0xC0, 3) == 0xF8, "matches Prusa's values");
+-        // a reset panel (MADCTL 0x00) reads 0x80/0xC0/0xE0 - must not be accepted
+-        static_assert(ok1 != 0x80 && ok1 != 0xC0 && ok1 != 0xE0 && ok2 != 0x80 && ok2 != 0xC0 && ok2 != 0xE0 && ok3 != 0x80 && ok3 != 0xC0 && ok3 != 0xE0);
+-        return pdata[1] != ok1 && pdata[1] != ok2 && pdata[1] != ok3;
+-    }
++    return buza_rot90_madctl_changed(pdata[1]);
+ #endif
+     if ((pdata[1] != 0xE0 && pdata[1] != 0xF0 && pdata[1] != 0xF8)) {
+         return true;
+@@ -475,6 +527,9 @@ void st7789v_init(void) {
+     st7789v_cmd_madctl(ST7789V_DEF_MADCTL); // memory data access control
+     st7789v_cmd_colmod(ST7789V_DEF_COLMOD); // interface pixel format
+     st7789v_cmd_dispon(); // display on
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++    buza_rot90_learn_madctl();
++#endif
+     st7789v_delay_ms(10); // 10ms wait
+ }
+ 
+-- 
+2.56.0
+

@@ -1,0 +1,55 @@
+From 91ed6ea46653eb86dd0030cf54e6155d729c5ea5 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 01:17:23 +0100
+Subject: [PATCH 14/15] rot90: Sensor Info - item names no longer cut (value
+ column 11 chars as in portrait, filament value without %7 padding)
+
+---
+ src/gui/MItem_tools.cpp                      |  6 ++++++
+ src/guiapi/src/WindowItemFormatableLabel.cpp | 11 ++++++++++-
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index 71609656..503138a8 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -570,8 +570,14 @@ void MI_INFO_FILAMENT_SENSOR::print_val(const std::span<char> &buffer) const {
+     static constexpr EnumArray<FilamentSensorState, const char *, 6> texts {
+         { FilamentSensorState::NotInitialized, "ninit / %ld" },
+         { FilamentSensorState::NotCalibrated, "ncal / %ld" }, // not calibrated would be too long
++#if BUZA_ROT90
++        // BUZA_ROT90: no %7 padding - the padded value was cut off in the 11-char value column
++        { FilamentSensorState::HasFilament, "INS / %ld" },
++        { FilamentSensorState::NoFilament, "NINS / %ld" },
++#else
+         { FilamentSensorState::HasFilament, " INS / %7ld" },
+         { FilamentSensorState::NoFilament, "NINS / %7ld" },
++#endif
+         { FilamentSensorState::NotConnected, "ncon / %ld" },
+         { FilamentSensorState::Disabled, "nena / %ld" },
+     };
+diff --git a/src/guiapi/src/WindowItemFormatableLabel.cpp b/src/guiapi/src/WindowItemFormatableLabel.cpp
+index 96472216..b732945a 100644
+--- a/src/guiapi/src/WindowItemFormatableLabel.cpp
++++ b/src/guiapi/src/WindowItemFormatableLabel.cpp
+@@ -1,7 +1,16 @@
+ #include <guiapi/include/WindowItemFormatableLabel.hpp>
+ 
++#if BUZA_ROT90
++// BUZA_ROT90: infoDefaultLen is 22 on the 320 px width (MAC address in WI_INFO_t), which made the value column
++// of these labels 198 px and cut the item names ("Filament Se..."). Their values are short (temps, "NINS / 1"),
++// so keep the portrait value width (11 chars = 99 px); the names then fit ("Filament Sensor", "MCU Temperature").
++static constexpr size_t buza_lambda_label_len = 11;
++#else
++static constexpr size_t buza_lambda_label_len = GuiDefaults::infoDefaultLen;
++#endif
++
+ WI_LAMBDA_LABEL_t::WI_LAMBDA_LABEL_t(const string_view_utf8 &label, const img::Resource *icon, is_enabled_t enabled, is_hidden_t hidden, const PrintFunction &printAs)
+-    : IWindowMenuItem(label, icon ? icon_width : GuiDefaults::infoDefaultLen * width(InfoFont), icon, enabled, hidden)
++    : IWindowMenuItem(label, icon ? icon_width : buza_lambda_label_len * width(InfoFont), icon, enabled, hidden)
+     , printAs(printAs) {}
+ 
+ WI_LAMBDA_LABEL_t::WI_LAMBDA_LABEL_t(const string_view_utf8 &label, const PrintFunction &printAs)
+-- 
+2.56.0
+

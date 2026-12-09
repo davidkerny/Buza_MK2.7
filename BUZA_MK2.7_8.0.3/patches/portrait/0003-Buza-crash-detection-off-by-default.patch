@@ -1,0 +1,27 @@
+From 76e0d860af257f4893f06734d277da2b721f2d46 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Mon, 30 Nov 2026 17:32:32 +0100
+Subject: [PATCH 3/9] Buza: crash detection off by default
+
+---
+ .../store_instances/config_store/defaults.hpp                  | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/persistent_stores/store_instances/config_store/defaults.hpp b/src/persistent_stores/store_instances/config_store/defaults.hpp
+index a7d8f649..0f4816c6 100644
+--- a/src/persistent_stores/store_instances/config_store/defaults.hpp
++++ b/src/persistent_stores/store_instances/config_store/defaults.hpp
+@@ -98,8 +98,9 @@ namespace defaults {
+     inline constexpr bool enable_metrics { false };
+ #endif
+ 
++    // BUZA MK2.7: crash detection off by default like MK3.5 (MINI stallguard tuning causes false crashes on MK3 frame)
+     inline constexpr bool crash_enabled {
+-#if (PRINTER_IS_PRUSA_MK4() || PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_iX() || PRINTER_IS_PRUSA_XL() || PRINTER_IS_PRUSA_COREONE())
++#if PRINTER_IS_PRUSA_MINI() || (PRINTER_IS_PRUSA_MK4() || PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_iX() || PRINTER_IS_PRUSA_XL() || PRINTER_IS_PRUSA_COREONE())
+         false
+ #else
+         true
+-- 
+2.56.0
+

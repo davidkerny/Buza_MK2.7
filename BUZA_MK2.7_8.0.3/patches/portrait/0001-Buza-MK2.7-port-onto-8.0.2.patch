@@ -1,0 +1,524 @@
+From 818b7f888c0ca42a0d960e00333056b1370b56d9 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Mon, 30 Nov 2026 15:06:09 +0100
+Subject: [PATCH 1/9] Buza MK2.7 port onto 8.0.2
+
+---
+ CMakeLists.txt                                |   7 +
+ include/marlin/Configuration_MINI.h           | 120 ++++++++++--------
+ include/marlin/Configuration_MINI_adv.h       |  42 +++---
+ .../feedrates/standard_feedrates_mini.cpp     |  11 +-
+ src/common/selftest/selftest_MINI.cpp         |   2 +-
+ src/common/tool/printer/tools_buddy.cpp       |   2 +-
+ .../standard_ramming_sequence_mini.cpp        |  14 +-
+ 7 files changed, 112 insertions(+), 86 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index efcd6f42..3bca70da 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -32,6 +32,13 @@ if(NOT CMAKE_CROSSCOMPILING)
+     add_link_options(--coverage)
+   endif()
+ endif()
++# BUZA MK2.7: X/Y motor full steps per revolution (200 = 1.8 deg, 400 = 0.9 deg); build with -DBUZA_XY_MOTOR_STEPS:STRING=400
++set(BUZA_XY_MOTOR_STEPS "200" CACHE STRING "Buza MK2.7 X/Y motor steps per revolution (200 or 400)")
++if(NOT BUZA_XY_MOTOR_STEPS MATCHES "^(200|400)$")
++  message(FATAL_ERROR "BUZA_XY_MOTOR_STEPS must be 200 or 400")
++endif()
++add_compile_definitions(BUZA_XY_MOTOR_STEPS=${BUZA_XY_MOTOR_STEPS})
++
+ include(ProjectOptions.cmake)
+ 
+ # link time optimizations to disable LTO run cmake with -DDISABLE_LTO
+diff --git a/include/marlin/Configuration_MINI.h b/include/marlin/Configuration_MINI.h
+index a80ea55c..08c39d58 100644
+--- a/include/marlin/Configuration_MINI.h
++++ b/include/marlin/Configuration_MINI.h
+@@ -171,8 +171,8 @@
+ // Thus all usage in the UI must be lowered by 10C to offer a valid temperature limit.
+ // Those 10C are a safety margin used throughout the whole Marlin code
+ // (without a proper #define though :( )
+-#define BED_MAXTEMP 110
+-#define BED_MAXTEMP_SAFETY_MARGIN 10
++#define BED_MAXTEMP 125  // BUZA
++#define BED_MAXTEMP_SAFETY_MARGIN 5  // BUZA
+ #define BOARD_MAXTEMP 120
+ 
+ //===========================================================================
+@@ -184,7 +184,7 @@
+ #define PIDTEMP
+ #define BANG_MAX 255 // Limits current to nozzle while in bang-bang mode; 255=full current
+ #define PID_MAX BANG_MAX // Limits current to nozzle while PID is active (see PID_FUNCTIONAL_RANGE below); 255=full current
+-#define PID_K1 0.97 // Derivative smoothing factor within any PID loop
++#define PID_K1 0.95  // BUZA
+ #if ENABLED(PIDTEMP)
+     //#define PID_EDIT_MENU         // Add PID editing to the "Advanced Settings" menu. (~700 bytes of PROGMEM)
+     //#define PID_DEBUG             // Sends debug data to the serial port.
+@@ -194,14 +194,14 @@
+ // is more than PID_FUNCTIONAL_RANGE then the PID will be shut off and the heater will be set to min/max.
+ 
+     // Prusa MINI
+-    #define DEFAULT_Kp 7.00
+-    #define DEFAULT_Ki 0.50
+-    #define DEFAULT_Kd 45.00
++    #define DEFAULT_Kp 14.00  // BUZA
++    #define DEFAULT_Ki 1.00  // BUZA
++    #define DEFAULT_Kd 100.00  // BUZA
+ 
+     #define STEADY_STATE_HOTEND // Enable support for STEADY_STATE_HOTEND (feed-forward thermal management)
+-    #define STEADY_STATE_HOTEND_LINEAR_COOLING_TERM 0.422f
+-    #define STEADY_STATE_HOTEND_QUADRATIC_COOLING_TERM 0.00027f
+-    #define STEADY_STATE_HOTEND_FAN_COOLING_TERM 4.0f
++    #define STEADY_STATE_HOTEND_LINEAR_COOLING_TERM 0.322f  // BUZA
++    #define STEADY_STATE_HOTEND_QUADRATIC_COOLING_TERM 0.0002f  // BUZA
++    #define STEADY_STATE_HOTEND_FAN_COOLING_TERM 9.24f  // BUZA
+     /**
+      * this adds an experimental additional term to the heating power, regulation constants are hard coded for PRUSA MINI printer
+      * there is no sense to enable it for any else printer
+@@ -239,9 +239,9 @@
+     //#define PID_BED_DEBUG // Sends debug data to the serial port.
+ 
+     //24V Prusa MINI bed
+-    #define DEFAULT_bedKp 120.00
+-    #define DEFAULT_bedKi 1.50
+-    #define DEFAULT_bedKd 600.00
++    #define DEFAULT_bedKp 126.13  // BUZA
++    #define DEFAULT_bedKi 4.30  // BUZA
++    #define DEFAULT_bedKd 924.76  // BUZA
+ 
+ // FIND YOUR OWN: "M303 E-1 C8 S90" to run autotune on the bed at 90 degreesC for 8 cycles.
+ #endif // PIDTEMPBED
+@@ -263,7 +263,7 @@
+  * Note: For Bowden Extruders make this large enough to allow load/unload.
+  */
+ #define PREVENT_LENGTHY_EXTRUDE
+-#define EXTRUDE_MAXLENGTH 1000
++#define EXTRUDE_MAXLENGTH 200  // BUZA
+ 
+ //===========================================================================
+ //======================== Thermal Runaway Protection =======================
+@@ -311,7 +311,7 @@
+ //! implemented only for Cartesian kinematics
+ #define MOVE_BACK_BEFORE_HOMING
+ #if ENABLED(MOVE_BACK_BEFORE_HOMING)
+-    #define MOVE_BACK_BEFORE_HOMING_DISTANCE 1.92f
++    #define MOVE_BACK_BEFORE_HOMING_DISTANCE 3.0f  // BUZA
+ #endif
+ 
+ // Specify here all the endstop connectors that are connected to any endstop or probe.
+@@ -408,13 +408,25 @@
+  * Override with M92
+  *                                      X, Y, Z, E0 [, E1[, E2[, E3[, E4[, E5]]]]]
+  */
+-#define DEFAULT_AXIS_STEPS_PER_UNIT_X 100
+-#define DEFAULT_AXIS_STEPS_PER_UNIT_Y 100
++// BUZA: varianta motoru X/Y. 200 = 1.8 deg (puvodni MK3), 400 = 0.9 deg. Nastavuje se z CMake (-DBUZA_XY_MOTOR_STEPS=400).
++// GT2 remen, 16T reminice (32 mm/ot), X/Y_MICROSTEPS 16 -> 200 krok -> 100 krok/mm, 400 krok -> 200 krok/mm.
++#ifndef BUZA_XY_MOTOR_STEPS
++    #define BUZA_XY_MOTOR_STEPS 200
++#endif
++#if BUZA_XY_MOTOR_STEPS == 200
++    #define BUZA_XY_STEPS_PER_MM 100
++#elif BUZA_XY_MOTOR_STEPS == 400
++    #define BUZA_XY_STEPS_PER_MM 200
++#else
++    #error "BUZA_XY_MOTOR_STEPS must be 200 or 400"
++#endif
++#define DEFAULT_AXIS_STEPS_PER_UNIT_X BUZA_XY_STEPS_PER_MM  // BUZA
++#define DEFAULT_AXIS_STEPS_PER_UNIT_Y BUZA_XY_STEPS_PER_MM  // BUZA
+ #define DEFAULT_AXIS_STEPS_PER_UNIT_Z 400
+ // Steps/mm at which the extruder feeds exactly the commanded length.
+ // MINI G-codes apply the "normalised flow" themselves (M221 S95), so the default is not reduced.
+-#define CALIBRATED_AXIS_STEPS_PER_UNIT_E0 325
+-#define DEFAULT_AXIS_STEPS_PER_UNIT_E0 325 //E0 280 295
++#define CALIBRATED_AXIS_STEPS_PER_UNIT_E0 133  // BUZA
++#define DEFAULT_AXIS_STEPS_PER_UNIT_E0 133  // BUZA
+ 
+ /**
+  * Default Max Feed Rate (mm/s)
+@@ -422,13 +434,13 @@
+  *                                      X, Y, Z, E0 [, E1[, E2[, E3[, E4[, E5]]]]]
+  */
+ #define DEFAULT_MAX_FEEDRATE \
+-    { 180, 180, 12, 80 }
++    { 200, 200, 40, 40 }  // BUZA: XY jako MK3.5
+ 
+ /// HW limits of feed rate
+ #define HWLIMIT_NORMAL_MAX_FEEDRATE \
+-    { 400, 400, 12, 80 }
++    { 400, 400, 40, 80 }  // BUZA
+ #define HWLIMIT_STEALTH_MAX_FEEDRATE \
+-    { 180, 180, 12, 80 }
++    { 180, 180, 40, 80 }  // BUZA
+ 
+ /**
+  * Default Max Acceleration (change/s) change = mm/s
+@@ -488,7 +500,7 @@
+     #define DEFAULT_ZJERK 2.0f
+ #endif
+ 
+-#define DEFAULT_EJERK 10 // May be used by Linear Advance
++#define DEFAULT_EJERK 4.5  // BUZA
+ 
+ /// HW limits of Jerk
+ #define HWLIMIT_NORMAL_JERK { 10, 10, 2, 10 }
+@@ -571,13 +583,13 @@
+  *    (0,0)
+  */
+ #define NOZZLE_TO_PROBE_OFFSET \
+-    { -29, -3, 0 }
++    { 23, 5, -0.4 }  // BUZA: SuperPINDA vpravo vzadu od trysky
+ 
+ // Certain types of probes need to stay away from edges
+-#define MIN_PROBE_EDGE 5
++#define MIN_PROBE_EDGE 10  // BUZA
+ 
+ // X and Y axis travel speed (mm/m) between probes
+-#define XY_PROBE_SPEED 5000
++#define XY_PROBE_SPEED 10000  // BUZA: 6.x problem pri 15000
+ 
+ // Feedrate (mm/m) for the first approach when double-probing (MULTIPLE_PROBING == 2)
+ #define Z_PROBE_SPEED_FAST HOMING_FEEDRATE_Z
+@@ -659,9 +671,9 @@
+ #define DISABLE_E false // For all extruders
+ 
+ // default values
+-#define DEFAULT_INVERT_X_DIR false
++#define DEFAULT_INVERT_X_DIR true  // BUZA
+ #define DEFAULT_INVERT_Y_DIR false
+-#define DEFAULT_INVERT_Z_DIR true
++#define DEFAULT_INVERT_Z_DIR false  // BUZA
+ #define DEFAULT_INVERT_E0_DIR true
+ 
+ #ifdef USE_PRUSA_EEPROM_AS_SOURCE_OF_DEFAULT_VALUES
+@@ -697,32 +709,32 @@
+ 
+ // Direction of endstops when homing; 1=MAX, -1=MIN
+ // :[-1,1]
+-#define X_HOME_DIR 1
++#define X_HOME_DIR -1  // BUZA
+ #define Y_HOME_DIR -1
+ #define Z_HOME_DIR -1
+ 
+ // @section machine
+ 
+ // The size of the print bed
+-#define X_BED_SIZE 180
+-#define Y_BED_SIZE 180
+-#define Z_SIZE 185
++#define X_BED_SIZE 248  // BUZA
++#define Y_BED_SIZE 212  // BUZA
++#define Z_SIZE 210  // BUZA
+ 
+ // Travel limits (mm) after homing, corresponding to endstop positions.
+-#define X_MIN_POS -2
+-#define Y_MIN_POS -3
++#define X_MIN_POS -1  // BUZA
++#define Y_MIN_POS -4  // BUZA
+ #define Z_MIN_POS 0
+ #define X_MAX_POS X_BED_SIZE
+ #define X_MIN_PRINT_POS X_MIN_POS
+ #define X_MAX_PRINT_POS X_MAX_POS
+ #define Y_MAX_POS Y_BED_SIZE
+ #ifdef USE_PRUSA_EEPROM_AS_SOURCE_OF_DEFAULT_VALUES
+-    #define DEFAULT_Z_MAX_POS 185
++    #define DEFAULT_Z_MAX_POS (Z_SIZE + 1)  // BUZA
+     #define Z_MIN_LEN_LIMIT 1
+     #define Z_MAX_LEN_LIMIT 10000
+     #define Z_MAX_POS (get_z_max_pos_mm())
+ #else
+-    #define Z_MAX_POS 185
++    #define Z_MAX_POS (Z_SIZE + 1)  // BUZA
+ #endif
+ 
+ /// How much space there is between the bed and the ceiling for Z = 0 on CoreXY printers
+@@ -733,13 +745,13 @@
+ // #define Z_CEILING_CLEARANCE 100
+ 
+ /// Distance between start of the axis to the position where ordinary movement is allowed
+-#define X_HOME_GAP 0
+-#define Y_HOME_GAP 0
++#define X_HOME_GAP 0.5f  // BUZA
++#define Y_HOME_GAP 0.5f  // BUZA
+ #define Z_HOME_GAP 0
+ 
+ /// Space after allowed end of axis where axis should end
+-#define X_END_GAP 10
+-#define Y_END_GAP 10
++#define X_END_GAP 5  // BUZA
++#define Y_END_GAP 5  // BUZA
+ #define Z_END_GAP 10
+ 
+ /**
+@@ -825,11 +837,11 @@
+ //#define MESH_EDIT_GFX_OVERLAY   // Display a graphics overlay while editing the mesh
+ 
+     #define GRID_BORDER 1 // border we are never gonna probe, only border of size 1 is currently supported
+-    #define GRID_MAJOR_STEP 1 // the offset between major points
+-    #define GRID_MAJOR_POINTS_X 4 // number of major probes on the X axis
+-    #define GRID_MAJOR_POINTS_Y 4 // number of major probes on the Y axis
+-    #define GRID_MAX_POINTS_X 6
+-    #define GRID_MAX_POINTS_Y 6
++    #define GRID_MAJOR_STEP 3  // BUZA
++    #define GRID_MAJOR_POINTS_X 7  // BUZA
++    #define GRID_MAJOR_POINTS_Y 7  // BUZA
++    #define GRID_MAX_POINTS_X 21  // BUZA
++    #define GRID_MAX_POINTS_Y 21  // BUZA
+     //#define GRID_MAX_POINTS_X (GRID_BORDER * 2 + GRID_MAJOR_POINTS_X + ((GRID_MAJOR_POINTS_X - 1) * (GRID_MAJOR_STEP - 1))) // full resolution of the grid (X axis)
+     //#define GRID_MAX_POINTS_Y (GRID_BORDER * 2 + GRID_MAJOR_POINTS_Y + ((GRID_MAJOR_POINTS_Y - 1) * (GRID_MAJOR_STEP - 1))) // full resolution of the grid (X axis)
+ 
+@@ -870,7 +882,7 @@
+ //#define BED_CENTER_AT_0_0
+ 
+ // Manually set the home position. Leave these undefined for automatic settings.
+-#define MANUAL_X_HOME_POS 180.4f
++// BUZA: MANUAL_X_HOME_POS odstraneno (X homuje na min, X_HOME_DIR -1)
+ //#define MANUAL_Y_HOME_POS 0
+ //#define MANUAL_Z_HOME_POS 0
+ 
+@@ -886,20 +898,20 @@
+ #define Z_SAFE_HOMING
+ 
+ #if ENABLED(Z_SAFE_HOMING)
+-    #define Z_SAFE_HOMING_X_POINT (147.4f) // X point for Z homing when homing all axes (G28).
+-    #define Z_SAFE_HOMING_Y_POINT (21.1f) // Y point for Z homing when homing all axes (G28).
++    #define Z_SAFE_HOMING_X_POINT (36.5f)  // BUZA
++    #define Z_SAFE_HOMING_Y_POINT (14.0f)  // BUZA
+ #endif
+ 
+ // Homing speeds (mm/m)
+-#define HOMING_FEEDRATE_XY (3000)
+-#define HOMING_FEEDRATE_Z (6 * 60)
+-#define HOMING_FEEDRATE_INVERTED_Z 30 // mm/s
++#define HOMING_FEEDRATE_XY (60 * 60)  // BUZA
++#define HOMING_FEEDRATE_Z (10 * 60)  // BUZA
++#define HOMING_FEEDRATE_INVERTED_Z 20  // BUZA: mm/s (v 8.x uz jsou jednotky mm/s); stejne jako NOZZLE_PARK_Z_FEEDRATE
+ 
+ // Validate that endstops are triggered on homing moves
+ //#define VALIDATE_HOMING_ENDSTOPS
+ 
+ // Set STALTHCHOP on XY before homing
+-#define XY_HOMING_STEALTCHCHOP
++// BUZA: XY_HOMING_STEALTCHCHOP vypnuto (jako v Buza 6.4.2)
+ 
+ // @section calibrate
+ 
+@@ -958,8 +970,8 @@
+     #define Y_AXIS_LOAD_POS    mapi::ParkingPosition::unchanged
+     #define Y_AXIS_UNLOAD_POS  mapi::ParkingPosition::unchanged
+     // homing to this pos makes PTFE tube last longer
+-    #define X_AXIS_LOAD_POS  ((X_MAX_POS) / 4.0f)
+-    #define X_AXIS_UNLOAD_POS  ((X_MAX_POS) / 4.0f)
++    #define X_AXIS_LOAD_POS mapi::ParkingPosition::unchanged  // BUZA
++    #define X_AXIS_UNLOAD_POS mapi::ParkingPosition::unchanged  // BUZA
+     // Specify a park position as { X, Y, Z }
+ 
+     #define X_NOZZLE_PARK_POINT (X_MAX_POS - 10.0f)
+@@ -984,7 +996,7 @@
+ 
+     #define NOZZLE_PARK_XY_FEEDRATE 100 // (mm/s) X and Y axes feedrate (also used for delta Z axis)
+     #define NOZZLE_UNPARK_XY_FEEDRATE 30 // (mm/s) X and Y axes feedrate for unparking after m600
+-    #define NOZZLE_PARK_Z_FEEDRATE 5 // (mm/s) Z axis feedrate (not used for delta printers)
++    #define NOZZLE_PARK_Z_FEEDRATE 20  // BUZA
+ 
+     /**
+      * Park the nozzle after print is finished
+diff --git a/include/marlin/Configuration_MINI_adv.h b/include/marlin/Configuration_MINI_adv.h
+index e12ff89b..0c87afab 100644
+--- a/include/marlin/Configuration_MINI_adv.h
++++ b/include/marlin/Configuration_MINI_adv.h
+@@ -62,14 +62,14 @@
+  * THERMAL_PROTECTION_HYSTERESIS and/or THERMAL_PROTECTION_PERIOD
+  */
+ #if ENABLED(THERMAL_PROTECTION_HOTENDS)
+-    #define THERMAL_PROTECTION_PERIOD 20        // Seconds
+-    #define THERMAL_PROTECTION_HYSTERESIS 6 //4     // Degrees Celsius
++    #define THERMAL_PROTECTION_PERIOD 60  // BUZA
++    #define THERMAL_PROTECTION_HYSTERESIS 12  // BUZA
+     #if ENABLED(MODEL_DETECT_STUCK_THERMISTOR)
+         /**
+          * Do not allow hotend PWM value to be THERMAL_PROTECTION_MODEL_DISCREPANCY
+          * above PWM expected by the model for more than THERMAL_PROTECTION_MODEL_PERIOD seconds
+          */
+-        #define THERMAL_PROTECTION_MODEL_PERIOD 40
++        #define THERMAL_PROTECTION_MODEL_PERIOD 60  // BUZA
+         /**
+          * 26.6% of PWM max.
+          * 14% is needed to cover minimum heater power at minimum supply voltage.
+@@ -100,8 +100,8 @@
+  * Thermal Protection parameters for the bed are just as above for hotends.
+  */
+ #if ENABLED(THERMAL_PROTECTION_BED)
+-    #define THERMAL_PROTECTION_BED_PERIOD 45 // Seconds
+-    #define THERMAL_PROTECTION_BED_HYSTERESIS 25 // Degrees Celsius
++    #define THERMAL_PROTECTION_BED_PERIOD 60  // BUZA
++    #define THERMAL_PROTECTION_BED_HYSTERESIS 10  // BUZA
+ 
+     /**
+    * As described above, except for the bed (M140/M190/M303).
+@@ -141,7 +141,7 @@
+  * the fan will turn on when any selected extruder is above the threshold.
+  */
+ #define HAS_HOTEND_AUTO_FAN
+-#define EXTRUDER_AUTO_FAN_TEMPERATURE 45
++#define EXTRUDER_AUTO_FAN_TEMPERATURE 50  // BUZA
+ 
+ /**
+  * M355 Case Light on-off / brightness
+@@ -192,7 +192,7 @@
+ #define Y_HOME_BUMP_MM 0
+ #define Z_HOME_BUMP_MM 2
+ #define HOMING_BUMP_DIVISOR \
+-    { 1, 1, 4 } // Re-Bump Speed Divisor (Divides the Homing Feedrate)
++    { 2, 2, 4 } // Re-Bump Speed Divisor (Divides the Homing Feedrate)  // BUZA
+ #define HOMING_BUMP_DIVISOR_MAX HOMING_BUMP_DIVISOR
+ #define HOMING_BUMP_DIVISOR_MIN HOMING_BUMP_DIVISOR
+ //#define QUICK_HOME                     // If homing includes X and Y, do a diagonal move initially
+@@ -254,7 +254,7 @@
+ // @section lcd
+ 
+ #define MANUAL_FEEDRATE \
+-    { 50 * 60, 50 * 60, 6 * 60, 3 * 60 } // Feedrates for manual moves along X, Y, Z, E from panel
++    { 50 * 60, 50 * 60, 12 * 60, 4 * 60 } // Feedrates for manual moves along X, Y, Z, E from panel  // BUZA
+ 
+ // @section extras
+ 
+@@ -412,10 +412,10 @@
+ 
+ #if ENABLED(AUTO_BED_LEVELING_UBL)
+ // Override the mesh area if the automatic (max) area is too large
+-#define MESH_MIN_X (-41)
+-#define MESH_MIN_Y (-48)
+-#define MESH_MAX_X (X_BED_SIZE + 15)
+-#define MESH_MAX_Y (Y_BED_SIZE + 46)
++#define MESH_MIN_X 0  // BUZA
++#define MESH_MIN_Y 0  // BUZA
++#define MESH_MAX_X X_BED_SIZE  // BUZA
++#define MESH_MAX_Y Y_BED_SIZE  // BUZA
+ #endif
+ 
+ 
+@@ -592,24 +592,24 @@
+ #if HAS_PAUSE()
+     #define PARK_PAUSE_PRIME_LENGTH 4 // (mm) Length of a priming "poop".
+ 
+-    #define STANDARD_RETRACT_LENGTH 8 // (mm) Initial retract.
++    #define STANDARD_RETRACT_LENGTH 1  // BUZA: jako Buza 6.4.2 (PAUSE_PARK_RETRACT_LENGTH 1)
+ // This retract is done immediately, before parking the nozzle.
+ 
+-    #define FILAMENT_CHANGE_UNLOAD_ACCEL 1250 // (mm/s^2) Lower acceleration may allow a faster feedrate.
+-    #define FILAMENT_CHANGE_UNLOAD_LENGTH 400 // (mm) The length of filament for a complete unload.
++    #define FILAMENT_CHANGE_UNLOAD_ACCEL 600  // BUZA
++    #define FILAMENT_CHANGE_UNLOAD_LENGTH 105  // BUZA: direct drive
+ //   For Bowden, the full length of the tube and nozzle.
+ //   For direct drive, the full length of the nozzle.
+ //   Set to 0 for manual unloading.
+ 
+-    #define FILAMENT_CHANGE_SLOW_LOAD_LENGTH 40 // (mm) Slow length, to allow time to insert material.
++    #define FILAMENT_CHANGE_SLOW_LOAD_LENGTH 30  // BUZA
+ // 0 to disable start loading and skip to fast load only
+ 
+-    #define FILAMENT_CHANGE_FAST_LOAD_ACCEL 625 // (mm/s^2) Lower acceleration may allow a faster feedrate.
+-    #define FILAMENT_CHANGE_FAST_LOAD_LENGTH 320 // (mm) Load length of filament, from extruder gear to nozzle.
++    #define FILAMENT_CHANGE_FAST_LOAD_ACCEL 100  // BUZA
++    #define FILAMENT_CHANGE_FAST_LOAD_LENGTH 50  // BUZA
+ //   For Bowden, the full length of the tube and nozzle.
+ //   For direct drive, the full length of the nozzle.
+ 
+-    #define ADVANCED_PAUSE_PURGE_LENGTH 50 // (mm) Length to extrude after loading.
++    #define ADVANCED_PAUSE_PURGE_LENGTH 21  // BUZA
+ #endif
+ 
+ // @section tmc
+@@ -726,8 +726,8 @@
+     #endif
+ 
+     #if AXIS_IS_TMC(Z)
+-        #define Z_CURRENT 350 //530//650
+-        #define Z_MICROSTEPS 8 //16
++        #define Z_CURRENT 450 //530//650  // BUZA: 2 motory MK3 paralelne
++        #define Z_MICROSTEPS 16 //16  // BUZA: MK3 Z (TR8x8) = 400 krok/mm pri 16 µkrok
+         #define Z_RSENSE 0.22f
+     #endif
+ 
+diff --git a/src/common/mapi/feedrates/standard_feedrates_mini.cpp b/src/common/mapi/feedrates/standard_feedrates_mini.cpp
+index 9af03ae7..67212000 100644
+--- a/src/common/mapi/feedrates/standard_feedrates_mini.cpp
++++ b/src/common/mapi/feedrates/standard_feedrates_mini.cpp
+@@ -8,14 +8,15 @@ using namespace buddy::standard_feedrates;
+ namespace {
+ /// @brief  (mm/s) Extruder feedrates for standard situations
+ static constexpr EnumArray<Extruder, feedRate_t, Extruder::_count> base_e_feedrate {
++    // BUZA MK2.7: direct-drive extruder on an MK3 frame -> MK3.5 values (MINI defaults are for a Bowden)
+     { Extruder::pause_prime, 10.0f },
+-    { Extruder::retract, 66.0f },
++    { Extruder::retract, 40.0f },
+     { Extruder::deretract, 18.0f },
+-    { Extruder::filament_unload, 80.0f },
+-    { Extruder::filament_slow_load, 10.0f },
+-    { Extruder::filament_fast_load, 80.0f },
++    { Extruder::filament_unload, 27.0f },
++    { Extruder::filament_slow_load, 5.4f },
++    { Extruder::filament_fast_load, 18.0f },
+     { Extruder::filament_assisted, 3.0f },
+-    { Extruder::advanced_pause_purge, 3.0f },
++    { Extruder::advanced_pause_purge, 2.7f },
+ };
+ } // namespace
+ 
+diff --git a/src/common/selftest/selftest_MINI.cpp b/src/common/selftest/selftest_MINI.cpp
+index 3bdec254..e12d30c9 100644
+--- a/src/common/selftest/selftest_MINI.cpp
++++ b/src/common/selftest/selftest_MINI.cpp
+@@ -59,7 +59,7 @@ const AxisConfig_t selftest::Config_XAxis = {
+     .length_max = X_MAX_LENGTH + X_END_GAP,
+     .axis = X_AXIS,
+     .steps = xy_fr_table_size * 2,
+-    .movement_dir = -1,
++    .movement_dir = -X_HOME_DIR, // BUZA MK2.7: X homes to min (X_HOME_DIR -1) like MK3.5, MINI homes to max
+     .park = false,
+     .park_pos = 0,
+ };
+diff --git a/src/common/tool/printer/tools_buddy.cpp b/src/common/tool/printer/tools_buddy.cpp
+index 50a0f9ce..d04504b6 100644
+--- a/src/common/tool/printer/tools_buddy.cpp
++++ b/src/common/tool/printer/tools_buddy.cpp
+@@ -8,7 +8,7 @@ PhysicalTool &PhysicalTool::for_index(PhysicalToolIndex) {
+     static constexpr LocalHotend::Config hotend_config {
+         .base_config {
+             .min_nozzle_temp = 10,
+-            .max_nozzle_temp = 295,
++            .max_nozzle_temp = 305, // BUZA MK2.7 (was HEATER_0_MAXTEMP 305)
+         },
+         .nozzle_temp_table = TT_NAME(THERMISTOR_HEATER_0),
+         .nozzle_heater_marlin_pin = MARLIN_PIN(HEAT0),
+diff --git a/src/feature/ramming/standard_ramming_sequence_mini.cpp b/src/feature/ramming/standard_ramming_sequence_mini.cpp
+index 8d750fa7..d9ee8a2e 100644
+--- a/src/feature/ramming/standard_ramming_sequence_mini.cpp
++++ b/src/feature/ramming/standard_ramming_sequence_mini.cpp
+@@ -9,11 +9,17 @@ const RammingSequence &buddy::standard_ramming_sequence(StandardRammingSequence
+ 
+     case StandardRammingSequence::runout:
+     case StandardRammingSequence::unload: {
++        // BUZA MK2.7: custom direct-drive ramming (same as Buza 6.4.2 FILAMENT_UNLOAD_RAMMING_SEQUENCE)
+         static constexpr RammingSequenceArray seq({
+-            { 20, 1500 },
+-            { -50, 2700 },
+-            { -5, 50 },
+-            { -50, 1500 },
++            { 1, 100 },
++            { 1, 300 },
++            { 3, 800 },
++            { 2, 1200 },
++            { 2, 2200 },
++            { 2, 2600 },
++            { -2, 2200 },
++            { -20, 3000 },
++            { -30, 4000 },
+         });
+         return seq;
+     }
+-- 
+2.56.0
+

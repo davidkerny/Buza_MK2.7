@@ -1,0 +1,31 @@
+From a2a2717742f60d2dc0092d5118958cae466ec577 Mon Sep 17 00:00:00 2001
+From: Buza <buza@local>
+Date: Tue, 8 Dec 2026 16:17:51 +0100
+Subject: [PATCH 9/9] Buza: accept MK3.5/MK3.5S G-codes as compatible (printer
+ stays MINI for Connect)
+
+---
+ src/common/printer_model.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/common/printer_model.cpp b/src/common/printer_model.cpp
+index 36887884..e48c70f2 100644
+--- a/src/common/printer_model.cpp
++++ b/src/common/printer_model.cpp
+@@ -147,6 +147,13 @@ constexpr PrinterGCodeCompatibilityReport gcode_compatibility_report_constexpr(c
+         return result;
+     }
+ 
++    // BUZA MK2.7: MK3 frame on a MINI board. Stays a MINI for Prusa Connect, but MK3.5/MK3.5S G-codes are
++    // accepted as fully compatible (same frame, same kinematics). Thumbnails: add the MINI sizes in the slicer.
++    if (fw_printer.compatibility_group == CompatGroup::mini && gcode_printer.compatibility_group == CompatGroup::mk3_5) {
++        result.is_compatible = true;
++        return result;
++    }
++
+     // Recursively calls gcode_compatibility_report. is_compatible ends up being true if there is an upgrade path
+     const auto upgrade_from = [&](PrinterModel model) {
+         result = gcode_compatibility_report_constexpr(PrinterModelInfo::get_constexpr(model), gcode_printer);
+-- 
+2.56.0
+

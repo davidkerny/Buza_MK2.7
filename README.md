@@ -14,6 +14,19 @@ An upgrade project enabling you to run Prusa MINI's Buddy board control electron
 
 ---
 
+## 💾 Firmware 8.0.3 (newest)
+
+Folder [`BUZA_MK2.7_8.0.3/`](BUZA_MK2.7_8.0.3/) – based on official Prusa-Firmware-Buddy v8.0.3 for MINI:
+
+* `BUZA_MK27_8.0.3_buza<N>-200/400.bbf` – standard (portrait) display, 200/400-step X/Y motors
+* `BUZA_MK27_8.0.3_buzaR<N>-200/400.bbf` – experimental landscape (ROT90) display
+* `Configuration_MINI.h`, `Configuration_MINI_adv.h` – MK2.7 config
+* [`patches/portrait/`](BUZA_MK2.7_8.0.3/patches/portrait/) – all changes against clean Prusa v8.0.3 as `git am` patches
+* [`patches/rot90/`](BUZA_MK2.7_8.0.3/patches/rot90/) – landscape display, applied on top of portrait
+* Build steps in [`BUZA_MK2.7_8.0.3/README.md`](BUZA_MK2.7_8.0.3/README.md)
+
+---
+
 ## ⚙️ Slicer Presets Details
 
 * **PrusaSlicer profiles and settings:** Download and import the Config Bundle via `File > Import > Import Config Bundle`.

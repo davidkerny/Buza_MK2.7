@@ -1,0 +1,77 @@
+From 604ee228b2fd03e5d9c127b3ce358467771b3791 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 00:09:37 +0100
+Subject: [PATCH 09/15] rot90: SWD diagnostics for display reset check
+ (buza_lcd_dbg counters)
+
+---
+ src/guiapi/src/st7789v.cpp | 39 +++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index 525995dd..a14c7b5a 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -429,6 +429,26 @@ void st7789v_cmd_ramrd(uint8_t *pdata, uint16_t size) {
+     st7789v_rd(pdata, size);
+ }
+ 
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++// BUZA_ROT90 diagnostics, read over SWD (symbol buza_lcd_dbg). Only counters, no behaviour change.
++extern "C" {
++struct BuzaLcdDbg {
++    uint32_t magic; // 0xB0A5D15B
++    uint32_t checks; // st7789v_is_reset_required calls
++    uint32_t flagged; // checks that returned true (-> soft reinit + redraw)
++    uint32_t inits; // st7789v_init calls (hardware reset)
++    uint32_t ring_idx;
++    uint8_t ring[64]; // last MADCTL readbacks (pdata[1])
++    uint8_t ring_raw0[64]; // pdata[0] for the same reads
++    uint32_t flag_tick[16]; // ticks of the last flagged checks
++    uint8_t flag_val[16];
++    uint8_t learned[8];
++    uint32_t learned_cnt;
++};
++__attribute__((used)) BuzaLcdDbg buza_lcd_dbg = { .magic = 0xB0A5D15B };
++}
++#endif
++
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+ // BUZA_ROT90: the MADCTL readback is unreliable (shifted by a few bits, 1s shifted in - Prusa's accepted values
+ // 0xE0/0xF0/0xF8 are 0xC0 shifted by 1/2/3). The original check knew only 0xC0, so the rotated display was
+@@ -505,7 +525,19 @@ bool st7789v_is_reset_required() {
+     uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
+     st7789v_cmd_rd(CMD_MADCTLRD, pdata);
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+-    return buza_rot90_madctl_changed(pdata[1]);
++    {
++        const uint32_t i = buza_lcd_dbg.ring_idx++ % 64;
++        buza_lcd_dbg.ring[i] = pdata[1];
++        buza_lcd_dbg.ring_raw0[i] = pdata[0];
++        buza_lcd_dbg.checks++;
++        const bool changed = buza_rot90_madctl_changed(pdata[1]);
++        if (changed) {
++            const uint32_t k = buza_lcd_dbg.flagged++ % 16;
++            buza_lcd_dbg.flag_tick[k] = HAL_GetTick();
++            buza_lcd_dbg.flag_val[k] = pdata[1];
++        }
++        return changed;
++    }
+ #endif
+     if ((pdata[1] != 0xE0 && pdata[1] != 0xF0 && pdata[1] != 0xF8)) {
+         return true;
+@@ -542,6 +574,11 @@ void st7789v_init(void) {
+     st7789v_cmd_dispon(); // display on
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+     buza_rot90_learn_madctl();
++    buza_lcd_dbg.inits++;
++    buza_lcd_dbg.learned_cnt = buza_learned_cnt;
++    for (int k = 0; k < 8; ++k) {
++        buza_lcd_dbg.learned[k] = buza_learned[k];
++    }
+ #endif
+     st7789v_delay_ms(10); // 10ms wait
+ }
+-- 
+2.56.0
+

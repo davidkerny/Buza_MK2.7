@@ -1,0 +1,67 @@
+From 64c89d26075cc99c189cc6838d8f8032c72a7c55 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 00:42:25 +0100
+Subject: [PATCH 12/15] rot90: text input keyboard uses the landscape 6x3
+ layout (4x5 rows were 24 px, the 44x33 icons overflowed)
+
+---
+ src/gui/dialogs/dialog_text_input_layout.hpp         | 7 ++++++-
+ src/gui/dialogs/dialog_text_input_layout.in.cpp      | 2 +-
+ src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp | 6 ++++++
+ 3 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/dialogs/dialog_text_input_layout.hpp b/src/gui/dialogs/dialog_text_input_layout.hpp
+index f8540d6b..5d3de46b 100644
+--- a/src/gui/dialogs/dialog_text_input_layout.hpp
++++ b/src/gui/dialogs/dialog_text_input_layout.hpp
+@@ -2,9 +2,14 @@
+ 
+ #include <guiconfig/guiconfig.h>
+ 
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
++
+ namespace dialog_text_input {
+ 
+-#if HAS_LARGE_DISPLAY() // Mk4, XL, ...
++// BUZA_ROT90: landscape MINI (320x240) uses the landscape 6x3 keyboard; 4x5 rows were too low for the icons
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90 // Mk4, XL, ...
+ static constexpr int button_cols = 6;
+ static constexpr int button_rows = 3;
+ 
+diff --git a/src/gui/dialogs/dialog_text_input_layout.in.cpp b/src/gui/dialogs/dialog_text_input_layout.in.cpp
+index ce5c6a31..9cf8af95 100644
+--- a/src/gui/dialogs/dialog_text_input_layout.in.cpp
++++ b/src/gui/dialogs/dialog_text_input_layout.in.cpp
+@@ -88,7 +88,7 @@ constexpr ButtonsLayout to_uppercase_layout(ButtonsLayout layout) {
+ 
+ } // namespace dialog_text_input
+ 
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+     #include "dialog_text_input_layout_xlcd.in.cpp"
+ #else
+     #include "dialog_text_input_layout_mini.in.cpp"
+diff --git a/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp b/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp
+index 6ed55d57..52b4c0e4 100644
+--- a/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp
++++ b/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp
+@@ -6,8 +6,14 @@
+ 
+ namespace dialog_text_input {
+ 
++#if BUZA_ROT90 && !HAS_LARGE_DISPLAY()
++// BUZA_ROT90: MINI 320x240 -> 6 buttons per row need the MINI spacing to fit the 44x33 icons
++constexpr int16_t button_padding = 2;
++constexpr int16_t buttons_rect_margin = 4;
++#else
+ constexpr int16_t button_padding = 4;
+ constexpr int16_t buttons_rect_margin = 8;
++#endif
+ 
+ constexpr ButtonsLayout layout_text_lowercase = {
+     ButtonsRow {
+-- 
+2.56.0
+

@@ -1,0 +1,68 @@
+From 06501500df5a71e4e4feaf6fa1fe289bc10c92da Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 1 Dec 2026 11:23:33 +0100
+Subject: [PATCH 07/15] rot90: filament load/unload screen layout (text
+ overlapped % and filament name)
+
+---
+ src/gui/screen/screen_filament_change.cpp | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/gui/screen/screen_filament_change.cpp b/src/gui/screen/screen_filament_change.cpp
+index 11e99254..33c66116 100644
+--- a/src/gui/screen/screen_filament_change.cpp
++++ b/src/gui/screen/screen_filament_change.cpp
+@@ -92,15 +92,26 @@ static constexpr const char *txt_mmu_insert_filament = N_("Press CONTINUE and pu
+ static constexpr const char *txt_mmu_dummy_start = N_("");
+ #endif // HAS_MMU2()
+ 
++#if BUZA_ROT90
++// BUZA_ROT90 landscape (body is only 168 px high): thinner bar, % right below, text ends above the filament name
++static const constexpr int PROGRESS_BAR_H = 10;
++static const constexpr int PROGRESS_NUM_Y_OFFSET = 2;
++static const constexpr int PROGRESS_BAR_TEXT_H = 22;
++#else
+ static const constexpr int PROGRESS_BAR_H = 16;
+ static const constexpr int PROGRESS_NUM_Y_OFFSET = 10;
+ static const constexpr int PROGRESS_BAR_TEXT_H = 30;
++#endif
+ static const constexpr int PROGRESS_H = GuiDefaults::EnableDialogBigLayout ? 80 : (PROGRESS_BAR_H + PROGRESS_BAR_TEXT_H);
+ static const constexpr int LABEL_TEXT_PAD = 2;
+ static const constexpr int PROGRESS_BAR_CORNER_RADIUS = GuiDefaults::EnableDialogBigLayout ? 4 : 0;
+ static const constexpr int RADIO_BUTTON_H = GuiDefaults::ButtonHeight + GuiDefaults::FramePadding;
+ static const constexpr int TITLE_TOP = 70;
++#if BUZA_ROT90
++static const constexpr int PROGRESS_TOP = 27;
++#else
+ static const constexpr int PROGRESS_TOP = GuiDefaults::EnableDialogBigLayout ? 100 : 30;
++#endif
+ static const constexpr int LABEL_TOP = GuiDefaults::EnableDialogBigLayout ? 180 : PROGRESS_TOP + PROGRESS_H;
+ static const constexpr int PROGRESS_BAR_X_PAD = GuiDefaults::EnableDialogBigLayout ? 24 : 10;
+ 
+@@ -119,6 +130,9 @@ constexpr Rect16 filament_color_icon_rect { 0, top_of_bottom_part - text_height
+ constexpr Rect16 filament_type_text_rect { text_margin, top_of_bottom_part - text_height, GuiDefaults::ScreenWidth - 2 * text_margin, 21 };
+ 
+ static Rect16 get_title_rect(Rect16 rect) {
++#if BUZA_ROT90
++    return Rect16(rect.Left(), (int)rect.Top(), rect.Width(), 26);
++#endif
+     return Rect16(rect.Left(), GuiDefaults::EnableDialogBigLayout ? TITLE_TOP : (int)rect.Top(), rect.Width(), 30);
+ }
+ 
+@@ -129,7 +143,13 @@ static Rect16 get_progress_rect(Rect16 rect) {
+ static Rect16 get_label_rect(Rect16 rect) {
+ 
+     const int RADION_BUTTON_TOP = rect.Height() - RADIO_BUTTON_H - GuiDefaults::FooterHeight;
++#if BUZA_ROT90
++    // end above the filament type line (filament_type_text_rect), which is drawn just above the buttons
++    const int LABEL_H = (top_of_bottom_part - text_height - 1) - (rect.Top() + LABEL_TOP);
++    (void)RADION_BUTTON_TOP;
++#else
+     const int LABEL_H = RADION_BUTTON_TOP - LABEL_TOP;
++#endif
+     return Rect16(rect.Left() + LABEL_TEXT_PAD, GuiDefaults::EnableDialogBigLayout ? LABEL_TOP : rect.Top() + LABEL_TOP, rect.Width() - 2 * LABEL_TEXT_PAD, LABEL_H);
+ }
+ 
+-- 
+2.56.0
+

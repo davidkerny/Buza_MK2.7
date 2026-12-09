@@ -1,0 +1,66 @@
+From 42e0a52282d0e12dc0463e5747941dd7f94e14b4 Mon Sep 17 00:00:00 2001
+From: Buza <buza@local>
+Date: Wed, 2 Dec 2026 23:48:48 +0100
+Subject: [PATCH 6/9] Buza: Kerny 6.6.0 features - Experimental menu in
+ Hardware (steps/dirs/currents), no BSOD on blank OTP
+
+---
+ ProjectOptions.cmake             | 4 ++--
+ src/gui/MItem_menus.hpp          | 4 ++++
+ src/gui/screen_menu_hardware.hpp | 3 +++
+ 3 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/ProjectOptions.cmake b/ProjectOptions.cmake
+index f00c5946..107c96b0 100644
+--- a/ProjectOptions.cmake
++++ b/ProjectOptions.cmake
+@@ -1255,7 +1255,7 @@ set(DEVELOPER_MODE
+ define_boolean_option(DEVELOPER_MODE ${DEVELOPER_MODE})
+ 
+ set(ALLOW_MISSING_OTP
+-    "OFF"
++    "ON" # BUZA: Kerny 6.6.0 fix - no BSOD on boards with blank OTP serial
+     CACHE BOOL "Run on boards with blank OTP (no serial number) instead of failing with a BSOD."
+     )
+ define_boolean_option(ALLOW_MISSING_OTP ${ALLOW_MISSING_OTP})
+@@ -1301,7 +1301,7 @@ set(MDNS
+     )
+ define_boolean_option(MDNS ${MDNS})
+ 
+-if(DEBUG)
++if(DEBUG OR PRINTER STREQUAL "MINI") # BUZA: extended Experimental menu (steps, directions, currents) like Kerny 6.6.0
+   set(HAS_EXTRA_EXPERIMENTAL_SETTINGS YES)
+ else()
+   set(HAS_EXTRA_EXPERIMENTAL_SETTINGS NO)
+diff --git a/src/gui/MItem_menus.hpp b/src/gui/MItem_menus.hpp
+index 34de9aa3..44f0b75b 100644
+--- a/src/gui/MItem_menus.hpp
++++ b/src/gui/MItem_menus.hpp
+@@ -149,6 +149,10 @@ using MI_OPEN_FACTORY_RESET
+ using MI_INPUT_SHAPER
+     = MI_SCREEN<N_("Input Shaper"), class ScreenMenuInputShaper>;
+ 
++// BUZA: Experimental Settings visible in release (Settings > Hardware), like Kerny 6.6.0
++using MI_BUZA_EXPERIMENTAL_SETTINGS
++    = MI_SCREEN<N_("Experimental Settings"), class ScreenMenuExperimentalSettings>;
++
+ #if DEVELOPMENT_ITEMS()
+ 
+ /// Like MI_SCREEN, but for development-only screens
+diff --git a/src/gui/screen_menu_hardware.hpp b/src/gui/screen_menu_hardware.hpp
+index f720e8b6..de9aa5d7 100644
+--- a/src/gui/screen_menu_hardware.hpp
++++ b/src/gui/screen_menu_hardware.hpp
+@@ -51,6 +51,9 @@ using ScreenMenuHardwareBase = BasicScreenMenu<
+     MI_SIDE_FSENSOR_REMAP,
+ #endif
+     MI_FS_AUTOLOAD,
++#if PRINTER_IS_PRUSA_MINI()
++    MI_BUZA_EXPERIMENTAL_SETTINGS, // BUZA
++#endif
+ 
+ // ================================
+ // Motion related
+-- 
+2.56.0
+

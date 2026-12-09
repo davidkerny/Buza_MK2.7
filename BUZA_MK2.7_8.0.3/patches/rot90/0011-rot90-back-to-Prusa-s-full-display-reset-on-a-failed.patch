@@ -1,0 +1,32 @@
+From f39795e64c5745fd3053b3791bcad8995ce34542 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 00:35:33 +0100
+Subject: [PATCH 11/15] rot90: back to Prusa's full display reset on a failed
+ check (readback now recognised, so it only fires on a real glitch)
+
+---
+ src/gui/display_hw_checks_MINI.cpp | 6 ------
+ 1 file changed, 6 deletions(-)
+
+diff --git a/src/gui/display_hw_checks_MINI.cpp b/src/gui/display_hw_checks_MINI.cpp
+index a13065e3..be9d6f54 100644
+--- a/src/gui/display_hw_checks_MINI.cpp
++++ b/src/gui/display_hw_checks_MINI.cpp
+@@ -9,14 +9,8 @@
+ 
+ namespace {
+ void reinit_lcd_and_redraw() {
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+-    // BUZA_ROT90: the MADCTL readback of the rotated panel is not reliable -> no hardware reset (white flash),
+-    // just re-send the settings and redraw. Recovers a glitched display the same way, without flashing.
+-    st7789v_soft_reinit();
+-#else
+     display::complete_reinit();
+     display::init();
+-#endif
+     if (auto *screen = Screens::Access()->Get()) {
+         screen->Invalidate();
+     }
+-- 
+2.56.0
+

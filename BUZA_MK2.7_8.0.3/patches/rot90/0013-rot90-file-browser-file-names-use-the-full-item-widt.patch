@@ -1,0 +1,96 @@
+From 50278e4e786a5dda3d597714e3739d986c3335c1 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 00:46:39 +0100
+Subject: [PATCH 13/15] rot90: file browser - file names use the full item
+ width (no empty icon column / side padding)
+
+---
+ src/gui/window_file_list.cpp              |  4 ++++
+ src/guiapi/include/i_window_menu_item.hpp |  8 ++++++++
+ src/guiapi/src/i_window_menu_item.cpp     | 18 +++++++++++++++---
+ 3 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 3bd7740b..e1e9074b 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -171,6 +171,10 @@ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+         // This is ok - file list keeps the address of the item same & valid while the item is in the window
+         const auto label = string_view_utf8::MakeRAM(entry.first);
+         const auto icon = (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr;
++#if BUZA_ROT90
++        variant.emplace<WindowMenuItem>(label, icon).buza_wide_label = true;
++#else
+         variant.emplace<WindowMenuItem>(label, icon);
++#endif
+     }
+ }
+diff --git a/src/guiapi/include/i_window_menu_item.hpp b/src/guiapi/include/i_window_menu_item.hpp
+index 07de5d56..50dd6d7b 100644
+--- a/src/guiapi/include/i_window_menu_item.hpp
++++ b/src/guiapi/include/i_window_menu_item.hpp
+@@ -5,6 +5,10 @@
+ #pragma once
+ 
+ #include <guiconfig/GuiDefaults.hpp>
++
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
+ #include <algorithm>
+ #include <array>
+ #include "display_helper.h"
+@@ -171,6 +175,10 @@ protected:
+     bool invalid_label : 1 = true;
+     bool invalid_extension : 1 = true;
+     IconPosition icon_position : 2 { IconPosition::left };
++#if BUZA_ROT90
++    /// BUZA_ROT90: file browser item - label uses the whole item width (no empty icon column, thin side padding)
++    bool buza_wide_label : 1 = false;
++#endif
+     const img::Resource *id_icon;
+     const ColorScheme *clr_scheme { nullptr };
+ 
+diff --git a/src/guiapi/src/i_window_menu_item.cpp b/src/guiapi/src/i_window_menu_item.cpp
+index d2d1f94e..8834b178 100644
+--- a/src/guiapi/src/i_window_menu_item.cpp
++++ b/src/guiapi/src/i_window_menu_item.cpp
+@@ -298,20 +298,32 @@ void IWindowMenuItem::Print(Rect16 rect) {
+         printIcon(getIconRect(rect), raster_op, mi_color_back);
+     }
+ 
++#if BUZA_ROT90
++    // BUZA_ROT90 file browser: files have no icon -> no empty icon column, no side padding
++    // (text 5 px from the item edge = inside the rounded corners, so the focus highlight stays intact)
++    const auto label_rect = (buza_wide_label && !id_icon)
++        ? Rect16::fromLTRB(rect.Left(), rect.Top(), rect.EndPoint().x - extension_width, rect.EndPoint().y)
++        : getLabelRect(rect);
++    const padding_ui8_t label_padding = (buza_wide_label && !id_icon)
++        ? padding_ui8_t({ 0, GuiDefaults::MenuPaddingItems.top, 0, GuiDefaults::MenuPaddingItems.bottom })
++        : GuiDefaults::MenuPaddingItems;
++#else
+     const auto label_rect = getLabelRect(rect);
++    constexpr padding_ui8_t label_padding = GuiDefaults::MenuPaddingItems;
++#endif
+ 
+     if (is_focused() && focused_menu_item_roll.NeedInit()) {
+-        focused_menu_item_roll.Init(label_rect, label, label_font, GuiDefaults::MenuPaddingItems);
++        focused_menu_item_roll.Init(label_rect, label, label_font, label_padding);
+     }
+ 
+     if (IsLabelInvalid()) {
+         if (is_focused()) {
+             // Is focused -> use shared roll instance
+-            focused_menu_item_roll.render_text(label_rect, label, label_font, mi_color_back, mi_color_text, GuiDefaults::MenuPaddingItems, Align_t::LeftTop());
++            focused_menu_item_roll.render_text(label_rect, label, label_font, mi_color_back, mi_color_text, label_padding, Align_t::LeftTop());
+ 
+         } else {
+             // Not focused -> render without roll
+-            render_text_align(label_rect, label, label_font, mi_color_back, mi_color_text, GuiDefaults::MenuPaddingItems, text_flags(Align_t::LeftTop(), is_multiline::no, check_overflow::no), true);
++            render_text_align(label_rect, label, label_font, mi_color_back, mi_color_text, label_padding, text_flags(Align_t::LeftTop(), is_multiline::no, check_overflow::no), true);
+         }
+     }
+ 
+-- 
+2.56.0
+

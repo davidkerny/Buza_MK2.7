@@ -1,0 +1,77 @@
+From 1c9ec0ada6578ec488331ecf16e926e422878da3 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 1 Dec 2026 11:39:51 +0100
+Subject: [PATCH 08/15] rot90: display check does a soft re-init (no hardware
+ reset -> no white flash)
+
+---
+ src/gui/display_hw_checks_MINI.cpp |  7 +++++++
+ src/guiapi/include/st7789v.hpp     |  3 +++
+ src/guiapi/src/st7789v.cpp         | 13 +++++++++++++
+ 3 files changed, 23 insertions(+)
+
+diff --git a/src/gui/display_hw_checks_MINI.cpp b/src/gui/display_hw_checks_MINI.cpp
+index d04fe719..a13065e3 100644
+--- a/src/gui/display_hw_checks_MINI.cpp
++++ b/src/gui/display_hw_checks_MINI.cpp
+@@ -2,14 +2,21 @@
+  * @file display_hw_checks_MINI.cpp
+  */
+ #include "display.hpp"
++#include "st7789v.hpp"
+ #include "display_hw_checks.hpp"
+ #include "ScreenHandler.hpp"
+ #include <common/timing.h>
+ 
+ namespace {
+ void reinit_lcd_and_redraw() {
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++    // BUZA_ROT90: the MADCTL readback of the rotated panel is not reliable -> no hardware reset (white flash),
++    // just re-send the settings and redraw. Recovers a glitched display the same way, without flashing.
++    st7789v_soft_reinit();
++#else
+     display::complete_reinit();
+     display::init();
++#endif
+     if (auto *screen = Screens::Access()->Get()) {
+         screen->Invalidate();
+     }
+diff --git a/src/guiapi/include/st7789v.hpp b/src/guiapi/include/st7789v.hpp
+index f552454c..86534d2d 100644
+--- a/src/guiapi/include/st7789v.hpp
++++ b/src/guiapi/include/st7789v.hpp
+@@ -91,4 +91,7 @@ void st7789v_draw_from_buffer(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+ 
+ extern void st7789v_spi_tx_complete(void);
+ extern bool st7789v_is_reset_required();
++#if BUZA_ROT90
++extern void st7789v_soft_reinit(void);
++#endif
+ extern void st7789v_reset(void);
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index be17d2c4..525995dd 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -488,6 +488,19 @@ static void buza_rot90_learn_madctl() {
+ }
+ #endif
+ 
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++/// BUZA_ROT90: "soft" re-init used by the periodic display check instead of a hardware reset.
++/// Re-sends wake-up + orientation + pixel format + display-on. On a healthy panel this changes nothing
++/// (no white flash), on a panel that lost its settings (ESD/glitch) it brings it back; the screen is redrawn after.
++void st7789v_soft_reinit(void) {
++    st7789v_cmd_slpout();
++    st7789v_delay_ms(5);
++    st7789v_cmd_madctl(ST7789V_DEF_MADCTL);
++    st7789v_cmd_colmod(ST7789V_DEF_COLMOD);
++    st7789v_cmd_dispon();
++}
++#endif
++
+ bool st7789v_is_reset_required() {
+     uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
+     st7789v_cmd_rd(CMD_MADCTLRD, pdata);
+-- 
+2.56.0
+

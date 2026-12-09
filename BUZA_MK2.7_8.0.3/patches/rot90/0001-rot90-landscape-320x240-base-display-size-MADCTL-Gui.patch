@@ -1,0 +1,124 @@
+From 71e20fb17b75068c20897207256836f73de91a65 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Mon, 30 Nov 2026 18:41:13 +0100
+Subject: [PATCH 01/15] rot90: landscape 320x240 base (display size, MADCTL,
+ GuiDefaults)
+
+---
+ CMakeLists.txt                    |  5 +++++
+ include/guiconfig/GuiDefaults.hpp | 15 +++++++++++++++
+ src/guiapi/include/st7789v.hpp    |  9 +++++++++
+ src/guiapi/src/st7789v.cpp        |  8 ++++++++
+ 4 files changed, 37 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 3bca70da..2f2f4e92 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -38,6 +38,11 @@ if(NOT BUZA_XY_MOTOR_STEPS MATCHES "^(200|400)$")
+   message(FATAL_ERROR "BUZA_XY_MOTOR_STEPS must be 200 or 400")
+ endif()
+ add_compile_definitions(BUZA_XY_MOTOR_STEPS=${BUZA_XY_MOTOR_STEPS})
++# BUZA experimental: landscape 320x240 GUI (display rotated by 90 deg)
++option(BUZA_ROT90 "Buza: rotate MINI display by 90 deg (landscape)" ON)
++if(BUZA_ROT90)
++  add_compile_definitions(BUZA_ROT90=1)
++endif()
+ 
+ include(ProjectOptions.cmake)
+ 
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 9fa14e47..5d60f4bd 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -9,6 +9,9 @@
+ #include "window_types.hpp"
+ #include <optional>
+ #include <guiconfig/guiconfig.h>
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
+ 
+ struct GuiDefaults {
+     // Footer settings
+@@ -24,8 +27,13 @@ struct GuiDefaults {
+     // display specific defaults
+ #if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+     // TODO bind this values
++#if BUZA_ROT90
++    static constexpr size_t ScreenWidth = 320;
++    static constexpr size_t ScreenHeight = 240;
++#else
+     static constexpr size_t ScreenWidth = 240;
+     static constexpr size_t ScreenHeight = 320;
++#endif
+     static constexpr uint8_t FooterHeight = FooterLines * FooterItemHeight + (FooterLines - 1) * FooterLinesSpace + FooterPadding.top + FooterPadding.bottom;
+     static constexpr padding_ui8_t HeaderPadding { 4, 4, 4, 4 }; // number of edge pixels that will remain black in all cases
+     static constexpr uint8_t HeaderTextExtraPaddingTop { 1 }; // extra padding to be added to the top, needed if font is weird
+@@ -42,6 +50,12 @@ struct GuiDefaults {
+     static constexpr size_t ProgressTextTopOffset { 10 };
+     static constexpr size_t ProgressBarHeight { 10 };
+ 
++#if BUZA_ROT90
++    // TODO BUZA_ROT90: the slicer makes a 240x240 progress thumbnail; landscape has only 160 px -> layout TBD
++    static constexpr size_t ProgressThumbnailWidth { SlicerProgressImgWidth };
++    static constexpr size_t ProgressThumbnailHeight { SlicerProgressImgHeight };
++    static constexpr Rect16 ProgressThumbnailRect = { (ScreenWidth - ProgressThumbnailWidth) / 2, 0, ProgressThumbnailWidth, ScreenHeight - ProgressTextHeight - ProgressBarHeight };
++#else
+     static constexpr size_t ProgressThumbnailWidth { ScreenWidth };
+     static constexpr size_t ProgressThumbnailHeight { ScreenHeight - ProgressTextHeight - ProgressBarHeight };
+ 
+@@ -49,6 +63,7 @@ struct GuiDefaults {
+     static_assert(SlicerProgressImgHeight == ProgressThumbnailHeight);
+ 
+     static constexpr Rect16 ProgressThumbnailRect = { 0, 0, ProgressThumbnailWidth, ProgressThumbnailHeight };
++#endif
+ 
+     static constexpr uint8_t ButtonHeight = 30; // default button height
+     static constexpr uint8_t ButtonSpacing = 6; // default button spacing
+diff --git a/src/guiapi/include/st7789v.hpp b/src/guiapi/include/st7789v.hpp
+index f33b4bd2..f552454c 100644
+--- a/src/guiapi/include/st7789v.hpp
++++ b/src/guiapi/include/st7789v.hpp
+@@ -7,9 +7,18 @@
+ #include <stdbool.h>
+ #include <stdio.h>
+ 
++// BUZA_ROT90: landscape 320x240 (display rotated by 90 deg via MADCTL MV)
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
+ enum {
++#if BUZA_ROT90
++    ST7789V_COLS = 320,
++    ST7789V_ROWS = 240,
++#else
+     ST7789V_COLS = 240,
+     ST7789V_ROWS = 320,
++#endif
+     ST7789V_BUFF_ROWS = 3,
+     ST7789V_BUFFER_SIZE = ST7789V_COLS * ST7789V_BUFF_ROWS * 2
+ };
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index 775a5fa2..0484f5d4 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -22,7 +22,15 @@
+ #define ST7789V_FLG_DMA  0x08 // DMA enabled
+ #define ST7789V_FLG_SAFE 0x20 // SAFE mode (no DMA and safe delay)
+ 
++#if BUZA_ROT90
++    // MV (row/column exchange) + one mirror = 90 deg. 0xA0 = MY|MV, 0x60 = MX|MV (the other direction)
++    #ifndef BUZA_ROT90_MADCTL
++        #define BUZA_ROT90_MADCTL 0x60 // knob on the RIGHT (panel turned 90 deg CCW). Upside down? use 0xA0
++    #endif
++constexpr static uint8_t ST7789V_DEF_MADCTL = BUZA_ROT90_MADCTL;
++#else
+ constexpr static uint8_t ST7789V_DEF_MADCTL = 0xC0; // memory data access control (mirror XY)
++#endif
+ constexpr static uint8_t ST7789V_DEF_COLMOD = 0x05; // interface pixel format (5-6-5, hi-color)
+ 
+ struct st7789v_config_t {
+-- 
+2.56.0
+

@@ -1,0 +1,53 @@
+From 231f13a0e7e2c00630c85ebcc57905742d577cfa Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 1 Dec 2026 11:07:29 +0100
+Subject: [PATCH 05/15] rot90: fix display reset check for rotated MADCTL
+ (white flash every 1 s), clear splash over portrait bootloader screen
+
+---
+ src/gui/screen_splash.cpp  |  4 +++-
+ src/guiapi/src/st7789v.cpp | 13 +++++++++++++
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/gui/screen_splash.cpp b/src/gui/screen_splash.cpp
+index 637b1c16..9261999a 100644
+--- a/src/gui/screen_splash.cpp
++++ b/src/gui/screen_splash.cpp
+@@ -222,7 +222,9 @@ ScreenSplash::~ScreenSplash() {
+ }
+ 
+ void ScreenSplash::draw() {
+-    Validate();
++#if !BUZA_ROT90
++    Validate(); // keep the bootloader's (portrait) picture; with BUZA_ROT90 clear it instead of drawing over it
++#endif
+     progress.Invalidate();
+     text_progress.Invalidate();
+     screen_t::draw(); // We want to draw over bootloader's screen without flickering/redrawing
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index 45e99703..ee3ce8aa 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -429,6 +429,19 @@ void st7789v_cmd_ramrd(uint8_t *pdata, uint16_t size) {
+ bool st7789v_is_reset_required() {
+     uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
+     st7789v_cmd_rd(CMD_MADCTLRD, pdata);
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++    // BUZA_ROT90: the MADCTL readback arrives shifted right by 1..3 bits with 1s shifted in (Prusa's accepted
++    // values 0xE0/0xF0/0xF8 are exactly 0xC0 shifted by 1/2/3). The original check only knew 0xC0, so with the
++    // rotated MADCTL the display was re-initialised every second (white flash). Same rule for our value:
++    {
++        constexpr auto shifted = [](uint8_t v, int n) { return static_cast<uint8_t>((v >> n) | (0xFF << (8 - n))); };
++        constexpr uint8_t ok1 = shifted(ST7789V_DEF_MADCTL, 1), ok2 = shifted(ST7789V_DEF_MADCTL, 2), ok3 = shifted(ST7789V_DEF_MADCTL, 3);
++        static_assert(shifted(0xC0, 1) == 0xE0 && shifted(0xC0, 2) == 0xF0 && shifted(0xC0, 3) == 0xF8, "matches Prusa's values");
++        // a reset panel (MADCTL 0x00) reads 0x80/0xC0/0xE0 - must not be accepted
++        static_assert(ok1 != 0x80 && ok1 != 0xC0 && ok1 != 0xE0 && ok2 != 0x80 && ok2 != 0xC0 && ok2 != 0xE0 && ok3 != 0x80 && ok3 != 0xC0 && ok3 != 0xE0);
++        return pdata[1] != ok1 && pdata[1] != ok2 && pdata[1] != ok3;
++    }
++#endif
+     if ((pdata[1] != 0xE0 && pdata[1] != 0xF0 && pdata[1] != 0xF8)) {
+         return true;
+     }
+-- 
+2.56.0
+
