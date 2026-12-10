@@ -1,4 +1,4 @@
-From 231f13a0e7e2c00630c85ebcc57905742d577cfa Mon Sep 17 00:00:00 2001
+From 7696267f30f13290d7ee7643b13127da8ddf682f Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 1 Dec 2026 11:07:29 +0100
 Subject: [PATCH 05/15] rot90: fix display reset check for rotated MADCTL

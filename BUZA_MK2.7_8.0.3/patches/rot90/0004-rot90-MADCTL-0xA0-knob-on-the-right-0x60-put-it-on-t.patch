@@ -1,4 +1,4 @@
-From 389a29d5fe36c70235bf8f96ee6c2fb18b5f0d3e Mon Sep 17 00:00:00 2001
+From 49fbb277a9b695063812b8de9aa9b4d613fe65e3 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 1 Dec 2026 11:06:19 +0100
 Subject: [PATCH 04/15] rot90: MADCTL 0xA0 = knob on the right (0x60 put it on

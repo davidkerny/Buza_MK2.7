@@ -1,7 +1,7 @@
 From 76e0d860af257f4893f06734d277da2b721f2d46 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Mon, 30 Nov 2026 17:32:32 +0100
-Subject: [PATCH 3/9] Buza: crash detection off by default
+Subject: [PATCH 03/10] Buza: crash detection off by default
 
 ---
  .../store_instances/config_store/defaults.hpp                  | 3 ++-

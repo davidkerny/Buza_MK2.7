@@ -1,4 +1,4 @@
-From 91ed6ea46653eb86dd0030cf54e6155d729c5ea5 Mon Sep 17 00:00:00 2001
+From 8e00637fc1dcf993bf74143aac008a9ffb805624 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 01:17:23 +0100
 Subject: [PATCH 14/15] rot90: Sensor Info - item names no longer cut (value

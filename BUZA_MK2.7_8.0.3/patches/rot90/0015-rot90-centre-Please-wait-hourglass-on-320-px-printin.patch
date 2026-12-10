@@ -1,4 +1,4 @@
-From 1040a859eeea94d0ee899790b09fe93f7a92b511 Mon Sep 17 00:00:00 2001
+From 1f65e7453400e109b1a2ae022ea8e9d98f69504c Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Fri, 4 Dec 2026 10:36:02 +0100
 Subject: [PATCH 15/15] rot90: centre Please-wait hourglass on 320 px, printing

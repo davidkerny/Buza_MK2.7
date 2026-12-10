@@ -742,6 +742,10 @@
 #define X_MIN_PRINT_POS X_MIN_POS
 #define X_MAX_PRINT_POS X_MAX_POS
 #define Y_MAX_POS Y_BED_SIZE
+// BUZA: X/Y axis length (max travel = soft endstop) per printer from Settings > Hardware > Experimental,
+// within +-BUZA_XY_LEN_TOLERANCE mm of X_MAX_POS/Y_MAX_POS. Bed size, mesh area and park points stay compiled.
+#define BUZA_XY_AXIS_LEN
+#define BUZA_XY_LEN_TOLERANCE 20
 #ifdef USE_PRUSA_EEPROM_AS_SOURCE_OF_DEFAULT_VALUES
     #define DEFAULT_Z_MAX_POS (Z_SIZE + 1)  // BUZA
     #define Z_MIN_LEN_LIMIT 1

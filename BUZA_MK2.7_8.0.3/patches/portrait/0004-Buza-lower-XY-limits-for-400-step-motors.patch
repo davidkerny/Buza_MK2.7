@@ -1,7 +1,7 @@
 From 0a3f4551b00b4567d8377edf36d7450f7e6216bf Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Mon, 30 Nov 2026 17:47:26 +0100
-Subject: [PATCH 4/9] Buza: lower XY limits for 400-step motors
+Subject: [PATCH 04/10] Buza: lower XY limits for 400-step motors
 
 ---
  include/marlin/Configuration_MINI.h | 28 +++++++++++++++++++++-------

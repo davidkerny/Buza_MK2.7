@@ -1,7 +1,7 @@
 From 8b9acb90da3528ada138ccc4006829a29da212fb Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 01:07:14 +0100
-Subject: [PATCH 7/9] Buza: Ignore Calibration switch (Settings > Hardware) -
+Subject: [PATCH 07/10] Buza: Ignore Calibration switch (Settings > Hardware) -
  no calibration wizard/selftest warnings
 
 ---

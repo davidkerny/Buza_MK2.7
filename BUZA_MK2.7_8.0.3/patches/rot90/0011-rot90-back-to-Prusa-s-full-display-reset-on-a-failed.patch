@@ -1,4 +1,4 @@
-From f39795e64c5745fd3053b3791bcad8995ce34542 Mon Sep 17 00:00:00 2001
+From b4c6a036562a6c7ddce993cf9152ab2d26b090e4 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:35:33 +0100
 Subject: [PATCH 11/15] rot90: back to Prusa's full display reset on a failed

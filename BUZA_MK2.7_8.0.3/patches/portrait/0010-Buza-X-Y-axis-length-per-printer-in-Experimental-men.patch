@@ -1,0 +1,318 @@
+From 797bea20b0f2e3883d5ad18c97fecb249f7da2fc Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Wed, 9 Dec 2026 01:40:18 +0100
+Subject: [PATCH 10/10] Buza: X/Y axis length per printer in Experimental menu
+ (soft endstop max, Move Axis range)
+
+---
+ include/marlin/Configuration_MINI.h           |  4 +++
+ lib/Marlin/Marlin/src/module/motion.cpp       |  9 +++++
+ src/gui/MItem_experimental_tools.cpp          | 36 +++++++++++++++++++
+ src/gui/MItem_experimental_tools.hpp          | 26 ++++++++++++++
+ src/gui/menu_vars.cpp                         |  6 ++++
+ src/gui/screen_menu_experimental_settings.cpp | 12 +++++++
+ src/gui/screen_menu_experimental_settings.hpp |  5 +++
+ .../store_instances/config_store/defaults.hpp |  4 +++
+ .../config_store/store_c_api.cpp              | 27 ++++++++++++++
+ .../config_store/store_c_api.h                |  5 +++
+ .../config_store/store_definition.hpp         |  5 +++
+ 11 files changed, 139 insertions(+)
+
+diff --git a/include/marlin/Configuration_MINI.h b/include/marlin/Configuration_MINI.h
+index c82121e5..8a738fb3 100644
+--- a/include/marlin/Configuration_MINI.h
++++ b/include/marlin/Configuration_MINI.h
+@@ -742,6 +742,10 @@
+ #define X_MIN_PRINT_POS X_MIN_POS
+ #define X_MAX_PRINT_POS X_MAX_POS
+ #define Y_MAX_POS Y_BED_SIZE
++// BUZA: X/Y axis length (max travel = soft endstop) per printer from Settings > Hardware > Experimental,
++// within +-BUZA_XY_LEN_TOLERANCE mm of X_MAX_POS/Y_MAX_POS. Bed size, mesh area and park points stay compiled.
++#define BUZA_XY_AXIS_LEN
++#define BUZA_XY_LEN_TOLERANCE 20
+ #ifdef USE_PRUSA_EEPROM_AS_SOURCE_OF_DEFAULT_VALUES
+     #define DEFAULT_Z_MAX_POS (Z_SIZE + 1)  // BUZA
+     #define Z_MIN_LEN_LIMIT 1
+diff --git a/lib/Marlin/Marlin/src/module/motion.cpp b/lib/Marlin/Marlin/src/module/motion.cpp
+index b03291f1..b65b76b3 100644
+--- a/lib/Marlin/Marlin/src/module/motion.cpp
++++ b/lib/Marlin/Marlin/src/module/motion.cpp
+@@ -101,7 +101,12 @@
+ #define XYZ_CONSTS(T, NAME, OPT) const PROGMEM XYZval<T> NAME##_P = { X_##OPT, Y_##OPT, Z_##OPT }
+ 
+ XYZ_CONSTS(float, base_min_pos,   MIN_POS);
++#ifdef BUZA_XY_AXIS_LEN
++// BUZA: X/Y max travel comes from the eeprom like Z (MAX_LENGTH for homing stays the compiled one)
++const PROGMEM XYZval<float> base_max_pos_P = { get_x_max_pos_mm(), get_y_max_pos_mm(), Z_MAX_POS };
++#else
+ XYZ_CONSTS(float, base_max_pos,   MAX_POS);
++#endif
+ XYZ_CONSTS(float, base_home_pos,  HOME_POS);
+ XYZ_CONSTS(float, max_length,     MAX_LENGTH);
+ XYZ_CONSTS(float, home_bump_mm,   HOME_BUMP_MM);
+@@ -409,7 +414,11 @@ void restore_feedrate_and_scaling() {
+   // Software Endstops are based on the configured limits.
+   axis_limits_t soft_endstop = {
+     { X_MIN_POS, Y_MIN_POS, Z_MIN_POS },
++  #ifdef BUZA_XY_AXIS_LEN
++    { get_x_max_pos_mm(), get_y_max_pos_mm(), Z_MAX_POS }
++  #else
+     { X_MAX_POS, Y_MAX_POS, Z_MAX_POS }
++  #endif
+   };
+ 
+   /**
+diff --git a/src/gui/MItem_experimental_tools.cpp b/src/gui/MItem_experimental_tools.cpp
+index ec255b4e..5636eb96 100644
+--- a/src/gui/MItem_experimental_tools.cpp
++++ b/src/gui/MItem_experimental_tools.cpp
+@@ -21,6 +21,42 @@ void MI_ALT_FAN::OnChange([[maybe_unused]] size_t old_index) {
+ }
+ #endif
+ 
++#ifdef BUZA_XY_AXIS_LEN
++/*****************************************************************************/
++// MI_X_AXIS_LEN, MI_Y_AXIS_LEN, MI_RESET_XY_AXIS_LEN (BUZA)
++static constexpr NumericInputConfig x_axis_len_spin_config {
++    .min_value = X_MAX_POS - BUZA_XY_LEN_TOLERANCE,
++    .max_value = X_MAX_POS + BUZA_XY_LEN_TOLERANCE,
++    .unit = Unit::millimeter,
++};
++static constexpr NumericInputConfig y_axis_len_spin_config {
++    .min_value = Y_MAX_POS - BUZA_XY_LEN_TOLERANCE,
++    .max_value = Y_MAX_POS + BUZA_XY_LEN_TOLERANCE,
++    .unit = Unit::millimeter,
++};
++
++MI_X_AXIS_LEN::MI_X_AXIS_LEN()
++    : WiSpin(std::lround(get_x_max_pos_mm()), x_axis_len_spin_config, _("X-axis length")) {}
++
++void MI_X_AXIS_LEN::Store() {
++    set_x_max_pos_mm(value());
++}
++
++MI_Y_AXIS_LEN::MI_Y_AXIS_LEN()
++    : WiSpin(std::lround(get_y_max_pos_mm()), y_axis_len_spin_config, _("Y-axis length")) {}
++
++void MI_Y_AXIS_LEN::Store() {
++    set_y_max_pos_mm(value());
++}
++
++MI_RESET_XY_AXIS_LEN::MI_RESET_XY_AXIS_LEN()
++    : IWindowMenuItem(_("Reset X/Y-length")) {}
++
++void MI_RESET_XY_AXIS_LEN::click([[maybe_unused]] IWindowMenu &window_menu) {
++    Screens::Access()->Get()->WindowEvent(nullptr, GUI_event_t::CHILD_CLICK, (void *)ClickCommand::Reset_XY);
++}
++#endif
++
+ /*****************************************************************************/
+ // MI_Z_AXIS_LEN
+ static constexpr NumericInputConfig z_axis_len_spin_config {
+diff --git a/src/gui/MItem_experimental_tools.hpp b/src/gui/MItem_experimental_tools.hpp
+index 3569ab5f..250ee336 100644
+--- a/src/gui/MItem_experimental_tools.hpp
++++ b/src/gui/MItem_experimental_tools.hpp
+@@ -3,12 +3,16 @@
+ 
+ #include <WindowMenuItems.hpp>
+ #include <guiconfig/guiconfig.h>
++#include <inc/MarlinConfigPre.h> // BUZA_XY_AXIS_LEN, X_MAX_POS
+ 
+ #include <option/has_extra_experimental_settings.h>
+ 
+ enum class ClickCommand : intptr_t {
+     Return,
+     Reset_Z,
++#ifdef BUZA_XY_AXIS_LEN
++    Reset_XY,
++#endif
+     Reset_steps,
+     Reset_directions,
+ #if HAS_EXTRA_EXPERIMENTAL_SETTINGS()
+@@ -30,6 +34,28 @@ protected:
+ };
+ #endif
+ 
++#ifdef BUZA_XY_AXIS_LEN
++class MI_X_AXIS_LEN : public WiSpin {
++public:
++    MI_X_AXIS_LEN();
++    void Store();
++};
++
++class MI_Y_AXIS_LEN : public WiSpin {
++public:
++    MI_Y_AXIS_LEN();
++    void Store();
++};
++
++class MI_RESET_XY_AXIS_LEN : public IWindowMenuItem {
++public:
++    MI_RESET_XY_AXIS_LEN();
++
++protected:
++    virtual void click(IWindowMenu &window_menu) override;
++};
++#endif
++
+ class MI_Z_AXIS_LEN : public WiSpin {
+ public:
+     MI_Z_AXIS_LEN();
+diff --git a/src/gui/menu_vars.cpp b/src/gui/menu_vars.cpp
+index 1c57e0d2..46c87a41 100644
+--- a/src/gui/menu_vars.cpp
++++ b/src/gui/menu_vars.cpp
+@@ -17,12 +17,18 @@ const std::pair<int, int> MenuVars::crash_sensitivity_range = {
+ std::pair<int, int> MenuVars::axis_range(uint8_t axis) {
+     switch (axis) {
+     case X_AXIS:
++#ifdef BUZA_XY_AXIS_LEN
++        return { X_MIN_POS, static_cast<int>(std::lround(get_x_max_pos_mm())) };
++#else
+         return { X_MIN_POS, X_MAX_POS };
++#endif
+ 
+     case Y_AXIS:
+ #if PRINTER_IS_PRUSA_XL()
+         // restrict movement of the tool for user to the bed area only to prevent crashes of the tool at toolchange area
+         return { Y_MIN_POS, Y_MAX_PRINT_POS };
++#elif defined(BUZA_XY_AXIS_LEN)
++        return { Y_MIN_POS, static_cast<int>(std::lround(get_y_max_pos_mm())) };
+ #else
+         return { Y_MIN_POS, Y_MAX_POS };
+ #endif
+diff --git a/src/gui/screen_menu_experimental_settings.cpp b/src/gui/screen_menu_experimental_settings.cpp
+index 01930608..1a2fa05a 100644
+--- a/src/gui/screen_menu_experimental_settings.cpp
++++ b/src/gui/screen_menu_experimental_settings.cpp
+@@ -10,6 +10,10 @@
+ void ScreenMenuExperimentalSettings::clicked_return() {
+     switch (MsgBoxQuestion(_(save_and_reboot), Responses_YesNoCancel)) {
+     case Response::Yes:
++#ifdef BUZA_XY_AXIS_LEN
++        Item<MI_X_AXIS_LEN>().Store();
++        Item<MI_Y_AXIS_LEN>().Store();
++#endif
+         Item<MI_Z_AXIS_LEN>().Store();
+ 
+ #if HAS_EXTRA_EXPERIMENTAL_SETTINGS()
+@@ -66,6 +70,14 @@ void ScreenMenuExperimentalSettings::windowEvent(window_t *sender, GUI_event_t e
+         Invalidate();
+         break;
+ 
++#ifdef BUZA_XY_AXIS_LEN
++    case ClickCommand::Reset_XY:
++        Item<MI_X_AXIS_LEN>().set_value(X_MAX_POS);
++        Item<MI_Y_AXIS_LEN>().set_value(Y_MAX_POS);
++        Invalidate();
++        break;
++#endif
++
+     case ClickCommand::Reset_steps:
+ #if HAS_EXTRA_EXPERIMENTAL_SETTINGS()
+         Item<MI_STEPS_PER_UNIT_X>().set_value(std::nullopt);
+diff --git a/src/gui/screen_menu_experimental_settings.hpp b/src/gui/screen_menu_experimental_settings.hpp
+index dbc3259f..88951a3b 100644
+--- a/src/gui/screen_menu_experimental_settings.hpp
++++ b/src/gui/screen_menu_experimental_settings.hpp
+@@ -16,6 +16,11 @@ using ScreenMenuExperimentalSettings__ = ScreenMenu<GuiDefaults::MenuFooter,
+     MI_SAVE_AND_RETURN,
+ #if PRINTER_IS_PRUSA_MK3_5()
+     MI_ALT_FAN,
++#endif
++#ifdef BUZA_XY_AXIS_LEN
++    MI_X_AXIS_LEN,
++    MI_Y_AXIS_LEN,
++    MI_RESET_XY_AXIS_LEN,
+ #endif
+     MI_Z_AXIS_LEN,
+     MI_RESET_Z_AXIS_LEN,
+diff --git a/src/persistent_stores/store_instances/config_store/defaults.hpp b/src/persistent_stores/store_instances/config_store/defaults.hpp
+index 0f4816c6..dcb47410 100644
+--- a/src/persistent_stores/store_instances/config_store/defaults.hpp
++++ b/src/persistent_stores/store_instances/config_store/defaults.hpp
+@@ -226,6 +226,10 @@ namespace defaults {
+ 
+     inline constexpr float axis_steps_per_unit_z { DEFAULT_AXIS_STEPS_PER_UNIT_Z * ((DEFAULT_INVERT_Z_DIR == true) ? -1.f : 1.f) };
+     inline constexpr float axis_steps_per_unit_e0 { DEFAULT_AXIS_STEPS_PER_UNIT_E0 * ((DEFAULT_INVERT_E0_DIR == true) ? -1.f : 1.f) };
++#ifdef BUZA_XY_AXIS_LEN
++    inline constexpr float buza_axis_x_max_pos_mm { X_MAX_POS };
++    inline constexpr float buza_axis_y_max_pos_mm { Y_MAX_POS };
++#endif
+     inline constexpr float axis_z_max_pos_mm {
+ #ifdef DEFAULT_Z_MAX_POS
+         DEFAULT_Z_MAX_POS
+diff --git a/src/persistent_stores/store_instances/config_store/store_c_api.cpp b/src/persistent_stores/store_instances/config_store/store_c_api.cpp
+index f680d268..7fa4bfc9 100644
+--- a/src/persistent_stores/store_instances/config_store/store_c_api.cpp
++++ b/src/persistent_stores/store_instances/config_store/store_c_api.cpp
+@@ -22,6 +22,33 @@ extern "C" float get_z_max_pos_mm() {
+     return ret;
+ }
+ 
++#ifdef BUZA_XY_AXIS_LEN
++namespace {
++bool buza_xy_len_valid(float len, float def) {
++    return len >= def - BUZA_XY_LEN_TOLERANCE && len <= def + BUZA_XY_LEN_TOLERANCE;
++}
++} // namespace
++
++extern "C" float get_x_max_pos_mm() {
++    const float r = config_store().buza_axis_x_max_pos_mm.get();
++    return buza_xy_len_valid(r, X_MAX_POS) ? r : float(X_MAX_POS);
++}
++extern "C" float get_y_max_pos_mm() {
++    const float r = config_store().buza_axis_y_max_pos_mm.get();
++    return buza_xy_len_valid(r, Y_MAX_POS) ? r : float(Y_MAX_POS);
++}
++extern "C" void set_x_max_pos_mm(float max_pos) {
++    if (buza_xy_len_valid(max_pos, X_MAX_POS)) {
++        config_store().buza_axis_x_max_pos_mm.set(max_pos);
++    }
++}
++extern "C" void set_y_max_pos_mm(float max_pos) {
++    if (buza_xy_len_valid(max_pos, Y_MAX_POS)) {
++        config_store().buza_axis_y_max_pos_mm.set(max_pos);
++    }
++}
++#endif
++
+ extern "C" uint16_t get_z_max_pos_mm_rounded() {
+     return static_cast<uint16_t>(std::lround(get_z_max_pos_mm()));
+ }
+diff --git a/src/persistent_stores/store_instances/config_store/store_c_api.h b/src/persistent_stores/store_instances/config_store/store_c_api.h
+index cb79f18f..c694e708 100644
+--- a/src/persistent_stores/store_instances/config_store/store_c_api.h
++++ b/src/persistent_stores/store_instances/config_store/store_c_api.h
+@@ -17,6 +17,11 @@ extern "C" {
+  * @brief function set to read value from eeprom
+  */
+ float get_z_max_pos_mm();
++/// BUZA: X/Y max travel from eeprom (only with BUZA_XY_AXIS_LEN), out-of-range value -> compiled default
++float get_x_max_pos_mm();
++float get_y_max_pos_mm();
++void set_x_max_pos_mm(float max_pos);
++void set_y_max_pos_mm(float max_pos);
+ float get_steps_per_unit_x();
+ float get_steps_per_unit_y();
+ float get_steps_per_unit_z();
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 77739987..57266bb8 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -787,6 +787,11 @@ struct CurrentStore
+ #endif
+ 
+     StoreItem<float, defaults::axis_z_max_pos_mm, ItemFlag::hw_config | ItemFlag::common_misconfigurations, journal::hash("Axis Z Max Pos MM")> axis_z_max_pos_mm;
++#ifdef BUZA_XY_AXIS_LEN
++    /// BUZA: per-printer X/Y max travel (soft endstop), set in the Experimental menu
++    StoreItem<float, defaults::buza_axis_x_max_pos_mm, ItemFlag::hw_config, journal::hash("Buza Axis X Max Pos MM")> buza_axis_x_max_pos_mm;
++    StoreItem<float, defaults::buza_axis_y_max_pos_mm, ItemFlag::hw_config, journal::hash("Buza Axis Y Max Pos MM")> buza_axis_y_max_pos_mm;
++#endif
+ 
+ #if HAS_HOTEND_TYPE_SUPPORT()
+     // Nozzle Sock has is here for backwards compatibility (should be binary compatible)
+-- 
+2.56.0
+

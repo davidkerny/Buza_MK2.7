@@ -1,4 +1,4 @@
-From 5092ab5aa38f018659d3169e8e24a794ecbc89a4 Mon Sep 17 00:00:00 2001
+From eb27548b4355f609b72289b956b1c73036acc07d Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:21:52 +0100
 Subject: [PATCH 10/15] rot90: accept Prusa's MADCTL readback set E0/F0/F8 (SWD

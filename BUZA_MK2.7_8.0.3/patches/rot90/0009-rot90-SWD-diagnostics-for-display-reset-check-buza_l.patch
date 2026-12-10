@@ -1,4 +1,4 @@
-From 604ee228b2fd03e5d9c127b3ce358467771b3791 Mon Sep 17 00:00:00 2001
+From ad881c14abc646b2504fd38538673680684febac Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:09:37 +0100
 Subject: [PATCH 09/15] rot90: SWD diagnostics for display reset check

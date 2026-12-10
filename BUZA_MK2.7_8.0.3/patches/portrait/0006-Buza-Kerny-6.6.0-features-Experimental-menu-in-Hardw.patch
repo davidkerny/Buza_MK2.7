@@ -1,7 +1,7 @@
 From 42e0a52282d0e12dc0463e5747941dd7f94e14b4 Mon Sep 17 00:00:00 2001
 From: Buza <buza@local>
 Date: Wed, 2 Dec 2026 23:48:48 +0100
-Subject: [PATCH 6/9] Buza: Kerny 6.6.0 features - Experimental menu in
+Subject: [PATCH 06/10] Buza: Kerny 6.6.0 features - Experimental menu in
  Hardware (steps/dirs/currents), no BSOD on blank OTP
 
 ---

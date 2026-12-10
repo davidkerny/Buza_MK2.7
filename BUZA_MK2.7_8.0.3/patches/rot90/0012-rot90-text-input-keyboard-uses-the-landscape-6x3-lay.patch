@@ -1,4 +1,4 @@
-From 64c89d26075cc99c189cc6838d8f8032c72a7c55 Mon Sep 17 00:00:00 2001
+From d0884d392e82c0f4ec8d5c3b20029b5047f2a4fc Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:42:25 +0100
 Subject: [PATCH 12/15] rot90: text input keyboard uses the landscape 6x3

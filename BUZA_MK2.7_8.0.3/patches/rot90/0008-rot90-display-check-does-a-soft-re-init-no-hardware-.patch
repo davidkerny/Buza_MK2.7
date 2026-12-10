@@ -1,4 +1,4 @@
-From 1c9ec0ada6578ec488331ecf16e926e422878da3 Mon Sep 17 00:00:00 2001
+From ef3af5def6299a23e6ea15897e1ff0460a19c0a7 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 1 Dec 2026 11:39:51 +0100
 Subject: [PATCH 08/15] rot90: display check does a soft re-init (no hardware

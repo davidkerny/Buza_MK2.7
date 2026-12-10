@@ -1,4 +1,4 @@
-From f14400fb568ca0a3ed9d0c8599d057bacd2e54bd Mon Sep 17 00:00:00 2001
+From 6efcd83c5961e2fe52600f2948848647a0c4a51c Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 1 Dec 2026 11:16:33 +0100
 Subject: [PATCH 06/15] rot90: MADCTL reset check learns readback after init;

@@ -1,7 +1,8 @@
 From e7a7549ad975065990b01cd6fcfa97225e6798d3 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 01:10:29 +0100
-Subject: [PATCH 8/9] Buza: home screen header BUZA MK2.7 instead of PRUSA MINI
+Subject: [PATCH 08/10] Buza: home screen header BUZA MK2.7 instead of PRUSA
+ MINI
 
 ---
  src/gui/screen_home.cpp | 5 ++---

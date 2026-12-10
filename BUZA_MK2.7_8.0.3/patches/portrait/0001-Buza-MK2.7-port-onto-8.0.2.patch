@@ -1,7 +1,7 @@
 From 818b7f888c0ca42a0d960e00333056b1370b56d9 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Mon, 30 Nov 2026 15:06:09 +0100
-Subject: [PATCH 1/9] Buza MK2.7 port onto 8.0.2
+Subject: [PATCH 01/10] Buza MK2.7 port onto 8.0.2
 
 ---
  CMakeLists.txt                                |   7 +
