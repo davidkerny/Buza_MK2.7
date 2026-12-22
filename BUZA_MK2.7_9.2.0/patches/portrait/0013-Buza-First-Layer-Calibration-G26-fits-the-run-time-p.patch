@@ -1,0 +1,69 @@
+From 92c7e4525e2fb67830a822a011b8d379f7f5dcbd Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 02:28:35 +0100
+Subject: [PATCH 13/13] Buza: First Layer Calibration (G26) fits the run-time
+ printer size (shorter snake lines, closer rows, frame below the rear edge,
+ park inside)
+
+---
+ src/marlin_stubs/G26.cpp | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/src/marlin_stubs/G26.cpp b/src/marlin_stubs/G26.cpp
+index 4901a77e..5607b5bf 100644
+--- a/src/marlin_stubs/G26.cpp
++++ b/src/marlin_stubs/G26.cpp
+@@ -2,6 +2,7 @@
+  * @file
+  */
+ #include <algorithm>
++#include <array>
+ 
+ #include "../../lib/Marlin/Marlin/src/module/temperature.h"
+ #include "../../lib/Marlin/Marlin/src/gcode/lcd/M73_PE.h"
+@@ -329,7 +330,30 @@ void FirstLayer::print_shape_2() {
+     go_to_destination(100.f, NAN, NAN, 12.5f, 1000.f);
+     go_to_destination(10.f, 30.f, NAN, extrusion(100.0f, -2.f, 10.f, 30.f), 1000.f);
+ 
++#ifdef BUZA_XY_AXIS_LEN
++    // BUZA: fit the pattern into the run-time printer size (X/Y length 100-600 mm in Experimental).
++    // Printers >= 248x212 print it unchanged at the usual front-left place (the purge line at the front edge is
++    // joined to the pattern by a printed line, so moving it into the middle would draw a long line over the bed).
++    // Smaller printers: the long snake lines end 10 mm before the right edge, the frame+infill square keeps its
++    // size and sits 17 mm below the rear edge, the snake rows get closer together to stay below it.
++    std::array<float, ARRAY_SIZE(snake2)> snake_rt;
++    {
++        const float x_max_rt = std::min<float>(x_max, BUZA_X_MAX_POS - 10);
++        const float top_shift = std::min<float>(0, BUZA_Y_MAX_POS - Y_BED_SIZE); // <= 0
++        const float y_scale = std::clamp<float>((BUZA_Y_MAX_POS - 30.5f - 5 - y_min) / (y5 - y_min), 0.1f, 1);
++        for (size_t i = 0; i < snake_rt.size(); ++i) {
++            const float v = snake2[i];
++            if (i % 2 == 0) { // X
++                snake_rt[i] = (v == x_max) ? x_max_rt : v;
++            } else { // Y: snake rows (<= y5) or frame/infill rows near the rear edge
++                snake_rt[i] = (v <= y5) ? y_min + (v - y_min) * y_scale : v + top_shift;
++            }
++        }
++    }
++    print_snake(snake_rt.data(), snake_rt.size(), 1000.f);
++#else
+     print_snake(snake2, ARRAY_SIZE(snake2), 1000.f);
++#endif
+ 
+     /// finish printing
+     // go_to_destination(NAN, NAN, 2.f, -6.f, 2100.f);
+@@ -340,7 +364,11 @@ void FirstLayer::print_shape_2() {
+     // TODO setprecent? ////M73 P94 R0
+     go_to_destination(NAN, NAN, NAN, -1.f, 2100.f); // G1 E-1 F2100 ; retract
+     go_to_destination(NAN, NAN, 2.2f, NAN, 720.f); // G1 Z2.2 F720 ; Move print head up
++#ifdef BUZA_XY_AXIS_LEN
++    go_to_destination(std::min<float>(178.f, BUZA_X_MAX_POS - 10), std::min<float>(178.f, BUZA_Y_MAX_POS - 10), NAN, NAN, 4200.f); // BUZA: park inside a small printer
++#else
+     go_to_destination(178.f, 178.f, NAN, NAN, 4200.f); // G1 X178 Y178 F4200 ; park print head
++#endif
+     // TODO setprecent? ////M73 P96 R0
+     go_to_destination(NAN, NAN, 30.2f, NAN, 720.f); // G1 Z30.2 F720 ; Move print head further up
+     planner.synchronize(); // G4 ; wait .. finish moves == M400
+-- 
+2.56.0
+

@@ -1,0 +1,342 @@
+From 39d6094305b7a00c0a0b2440c96eb7e9e89be405 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 01:36:22 +0100
+Subject: [PATCH 11/13] Buza: X/Y axis length 100-600 mm = printer size (soft
+ endstops, homing travel, UBL mesh, probe range, print area, parking, power
+ panic, selftest)
+
+---
+ include/marlin/Configuration_MINI.h              | 16 +++++++++++-----
+ include/marlin/Configuration_MINI_adv.h          |  4 ++--
+ lib/Marlin/Marlin/src/feature/print_area.cpp     |  8 ++++++++
+ lib/Marlin/Marlin/src/inc/SanityCheck.h          |  2 ++
+ lib/Marlin/Marlin/src/module/motion.cpp          | 14 ++++++++++++--
+ lib/Marlin/Marlin/src/module/probe.cpp           |  6 ++++++
+ src/common/mapi/parking.cpp                      |  4 ++++
+ src/common/marlin_server.cpp                     |  4 ++++
+ src/common/power_panic.cpp                       | 15 +++++++++++++++
+ src/common/selftest/selftest_MINI.cpp            | 16 ++++++++++++++++
+ src/gui/MItem_experimental_tools.cpp             |  8 ++++----
+ .../store_instances/config_store/store_c_api.cpp |  4 ++--
+ 12 files changed, 86 insertions(+), 15 deletions(-)
+
+diff --git a/include/marlin/Configuration_MINI.h b/include/marlin/Configuration_MINI.h
+index e3b3c440..242ee17a 100644
+--- a/include/marlin/Configuration_MINI.h
++++ b/include/marlin/Configuration_MINI.h
+@@ -742,10 +742,16 @@
+ #define X_MIN_PRINT_POS X_MIN_POS
+ #define X_MAX_PRINT_POS X_MAX_POS
+ #define Y_MAX_POS Y_BED_SIZE
+-// BUZA: X/Y axis length (max travel = soft endstop) per printer from Settings > Hardware > Experimental,
+-// within +-BUZA_XY_LEN_TOLERANCE mm of X_MAX_POS/Y_MAX_POS. Bed size, mesh area and park points stay compiled.
++// BUZA: X/Y axis length = printer size per printer from Settings > Hardware > Experimental,
++// BUZA_XY_LEN_MIN..BUZA_XY_LEN_MAX mm. X_MAX_POS/Y_MAX_POS/X_BED_SIZE/Y_BED_SIZE stay the compiled defaults
++// (248/212, used where a compile-time constant is needed); the run-time size BUZA_X_MAX_POS/BUZA_Y_MAX_POS
++// drives soft endstops, homing travel, bed mesh (UBL), probe range, print area, parking, power panic, selftest.
++// The config store is loaded before static constructors run (main.cpp), so static initializers may use it.
+ #define BUZA_XY_AXIS_LEN
+-#define BUZA_XY_LEN_TOLERANCE 20
++#define BUZA_XY_LEN_MIN 100
++#define BUZA_XY_LEN_MAX 600
++#define BUZA_X_MAX_POS (get_x_max_pos_mm())
++#define BUZA_Y_MAX_POS (get_y_max_pos_mm())
+ #ifdef USE_PRUSA_EEPROM_AS_SOURCE_OF_DEFAULT_VALUES
+     #define DEFAULT_Z_MAX_POS (Z_SIZE + 1)  // BUZA
+     #define Z_MIN_LEN_LIMIT 1
+@@ -995,8 +1001,8 @@
+     #define X_AXIS_UNLOAD_POS mapi::ParkingPosition::unchanged  // BUZA
+     // Specify a park position as { X, Y, Z }
+ 
+-    #define X_NOZZLE_PARK_POINT (X_MAX_POS - 10.0f)
+-    #define Y_NOZZLE_PARK_POINT (Y_MAX_POS - 10.0f)
++    #define X_NOZZLE_PARK_POINT (BUZA_X_MAX_POS - 10.0f) // BUZA: run-time printer size
++    #define Y_NOZZLE_PARK_POINT (BUZA_Y_MAX_POS - 10.0f) // BUZA
+     #define Z_NOZZLE_PARK_POINT 20.0f
+     // #define Z_NOZZLE_PARK_POINT_MIN 10.0f // Always raise the nozzle by this amount when parking on print end
+     #define Z_NOZZLE_PARK_RISE 20.0f // Relative Z rise
+diff --git a/include/marlin/Configuration_MINI_adv.h b/include/marlin/Configuration_MINI_adv.h
+index 0c87afab..4ea7b91e 100644
+--- a/include/marlin/Configuration_MINI_adv.h
++++ b/include/marlin/Configuration_MINI_adv.h
+@@ -414,8 +414,8 @@
+ // Override the mesh area if the automatic (max) area is too large
+ #define MESH_MIN_X 0  // BUZA
+ #define MESH_MIN_Y 0  // BUZA
+-#define MESH_MAX_X X_BED_SIZE  // BUZA
+-#define MESH_MAX_Y Y_BED_SIZE  // BUZA
++#define MESH_MAX_X BUZA_X_MAX_POS  // BUZA: run-time printer size (default = X_BED_SIZE)
++#define MESH_MAX_Y BUZA_Y_MAX_POS  // BUZA
+ #endif
+ 
+ 
+diff --git a/lib/Marlin/Marlin/src/feature/print_area.cpp b/lib/Marlin/Marlin/src/feature/print_area.cpp
+index 64a57049..f28c197e 100644
+--- a/lib/Marlin/Marlin/src/feature/print_area.cpp
++++ b/lib/Marlin/Marlin/src/feature/print_area.cpp
+@@ -10,7 +10,11 @@
+ 
+ #include "print_area.h"
+ 
++#ifdef BUZA_XY_AXIS_LEN
++PrintArea::rect_t PrintArea::bounding_rect = rect_t(X_MIN_POS, Y_MIN_POS, BUZA_X_MAX_POS, BUZA_Y_MAX_POS);
++#else
+ PrintArea::rect_t PrintArea::bounding_rect = rect_t(X_MIN_POS, Y_MIN_POS, X_MAX_POS, Y_MAX_POS);
++#endif
+ PrintArea print_area;
+ 
+ void PrintArea::set_bounding_rect(rect_t new_bounding_rect) {
+@@ -48,5 +52,9 @@ void PrintArea::reset_bounding_rect() {
+ }
+ 
+ PrintArea::rect_t PrintArea::get_bed_rect() {
++#ifdef BUZA_XY_AXIS_LEN
++  return rect_t(X_MIN_POS, Y_MIN_POS, BUZA_X_MAX_POS, BUZA_Y_MAX_POS);
++#else
+   return rect_t(X_MIN_POS, Y_MIN_POS, X_MAX_POS, Y_MAX_POS);
++#endif
+ }
+diff --git a/lib/Marlin/Marlin/src/inc/SanityCheck.h b/lib/Marlin/Marlin/src/inc/SanityCheck.h
+index 873c247c..0c07f7d6 100644
+--- a/lib/Marlin/Marlin/src/inc/SanityCheck.h
++++ b/lib/Marlin/Marlin/src/inc/SanityCheck.h
+@@ -432,8 +432,10 @@ static_assert(Y_MAX_LENGTH >= Y_BED_SIZE, "Movement bounds (Y_MIN_POS, Y_MAX_POS
+   #endif
+ #endif
+ 
++#ifndef BUZA_XY_AXIS_LEN // BUZA: park point is a run-time value
+ constexpr float npp[] = XYZ_NOZZLE_PARK_POINT;
+ static_assert(COUNT(npp) == XYZ, "NOZZLE_PARK_POINT requires X, Y, and Z values.");
++#endif
+ 
+ /**
+  * Options only for EXTRUDERS > 1
+diff --git a/lib/Marlin/Marlin/src/module/motion.cpp b/lib/Marlin/Marlin/src/module/motion.cpp
+index 1c98cf34..3ab66763 100644
+--- a/lib/Marlin/Marlin/src/module/motion.cpp
++++ b/lib/Marlin/Marlin/src/module/motion.cpp
+@@ -103,12 +103,17 @@
+ XYZ_CONSTS(float, base_min_pos,   MIN_POS);
+ #ifdef BUZA_XY_AXIS_LEN
+ // BUZA: X/Y max travel comes from the eeprom like Z (MAX_LENGTH for homing stays the compiled one)
+-const PROGMEM XYZval<float> base_max_pos_P = { get_x_max_pos_mm(), get_y_max_pos_mm(), Z_MAX_POS };
++const PROGMEM XYZval<float> base_max_pos_P = { BUZA_X_MAX_POS, BUZA_Y_MAX_POS, Z_MAX_POS };
+ #else
+ XYZ_CONSTS(float, base_max_pos,   MAX_POS);
+ #endif
+ XYZ_CONSTS(float, base_home_pos,  HOME_POS);
++#ifdef BUZA_XY_AXIS_LEN
++// BUZA: homing travel (1.5x) must cover the run-time axis length
++const PROGMEM XYZval<float> max_length_P = { BUZA_X_MAX_POS - (X_MIN_POS), BUZA_Y_MAX_POS - (Y_MIN_POS), Z_MAX_LENGTH };
++#else
+ XYZ_CONSTS(float, max_length,     MAX_LENGTH);
++#endif
+ XYZ_CONSTS(float, home_bump_mm,   HOME_BUMP_MM);
+ XYZ_CONSTS(signed char, home_dir, HOME_DIR);
+ 
+@@ -200,8 +205,13 @@ float homing_bump_divisor[] = HOMING_BUMP_DIVISOR;
+ // Returns true if XY lies in the region where a printed model can exist:
+ // inside both the heated bed rectangle and the slicer-declared print area (M555).
+ bool is_xy_in_print_region(const xy_pos_t &xy) {
++#ifdef BUZA_XY_AXIS_LEN
++    const bool on_bed = xy.x >= 0 && xy.x <= BUZA_X_MAX_POS
++                     && xy.y >= 0 && xy.y <= BUZA_Y_MAX_POS;
++#else
+     const bool on_bed = xy.x >= 0 && xy.x <= X_BED_SIZE
+                      && xy.y >= 0 && xy.y <= Y_BED_SIZE;
++#endif
+     return on_bed && print_area.get_bounding_rect().contains(xy);
+ }
+ 
+@@ -429,7 +439,7 @@ void restore_feedrate_and_scaling() {
+   axis_limits_t soft_endstop = {
+     { X_MIN_POS, Y_MIN_POS, Z_MIN_POS },
+   #ifdef BUZA_XY_AXIS_LEN
+-    { get_x_max_pos_mm(), get_y_max_pos_mm(), Z_MAX_POS }
++    { BUZA_X_MAX_POS, BUZA_Y_MAX_POS, Z_MAX_POS }
+   #else
+     { X_MAX_POS, Y_MAX_POS, Z_MAX_POS }
+   #endif
+diff --git a/lib/Marlin/Marlin/src/module/probe.cpp b/lib/Marlin/Marlin/src/module/probe.cpp
+index 046703a4..9664f2ce 100644
+--- a/lib/Marlin/Marlin/src/module/probe.cpp
++++ b/lib/Marlin/Marlin/src/module/probe.cpp
+@@ -999,7 +999,11 @@ float probe_at_point(const xy_pos_t &pos, const ProbePtRaise raise_after/*=PROBE
+     return (X_MIN_POS) + probe_offset.x + TERN0(HAS_HOTEND_OFFSET, hotend_currently_applied_offset.x);
+   }
+   float probe_max_x() {
++  #ifdef BUZA_XY_AXIS_LEN
++    return (BUZA_X_MAX_POS) + probe_offset.x;
++  #else
+     return (X_MAX_POS) + probe_offset.x + TERN0(HAS_HOTEND_OFFSET, hotend_currently_applied_offset.x);
++  #endif
+   }
+   float probe_min_y() {
+     return (Y_MIN_POS) + probe_offset.y + TERN0(HAS_HOTEND_OFFSET, hotend_currently_applied_offset.y);
+@@ -1007,6 +1011,8 @@ float probe_at_point(const xy_pos_t &pos, const ProbePtRaise raise_after/*=PROBE
+   float probe_max_y() {
+     #ifdef PROBE_MAX_Y
+       return (PROBE_MAX_Y) + probe_offset.y + TERN0(HAS_HOTEND_OFFSET, hotend_currently_applied_offset.y);
++    #elif defined(BUZA_XY_AXIS_LEN)
++      return (BUZA_Y_MAX_POS) + probe_offset.y;
+     #else
+       return (Y_MAX_POS) + probe_offset.y + TERN0(HAS_HOTEND_OFFSET, hotend_currently_applied_offset.y);
+     #endif
+diff --git a/src/common/mapi/parking.cpp b/src/common/mapi/parking.cpp
+index e21f7a20..40a16cbe 100644
+--- a/src/common/mapi/parking.cpp
++++ b/src/common/mapi/parking.cpp
+@@ -132,7 +132,11 @@ ParkingPosition get_parking_position(ParkPosition position, [[maybe_unused]] std
+         constexpr float corner_margin = 10.0f;
+         return ParkingPosition { corner_margin, static_cast<float>(Y_MAX_POS) - corner_margin, ParkingPosition::AtLeast { .above_print = 20, .absolute = Z_HAND_ACCESS_POS } };
+ #else
++    #ifdef BUZA_XY_AXIS_LEN
++        static const xyz_pos_t print_end_point { { XYZ_NOZZLE_PARK_POINT_ON_PRINT_END } }; // BUZA: run-time size
++    #else
+         static constexpr xyz_pos_t print_end_point { { XYZ_NOZZLE_PARK_POINT_ON_PRINT_END } };
++    #endif
+         return ParkingPosition { print_end_point.x, print_end_point.y, print_end_point.z };
+ #endif
+     }
+diff --git a/src/common/marlin_server.cpp b/src/common/marlin_server.cpp
+index b80a7152..0d43e0fb 100644
+--- a/src/common/marlin_server.cpp
++++ b/src/common/marlin_server.cpp
+@@ -3565,7 +3565,11 @@ void unpark_head_XY(void) {
+     const float traverse_z = std::max(server.resume.pos.z, planner.max_printed_z) + traverse_clearance;
+     do_blocking_move_to_z(std::min(current_position.z, traverse_z), NOZZLE_PARK_Z_FEEDRATE, Segmented::yes);
+ 
++#ifdef BUZA_XY_AXIS_LEN
++    mapi::park({ .x = server.resume.pos.x, .y = std::min<float>(server.resume.pos.y, BUZA_Y_MAX_POS) });
++#else
+     mapi::park({ .x = server.resume.pos.x, .y = std::min<float>(server.resume.pos.y, Y_BED_SIZE) });
++#endif
+ }
+ 
+ void unpark_head_ZE(void) {
+diff --git a/src/common/power_panic.cpp b/src/common/power_panic.cpp
+index 148caed1..75a05150 100644
+--- a/src/common/power_panic.cpp
++++ b/src/common/power_panic.cpp
+@@ -727,10 +727,17 @@ void panic_loop() {
+ #endif
+ 
+         // extend XY endstops so that we can still retract/park within an interrupted homing move
++#ifdef BUZA_XY_AXIS_LEN
++        soft_endstop.min.x = X_MIN_POS - (BUZA_X_MAX_POS - X_MIN_POS);
++        soft_endstop.max.x = BUZA_X_MAX_POS + (BUZA_X_MAX_POS - X_MIN_POS);
++        soft_endstop.min.y = Y_MIN_POS - (BUZA_Y_MAX_POS - Y_MIN_POS);
++        soft_endstop.max.y = BUZA_Y_MAX_POS + (BUZA_Y_MAX_POS - Y_MIN_POS);
++#else
+         soft_endstop.min.x = X_MIN_POS - (X_MAX_POS - X_MIN_POS);
+         soft_endstop.max.x = X_MAX_POS + (X_MAX_POS - X_MIN_POS);
+         soft_endstop.min.y = Y_MIN_POS - (Y_MAX_POS - Y_MIN_POS);
+         soft_endstop.max.y = Y_MAX_POS + (Y_MAX_POS - Y_MIN_POS);
++#endif
+ 
+         // resume motion and keep consistent speeds/rates
+         crash_s.set_state(Crash_s::RECOVERY);
+@@ -888,11 +895,19 @@ void panic_loop() {
+                     {
+                         // Move to X edge of printer in direction of nearest X end of print area.
+                         // X_*_PRINT_POS excludes per-printer hardware outside the print area (nozzle cleaner / waste bin).
++#ifdef BUZA_XY_AXIS_LEN
++                        current_position.x = (current_position.x < (print_rect.a.x + print_rect.b.x) / 2 ? X_MIN_PRINT_POS : BUZA_X_MAX_POS);
++#else
+                         current_position.x = (current_position.x < (print_rect.a.x + print_rect.b.x) / 2 ? X_MIN_PRINT_POS : X_MAX_PRINT_POS);
++#endif
+                     }
+                 } else {
+                     // we might be anywhere, plan some move towards the endstop
++#ifdef BUZA_XY_AXIS_LEN
++                    current_position.x = current_position.x - (BUZA_X_MAX_POS - X_MIN_POS);
++#else
+                     current_position.x = current_position.x - (X_MAX_POS - X_MIN_POS);
++#endif
+                 }
+                 line_to_current_position(POWER_PANIC_X_FEEDRATE);
+                 planner.start_moving();
+diff --git a/src/common/selftest/selftest_MINI.cpp b/src/common/selftest/selftest_MINI.cpp
+index e83aff53..828ee64c 100644
+--- a/src/common/selftest/selftest_MINI.cpp
++++ b/src/common/selftest/selftest_MINI.cpp
+@@ -52,11 +52,19 @@ static constexpr size_t z_fr_tables_size = sizeof(Zfr_table_fw) / sizeof(Zfr_tab
+ 
+ const AxisConfig_t selftest::Config_XAxis = {
+     .partname = "X-Axis",
++#ifdef BUZA_XY_AXIS_LEN // BUZA: run-time axis length (store is loaded before static init)
++    .length = BUZA_X_MAX_POS - (X_MIN_POS),
++    .fr_table_fw = XYfr_table,
++    .fr_table_bw = XYfr_table,
++    .length_min = BUZA_X_MAX_POS - (X_MIN_POS),
++    .length_max = BUZA_X_MAX_POS - (X_MIN_POS) + X_END_GAP,
++#else
+     .length = X_MAX_LENGTH,
+     .fr_table_fw = XYfr_table,
+     .fr_table_bw = XYfr_table,
+     .length_min = X_MAX_LENGTH,
+     .length_max = X_MAX_LENGTH + X_END_GAP,
++#endif
+     .axis = X_AXIS,
+     .steps = xy_fr_table_size * 2,
+     .movement_dir = -X_HOME_DIR, // BUZA MK2.7: X homes to min (X_HOME_DIR -1) like MK3.5, MINI homes to max
+@@ -66,11 +74,19 @@ const AxisConfig_t selftest::Config_XAxis = {
+ 
+ const AxisConfig_t selftest::Config_YAxis = {
+     .partname = "Y-Axis",
++#ifdef BUZA_XY_AXIS_LEN
++    .length = BUZA_Y_MAX_POS - (Y_MIN_POS),
++    .fr_table_fw = XYfr_table,
++    .fr_table_bw = XYfr_table,
++    .length_min = BUZA_Y_MAX_POS - Y_MIN_POS - 2, // add slight tolerance due to construction imperfection
++    .length_max = BUZA_Y_MAX_POS - (Y_MIN_POS) + Y_END_GAP,
++#else
+     .length = Y_MAX_LENGTH,
+     .fr_table_fw = XYfr_table,
+     .fr_table_bw = XYfr_table,
+     .length_min = Y_MAX_LENGTH - 2, // add slight tolerance due to construction imperfection
+     .length_max = Y_MAX_LENGTH + Y_END_GAP,
++#endif
+     .axis = Y_AXIS,
+     .steps = xy_fr_table_size * 2,
+     .movement_dir = 1,
+diff --git a/src/gui/MItem_experimental_tools.cpp b/src/gui/MItem_experimental_tools.cpp
+index 5636eb96..645b993e 100644
+--- a/src/gui/MItem_experimental_tools.cpp
++++ b/src/gui/MItem_experimental_tools.cpp
+@@ -25,13 +25,13 @@ void MI_ALT_FAN::OnChange([[maybe_unused]] size_t old_index) {
+ /*****************************************************************************/
+ // MI_X_AXIS_LEN, MI_Y_AXIS_LEN, MI_RESET_XY_AXIS_LEN (BUZA)
+ static constexpr NumericInputConfig x_axis_len_spin_config {
+-    .min_value = X_MAX_POS - BUZA_XY_LEN_TOLERANCE,
+-    .max_value = X_MAX_POS + BUZA_XY_LEN_TOLERANCE,
++    .min_value = BUZA_XY_LEN_MIN,
++    .max_value = BUZA_XY_LEN_MAX,
+     .unit = Unit::millimeter,
+ };
+ static constexpr NumericInputConfig y_axis_len_spin_config {
+-    .min_value = Y_MAX_POS - BUZA_XY_LEN_TOLERANCE,
+-    .max_value = Y_MAX_POS + BUZA_XY_LEN_TOLERANCE,
++    .min_value = BUZA_XY_LEN_MIN,
++    .max_value = BUZA_XY_LEN_MAX,
+     .unit = Unit::millimeter,
+ };
+ 
+diff --git a/src/persistent_stores/store_instances/config_store/store_c_api.cpp b/src/persistent_stores/store_instances/config_store/store_c_api.cpp
+index 45b774d0..ab4b7650 100644
+--- a/src/persistent_stores/store_instances/config_store/store_c_api.cpp
++++ b/src/persistent_stores/store_instances/config_store/store_c_api.cpp
+@@ -24,8 +24,8 @@ extern "C" float get_z_max_pos_mm() {
+ 
+ #ifdef BUZA_XY_AXIS_LEN
+ namespace {
+-bool buza_xy_len_valid(float len, float def) {
+-    return len >= def - BUZA_XY_LEN_TOLERANCE && len <= def + BUZA_XY_LEN_TOLERANCE;
++bool buza_xy_len_valid(float len, [[maybe_unused]] float def) {
++    return len >= BUZA_XY_LEN_MIN && len <= BUZA_XY_LEN_MAX;
+ }
+ } // namespace
+ 
+-- 
+2.56.0
+

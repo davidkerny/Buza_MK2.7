@@ -1,0 +1,114 @@
+From 90018a0a1defc4946234a5b33bcaf8746978a6c4 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 01:07:14 +0100
+Subject: [PATCH 07/13] Buza: Ignore Calibration switch (Settings > Hardware) -
+ no calibration wizard/selftest warnings
+
+---
+ src/common/selftest/selftest_result_evaluation.cpp       | 5 +++++
+ src/gui/MItem_tools.cpp                                  | 9 +++++++++
+ src/gui/MItem_tools.hpp                                  | 9 +++++++++
+ src/gui/screen_menu_hardware.hpp                         | 1 +
+ src/gui/screen_menu_selftest_snake.cpp                   | 3 ++-
+ .../store_instances/config_store/store_definition.hpp    | 3 +++
+ 6 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/src/common/selftest/selftest_result_evaluation.cpp b/src/common/selftest/selftest_result_evaluation.cpp
+index b959b399..b8ea62ad 100644
+--- a/src/common/selftest/selftest_result_evaluation.cpp
++++ b/src/common/selftest/selftest_result_evaluation.cpp
+@@ -29,6 +29,11 @@ bool is_selftest_successfully_completed() {
+     return true;
+ #endif
+ 
++    // BUZA: opt-in switch (Settings > Hardware > Ignore Calibration), default off
++    if (config_store().buza_ignore_calibration.get()) {
++        return true;
++    }
++
+     const SelftestResult sr = config_store().selftest_result.get();
+ 
+     const auto all_passed = [](std::same_as<TestResult> auto... results) -> bool {
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index e1baa866..7498deba 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -569,6 +569,15 @@ void MI_PRINT_PROGRESS_TIME::OnClick() {
+     config_store().print_progress_time.set(static_cast<uint16_t>(value()));
+ }
+ 
++/*****************************************************************************/
++// MI_BUZA_IGNORE_CALIBRATION
++MI_BUZA_IGNORE_CALIBRATION::MI_BUZA_IGNORE_CALIBRATION()
++    : WI_ICON_SWITCH_OFF_ON_t(config_store().buza_ignore_calibration.get(), _(label), nullptr, is_enabled_t::yes, is_hidden_t::no) {}
++
++void MI_BUZA_IGNORE_CALIBRATION::OnChange(size_t) {
++    config_store().buza_ignore_calibration.set(value());
++}
++
+ /*****************************************************************************/
+ // MI_INFO_BED_TEMP
+ MI_INFO_BED_TEMP::MI_INFO_BED_TEMP()
+diff --git a/src/gui/MItem_tools.hpp b/src/gui/MItem_tools.hpp
+index 2979f8e7..013f593f 100644
+--- a/src/gui/MItem_tools.hpp
++++ b/src/gui/MItem_tools.hpp
+@@ -318,6 +318,15 @@ public:
+     virtual void OnChange(size_t old_index) override;
+ };
+ 
++// BUZA: skip the calibration wizard / "selftest not completed" warnings
++class MI_BUZA_IGNORE_CALIBRATION : public WI_ICON_SWITCH_OFF_ON_t {
++    constexpr static const char *const label = N_("Ignore Calibration");
++
++public:
++    MI_BUZA_IGNORE_CALIBRATION();
++    virtual void OnChange(size_t old_index) override;
++};
++
+ class MI_INFO_BED_TEMP : public MenuItemAutoUpdatingLabel<float> {
+ public:
+     MI_INFO_BED_TEMP();
+diff --git a/src/gui/screen_menu_hardware.hpp b/src/gui/screen_menu_hardware.hpp
+index 4570460a..ed2c66b2 100644
+--- a/src/gui/screen_menu_hardware.hpp
++++ b/src/gui/screen_menu_hardware.hpp
+@@ -43,6 +43,7 @@ using ScreenMenuHardwareBase = BasicScreenMenu<
+ #endif
+ #if PRINTER_IS_PRUSA_MINI()
+     MI_BUZA_EXPERIMENTAL_SETTINGS, // BUZA
++    MI_BUZA_IGNORE_CALIBRATION, // BUZA
+ #endif
+ 
+ // ================================
+diff --git a/src/gui/screen_menu_selftest_snake.cpp b/src/gui/screen_menu_selftest_snake.cpp
+index bbc7f050..6ce61f77 100644
+--- a/src/gui/screen_menu_selftest_snake.cpp
++++ b/src/gui/screen_menu_selftest_snake.cpp
+@@ -455,7 +455,8 @@ bool ScreenMenuSTSWizard::should_show() {
+ #else
+     // A crude heuristic to make the wizard show only "on the first run".
+     // Yes, we are ignoring other selftest results outside of this struct, but this is good enough for the purpose.
+-    return config_store().selftest_result.get() == config_store_ns::defaults::selftest_result;
++    // BUZA: no first-run calibration wizard when the user chose to ignore calibration
++    return !config_store().buza_ignore_calibration.get() && config_store().selftest_result.get() == config_store_ns::defaults::selftest_result;
+ #endif
+ }
+ 
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 0cee1810..3fbd0dfe 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -952,6 +952,9 @@ struct CurrentStore
+ 
+     StoreItem<bool, false, ItemFlag::features, journal::hash("Happy Printing Seen")> happy_printing_seen;
+ 
++    /// BUZA: user chose to ignore the selftest/calibration state (no wizard/warning at boot, no prompt before print)
++    StoreItem<bool, false, ItemFlag::features, journal::hash("Buza Ignore Calibration")> buza_ignore_calibration;
++
+ #if HAS_ILI9488_DISPLAY()
+     StoreItem<bool, false, ItemFlag::hw_config | ItemFlag::common_misconfigurations, journal::hash("Reduce Display Baudrate")> reduce_display_baudrate;
+ #endif
+-- 
+2.56.0
+

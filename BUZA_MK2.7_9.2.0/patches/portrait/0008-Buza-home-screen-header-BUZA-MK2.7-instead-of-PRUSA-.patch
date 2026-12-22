@@ -1,0 +1,29 @@
+From b839ba65ed1adba409fd342aa6caf9b9201fe6be Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 3 Dec 2026 01:10:29 +0100
+Subject: [PATCH 08/13] Buza: home screen header BUZA MK2.7 instead of PRUSA
+ MINI
+
+---
+ src/gui/screen_home.cpp | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index 534c3392..0d3118e2 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -238,9 +238,8 @@ screen_home_data_t::screen_home_data_t()
+         // #error dead code found by automatic analyses (see BFW-5461)
+         sb.append_string("SIGNATURE OAK ");
+ #else
+-        sb.append_string("PRUSA ");
+-        sb.append_string(PrinterModelInfo::current().display_str());
+-        sb.append_string(" ");
++        // Buza: home screen header shows the printer name instead of "PRUSA MINI"
++        sb.append_string("BUZA MK2.7 ");
+ #endif
+         sb.append_string(version::project_version);
+         sb.append_string(version::project_version_suffix_short);
+-- 
+2.56.0
+
