@@ -14,24 +14,24 @@ An upgrade project enabling you to run Prusa MINI's Buddy board control electron
 
 ---
 
-## 🧪 Firmware 9.2.0 buza2 (testing)
+## 💾 Firmware 9.2.0 buza3 (newest)
 
 <p align="center"><a href="images/mk27_fw_9.2.0_wip.jpg"><img src="images/mk27_fw_9.2.0_wip.jpg" width="60%" alt="Buza MK2.7 boot screen of the firmware 9.2.0, landscape display"></a></p>
 
 Folder [`BUZA_MK2.7_9.2.0/`](BUZA_MK2.7_9.2.0/) – based on official Prusa-Firmware-Buddy v9.2.0 for MINI. Runs on a Buza MK2.7 (photo);
-the release **9.2.0 buza3/buzaR3** is getting close. Until then 8.0.3 below is the stable one.
+buzaR3-200 tested on a real printer.
 
 * `BUZA_MK27_9.2.0_buza<N>-200/400.bbf` – standard (portrait) display, 200/400-step X/Y motors
 * `BUZA_MK27_9.2.0_buzaR<N>-200/400.bbf` – experimental landscape (ROT90) display
+* Landscape: Bůža boot logo, tidier printing screen, print preview by knob, no QR codes
 * Everything from 8.0.3 buza3 plus: X/Y printer size 100–600 mm (Settings → Hardware → Experimental) driving
   travel limits, homing, bed mesh, probe range, parking, selftest and first layer calibration; ROT90 splash logo
-* ⚠️ Known issue in buza2: a shortened Y axis length does not yet stop the end-of-print park from hitting the front end – fixed in buza3
 * [`patches/portrait/`](BUZA_MK2.7_9.2.0/patches/portrait/), [`patches/rot90/`](BUZA_MK2.7_9.2.0/patches/rot90/) – changes against clean Prusa v9.2.0
 * Details, build steps and after-flash checks in [`BUZA_MK2.7_9.2.0/README.md`](BUZA_MK2.7_9.2.0/README.md)
 
 ---
 
-## 💾 Firmware 8.0.3 (newest stable)
+## 💾 Firmware 8.0.3 (previous)
 
 Folder [`BUZA_MK2.7_8.0.3/`](BUZA_MK2.7_8.0.3/) – based on official Prusa-Firmware-Buddy v8.0.3 for MINI:
 

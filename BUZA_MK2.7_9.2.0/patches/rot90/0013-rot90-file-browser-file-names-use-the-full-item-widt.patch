@@ -1,7 +1,7 @@
 From b77997c5f396736d2f4d4902602b0dba07f3500e Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:46:39 +0100
-Subject: [PATCH 13/16] rot90: file browser - file names use the full item
+Subject: [PATCH 13/26] rot90: file browser - file names use the full item
  width (no empty icon column / side padding)
 
 ---

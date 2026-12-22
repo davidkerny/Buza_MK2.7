@@ -1,7 +1,7 @@
 From 552d56321db86fa65210dac7d185c8dd9fdbc779 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:09:37 +0100
-Subject: [PATCH 09/16] rot90: SWD diagnostics for display reset check
+Subject: [PATCH 09/26] rot90: SWD diagnostics for display reset check
  (buza_lcd_dbg counters)
 
 ---

@@ -1,7 +1,7 @@
 From 3a420a05d46ed17dd13b497bb20e80d47a47ac27 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Mon, 30 Nov 2026 18:41:13 +0100
-Subject: [PATCH 01/16] rot90: landscape 320x240 base (display size, MADCTL,
+Subject: [PATCH 01/26] rot90: landscape 320x240 base (display size, MADCTL,
  GuiDefaults)
 
 ---

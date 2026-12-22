@@ -1,0 +1,56 @@
+From 1b5a7a01e12d88897ed3ec7bd968b1ff21f348f3 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 14:11:47 +0100
+Subject: [PATCH 18/26] rot90: footer in the small font and 3 px lower,
+ printing screen file name + progress bar 3 px lower
+
+---
+ include/guiconfig/GuiDefaults.hpp | 8 ++++++++
+ src/gui/screen_printing.cpp       | 6 +++---
+ 2 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 9d306a8b..9243581c 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -17,12 +17,20 @@ struct GuiDefaults {
+     // Footer settings
+     static constexpr size_t FooterLines = FOOTER_LINES__;
+     static constexpr size_t FooterIconTextSpace = 3; // space between icon and text of footer item in px
++#if BUZA_ROT90
++    static constexpr padding_ui8_t FooterPadding = { 4, 7, 4, 1 }; // BUZA_ROT90: footer lines 3 px lower (same total height)
++#else
+     static constexpr padding_ui8_t FooterPadding = { 4, 4, 4, 4 }; // number of edge pixels that will remain black in all cases
++#endif
+     static constexpr size_t FooterLinesSpace = 8; // space between footer lines
+     static constexpr Rect16::Height_t FooterItemHeight = 16; // must match font and icon height
+     static constexpr size_ui16_t FooterIconSize = { 16, FooterItemHeight }; // DO NOT CHANGE HEIGHT!!! it must match item height (item height can be changed instead), real icon height can be smaller
+     static constexpr Rect16::Height_t FooterTextHeight = FooterItemHeight; // DO NOT CHANGE!!!        it must match item height (item height can be changed instead), real text height can be smaller
++#if BUZA_ROT90
++    static constexpr Font FooterFont = Font::small; // BUZA_ROT90: smallest font (7x13) for temperatures etc.
++#else
+     static constexpr Font FooterFont = Font::special; // TODO font_9x16, IT MUST MATCH OR BE SMALLER THAN FooterItemHeight!!!
++#endif
+ 
+     // display specific defaults
+ #if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index f21560ba..7315bfd0 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -181,9 +181,9 @@ screen_printing_data_t::screen_printing_data_t()
+ #if HAS_MINI_DISPLAY()
+ #if BUZA_ROT90
+     // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
+-    , w_filename(this, Rect16(4, 25, 312, 22))
+-    , w_progress(this, Rect16(10, 49, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+-    , w_progress_txt(this, Rect16(4, 66, 92, 30)) // font: Normal (11x18 px)
++    , w_filename(this, Rect16(4, 28, 312, 22))
++    , w_progress(this, Rect16(10, 52, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
++    , w_progress_txt(this, Rect16(4, 69, 92, 30)) // font: Normal (11x18 px)
+     , w_time_label(this, Rect16(98, 63, 104, 18), is_multiline::no)
+     , w_time_value(this, Rect16(98, 81, 104, 20), is_multiline::no)
+     , w_etime_label(this, Rect16(206, 63, 112, 18), is_multiline::no)
+-- 
+2.56.0
+

@@ -1,43 +1,98 @@
-# Buza MK2.7 – firmware 9.2.0
+# Bůža MK2.7 – firmware 9.2.0 (the Brno edition, šohaji)
 
-> **Testovací verze – na tiskárně zatím NEOVĚŘENO** (jen překlad a simulátor). Výsledky testů doplníme.
+Prusa MK3 frame + Prusa MINI Buddy board = **Bůža MK2.7**. Built on Prusa-Firmware-Buddy **v9.2.0** (MINI build 17496).
+The firmware is betálné, the documentation is in hantec. If you don't gómat, the glossary is at the bottom. Read it twice, you cajzl.
 
-Postaveno na Prusa-Firmware-Buddy **v9.2.0** (MINI Buddy deska, MK3 rám). Verze: `9.2.0+17496.buzaR2-400` = oficiální Prusa verze + číslo Prusa buildu, za tím naše označení:
-`buza` = displej na výšku, `buzaR` = na šířku (rot90), číslo = naše verze (pro 9.2.0 od 1), `-200`/`-400` = X/Y motory.
+## Version scheme
 
-## Soubory
-- `BUZA_MK27_9.2.0_buza2-200.bbf` / `buza2-400.bbf` – displej na výšku, X/Y motory 1,8° / 0,9°
-- `BUZA_MK27_9.2.0_buzaR2-200.bbf` / `buzaR2-400.bbf` – displej na šířku (320×240), experimentální
-- `Configuration_MINI.h`, `Configuration_MINI_adv.h` – konfigurace Marlinu
-- `patches/portrait/` – změny proti čistému Prusa v9.2.0
-- `patches/rot90/` – displej na šířku, aplikuje se navíc na portrait
+`9.2.0+17496.buzaR3-200`
+- `9.2.0+17496` = the official Prusa version and MINI build number. Prusa Connect looks at this part, so we leave it alone, like the Prýgl in August.
+- `buza` = display upright (portrait), `buzaR` = display lying on its side (landscape, 320×240), like a borec after the third škopek.
+- the number = our release counter
+- `-200` / `-400` = X/Y motors 1.8° / 0.9°
 
-## Novinky Prusa 9.2.0 pro MINI
-- Nové menu **Printer Functions** (v Nastavení i v Tune) – Crash Detection, Autoload, G-Code Checks atd. se přesunuly sem
-- Rychlejší Connect a PrusaLink upload, Wi-Fi na nejsilnější AP, bezpečnostní opravy, při 1. startu aktualizace ESP
-- Pauza u vršku Z už neujede níž, M92 se při homingu neresetuje
+## Files
 
-## Co je navíc proti Prusa 9.2.0
-Vše z 8.0.3 buza3 (konfigurace MK2.7, Kernyho ikony a experimentální menu, Ignore Calibration, MK3.5 G-cody, hlavička „BUZA MK2.7“, crash detection vypnutá, nižší limity pro 400-krok motory) a navíc:
-- **Velikost tiskárny X/Y 100–600 mm** (Nastavení → Hardware → Experimental: X-axis length, Y-axis length). Řídí se tím:
-  maximální dojezd, homing, měření podložky (síť 21×21 přes celou plochu), dosah sondy, oblast tisku, parkování,
-  výpadek proudu, selftest os X/Y, Move Axis a kalibrace první vrstvy (na menší tiskárně se vzor zmenší).
-  Výchozí 248×212 = chování jako dřív. Oprava: dřív se pohyb za 248/212 mm tiše zahodil.
-- ROT90: logo BŮŽA MK2.7 na úvodní obrazovce
+- `BUZA_MK27_9.2.0_buza<N>-200.bbf` / `-400.bbf` – portrait
+- `BUZA_MK27_9.2.0_buzaR<N>-200.bbf` / `-400.bbf` – landscape, experimental
+- `Configuration_MINI.h`, `Configuration_MINI_adv.h` – Marlin config
+- `patches/portrait/` – everything we changed against clean Prusa v9.2.0
+- `patches/rot90/` – the landscape display, applied on top of portrait
 
-## Build
+## What's different from Prusa (aneb co jsme tam nadrbli)
+
+- MK3 frame motion: X/Y/Z/E steps, directions and currents for the MK3 mechanics; motion limits follow the MK3.5, not a šalina driver late for his shift.
+- 400-step variant gets lower limits for **all** firmware moves (XY 150 mm/s, accel 1000, probe/homing/park slower). 0.9° motors lose torque at speed faster than a Brno bar loses its terrace in October.
+- Crash detection is **off** by default. The MINI stallguard tuning on an MK3 frame throws false crashes more often than a drunk on Kobližná throws up.
+- Experimental menu (Settings → Hardware → Experimental, from Kerny's 6.6.0): steps, directions, currents for X Y Z E, Z length, **X/Y axis length** per printer.
+- **Ignore Calibration** switch (Settings → Hardware, off by default): no calibration wizard and no "Please complete Calibrations" nagging. The selftest still runs from the menu if you feel like doing some hokna.
+- MK3.5/MK3.5S G-codes are accepted as compatible. For Prusa Connect the printer stays a MINI. In the slicer add the MINI thumbnails `16x16, 220x124, 240x240` QOI, otherwise the printer shows you exactly as much preview as a Praguer sees zoncna.
+- No BSOD on a blank OTP (boards without a serial number), from Kerny.
+- Home screen header reads **BUZA MK2.7**, Kerny's icons and logo, Pepa's face where Prusa put theirs.
+- **X/Y axis length = printer size** (100–600 mm): travel limits, homing, bed mesh, probe range, print area, parking, power panic, selftest and first layer calibration all follow it.
+
+### Landscape only (buzaR), new in buza3
+- Bůža logo on the boot screen, because a boot without a logo is like Brno without the Petrov cathedral: technically still there, but who would know.
+- Printing screen: status messages ("Waiting for hotend" and friends) and the footer in the smallest font, footer, file name and progress bar 3 px lower. It used to be crammed at the top like a šalina at five o'clock.
+- Printing time and Remaining time on one row; Remaining time now ends where the progress bar ends instead of licking the screen edge.
+- **Preview screen during a print** (thumbnail, progress bar, %): turn the knob one step past Stop (or Home after the print), or wait 30 s without touching anything. Any turn or click brings you back. Prusa never showed this screen on a MINI at all; now you can stare at your Benchy like a tourist at the Brno astronomical clock, wondering what it actually does.
+- Red error screens and warning dialogs: no QR code, no "Scan me!". Nobody scans a QR code at 2 a.m. with a blob of PETG on the hotend.
+- "Heating disabled due to 30 minutes of inactivity" fits on the screen.
+- Flash is 99.9 % full. There is about as much room left as in a Kotlářská pub on a match day.
+
+### Axis length – how to stop the bed hitting the front
+The Y-axis length is the **maximum Y coordinate**, not the travel. Our slicer profile parks at `G1 X241 Y201`, so any length of 201 or more changes nothing. In Control → Move Axis step Y forward 1 mm at a time, find where the bed hits, set the length 2–3 mm less and save with **Yes** (No throws it away, like a Prague tourist throws away a Starobrno). Better still, replace the park line in the end G-code with `G27 W0`: the firmware then parks 10 mm short of the configured ends and you never touch the slicer again.
+
+What we **didn't** touch: thermal protection, heating, safety checks. Those stay exactly Prusa's. We joke about Brno, not about a hotend on fire.
+
+## New in Prusa 9.2.0 that matters on a MINI
+
+- New **Printer Functions** menu (Settings and Tune): Crash Detection, Autoload, G-Code Checks and the other toggles moved here.
+- Faster Prusa Connect transfers. Plain G-code from Connect starts printing before the download finishes.
+- PrusaLink uploads survive bad Wi-Fi. Wi-Fi picks the strongest access point. The Wi-Fi module gets updated on the first start, so give it a minute, like the šalina at Česká.
+- Security fixes for Wi-Fi, Connect and USB drives.
+- A pause or filament change near the top of Z no longer resumes lower. Z no longer grinds into its end before homing. The 2-second screen freeze after boot is gone. `M92` steps are no longer reset by homing.
+- Save Logs To File now creates a new file each time.
+- Display brightness/dimming: not for the MINI. Tough luck, buy a lamp.
+
+## After flashing
+
+1. 400-step: Experimental → **Reset steps**, then check that a 100 mm move is really 100 mm. Measure it, don't guess it like a tram timetable.
+2. Set the **X/Y axis length** to the real travel of YOUR printer, rather 1–2 mm shorter. Every Bůža is a little different, like every pub's škopek.
+3. Check Printer Functions → **Crash Detection** is off. A value stored by older firmware wins over our default.
+4. Going back to 6.x may wipe the settings. The config only migrates forward, like a Brno guy who once moved to Prague.
+
+## Build it yourself
+
 ```
 git clone --depth 1 --branch v9.2.0 https://github.com/prusa3d/Prusa-Firmware-Buddy.git && cd Prusa-Firmware-Buddy
-git am ../patches/portrait/*.patch          # + ../patches/rot90/*.patch pro verzi na šířku
+git am ../patches/portrait/*.patch          # + ../patches/rot90/*.patch for landscape
 python utils/build.py --preset mini --build-type release --bootloader yes \
-  --version-suffix=+17496.buzaR2-400 --version-suffix-short=+17496 \
-  -DBUZA_XY_MOTOR_STEPS:STRING=200          # nebo 400; rot90: + -DBUZA_ROT90:BOOL=ON
+  --version-suffix=+17496.buzaR3-200 --version-suffix-short=+17496 \
+  -DBUZA_XY_MOTOR_STEPS:STRING=200          # or 400
 ```
 
-## Po flashi
-- Při prvním startu se může aktualizovat Wi-Fi modul, chvíli to trvá
-- Ověřit, že Crash Detection je vypnutá (teď v Printer Functions)
-- 400-krok: v experimentálním menu dát **Reset kroků** a ověřit, že 100 mm = 100 mm
-- Velikost X/Y nastavit podle skutečného dojezdu kusu (raději o 1–2 mm méně), uložit přes Save and return → Yes (restart);
-  ve sliceru nastavit stejnou velikost podložky
-- Flash 99,2 % (na výšku) / 99,6 % (na šířku) – místa na další funkce je málo
+About 6 minutes on 8 cores. Exactly long enough for one škopek, if you're a professional.
+
+## Disclaimer
+
+Compiled, tested in the simulator, and buzaR3-200 runs on a real Bůža (stakeholder-approved: "maká to"). The other variants are the same code with different motor steps. If it breaks, you get to keep both pieces. Warranty is the same as for a bike left unlocked in the štatl.
+
+## Hantec for cajzli
+
+For cajzli, who need subtitles in their own country. Dry definition first, the honest one after.
+
+| Word | What |
+|---|---|
+| cajzl | a Praguer; that's you, or close enough |
+| šalina | tram; a sweaty tin can full of other people's armpits, on rails |
+| štatl | Brno city centre; everywhere else is a clerical error |
+| Prýgl | the Brno reservoir; green soup you fall into and climb out of with a new skin disease |
+| hokna | work; the thing that happens between two beers if you are careless |
+| škopek | beer, glass included; the unit of time, truth and bladder damage |
+| love | money; this project makes none, in either sense |
+| betálné | great, excellent; said of goulash, a firmware build, or clean results from the clap clinic |
+| čurina | fun; the only wages paid here |
+| gómat | to get it, understand; if you don't, read it again, you muppet |
+| rožnout | to switch on: a light, a printer, never your partner after this many hours of firmware |
+| zoncna | the sun; a thing developers have heard rumours about |

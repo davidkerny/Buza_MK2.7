@@ -1,7 +1,7 @@
 From 6b10973a2103b485b4810606aa706cc3e35ac97e Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:35:33 +0100
-Subject: [PATCH 11/16] rot90: back to Prusa's full display reset on a failed
+Subject: [PATCH 11/26] rot90: back to Prusa's full display reset on a failed
  check (readback now recognised, so it only fires on a real glitch)
 
 ---

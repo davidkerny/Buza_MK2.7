@@ -1,7 +1,7 @@
 From 22a2bdcf0fb0e589b9af5702357252cda24326d3 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Mon, 30 Nov 2026 18:52:16 +0100
-Subject: [PATCH 02/16] rot90: simulator-only software transpose
+Subject: [PATCH 02/26] rot90: simulator-only software transpose
  (BUZA_ROT90_SWEMU)
 
 ---

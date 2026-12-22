@@ -1,7 +1,7 @@
 From 90a7771b68fb5387be2d676efe9cfc2bd4cb2da5 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 00:42:25 +0100
-Subject: [PATCH 12/16] rot90: text input keyboard uses the landscape 6x3
+Subject: [PATCH 12/26] rot90: text input keyboard uses the landscape 6x3
  layout (4x5 rows were 24 px, the 44x33 icons overflowed)
 
 ---

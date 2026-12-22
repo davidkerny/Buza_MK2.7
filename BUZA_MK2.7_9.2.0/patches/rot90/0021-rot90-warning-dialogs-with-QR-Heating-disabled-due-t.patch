@@ -1,0 +1,35 @@
+From 5e9d06147df3e2ab7f13e6b6778ee6c6eb654b7c Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 14:12:33 +0100
+Subject: [PATCH 21/26] rot90: warning dialogs with QR (Heating disabled due to
+ 30 minutes of inactivity...) use the two-column layout so the text fits
+
+---
+ src/gui/standard_frame/frame_qr_prompt.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index 8d7e5579..49a1eb64 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -43,7 +43,7 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+ {
+     qr.SetAlignment(Align_t::CenterTop());
+     parent->CaptureNormalWindow(radio);
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90 // BUZA_ROT90: landscape uses the two-column layout
+     scan_me.SetAlignment(Align_t::CenterTop());
+ #else // MINI
+     scan_me.SetAlignment(Align_t::LeftCenter());
+@@ -79,7 +79,7 @@ void FrameQRPrompt::layout_contents() {
+     const Rect16 f = inner_frame.GetRect();
+     const int16_t row = txt_height; // height of one details/link row
+ 
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90 // BUZA_ROT90: the MINI single column left ~14 px for the text in 240 px height
+     // Two columns: text on the left, QR on the right.
+     const int16_t left_w = f.Width() - qr_size - spacing;
+     const int16_t right_x = f.Left() + left_w + spacing;
+-- 
+2.56.0
+

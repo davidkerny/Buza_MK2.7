@@ -1,0 +1,27 @@
+From d05da229647e474d8b5be05fff0e42f59b931f65 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 15:02:06 +0100
+Subject: [PATCH 22/26] rot90: QR warning text in the small font (long warnings
+ were cut in the 196 px column)
+
+---
+ src/gui/standard_frame/frame_qr_prompt.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index 49a1eb64..0c9a5ab1 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -52,6 +52,9 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+     link.SetAlignment(Align_t::LeftTop());
+     link.set_font(Font::small);
+     details.set_font(Font::small);
++#if BUZA_ROT90
++    info.set_font(Font::small); // BUZA_ROT90: long warnings (e.g. "G-code command was too long...") fit the 196 px column
++#endif
+ 
+     std::array<window_t *, layout_no_footer.size()> windows_no_footer { &inner_frame, &radio };
+     layout_vertical_stack(parent->GetRect(), windows_no_footer, layout_no_footer);
+-- 
+2.56.0
+

@@ -1,0 +1,51 @@
+From e2e3a317757b6ef38f579a51c0f90afbf177f7fc Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 14:12:14 +0100
+Subject: [PATCH 19/26] rot90: printing/remaining time labels on one row,
+ values 3 px closer, remaining time right-aligned to the progress bar end (x
+ 310)
+
+---
+ src/gui/screen_printing.cpp | 19 ++++++++++++++-----
+ 1 file changed, 14 insertions(+), 5 deletions(-)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 7315bfd0..a2361526 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -183,11 +183,12 @@ screen_printing_data_t::screen_printing_data_t()
+     // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
+     , w_filename(this, Rect16(4, 28, 312, 22))
+     , w_progress(this, Rect16(10, 52, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+-    , w_progress_txt(this, Rect16(4, 69, 92, 30)) // font: Normal (11x18 px)
+-    , w_time_label(this, Rect16(98, 63, 104, 18), is_multiline::no)
+-    , w_time_value(this, Rect16(98, 81, 104, 20), is_multiline::no)
+-    , w_etime_label(this, Rect16(206, 63, 112, 18), is_multiline::no)
+-    , w_etime_value(this, Rect16(206, 81, 112, 20), is_multiline::yes)
++    , w_progress_txt(this, Rect16(4, 69, 90, 30)) // font: Normal (11x18 px)
++    // labels share one row (y 66, text bottom 82), values 4 px below; remaining time ends with the bar (x 310)
++    , w_time_label(this, Rect16(96, 66, 100, 16), is_multiline::no)
++    , w_time_value(this, Rect16(96, 82, 100, 20), is_multiline::no)
++    , w_etime_label(this, Rect16(198, 66, 112, 16), is_multiline::no)
++    , w_etime_value(this, Rect16(198, 82, 112, 20), is_multiline::yes)
+ #else
+     , w_filename(this, Rect16(10, 33, 220, 29))
+     , w_progress(this, Rect16(10, 70, GuiDefaults::RectScreen.Width() - 2 * 10, 16))
+@@ -249,6 +250,14 @@ screen_printing_data_t::screen_printing_data_t()
+     w_time_value.set_font(Font::small);
+     w_time_value.SetAlignment(align);
+     w_time_value.SetPadding({ 0, 2, 0, 2 });
++    #if BUZA_ROT90
++    // BUZA_ROT90: identical alignment/padding for both columns, so labels and values sit on common rows
++    w_time_label.SetPadding({ 0, 0, 0, 0 });
++    w_etime_label.SetPadding({ 0, 0, 0, 0 });
++    w_time_value.SetAlignment(Align_t::RightTop());
++    w_time_value.SetPadding({ 0, 4, 0, 0 });
++    w_etime_value.SetPadding({ 0, 4, 0, 0 });
++    #endif
+ #elif HAS_LARGE_DISPLAY()
+     // ILI_9488 specific adjustments
+     w_filename.SetAlignment(Align_t::LeftTop());
+-- 
+2.56.0
+

@@ -1,7 +1,7 @@
 From ed456e50d42b5108877b4c82f2f5ae4db0083a89 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 1 Dec 2026 00:19:09 +0100
-Subject: [PATCH 03/16] rot90: landscape layouts (home, printing, preview,
+Subject: [PATCH 03/26] rot90: landscape layouts (home, printing, preview,
  progress, error, liveZ, moveZ, crash, fw help, splash, welcome) + sim helpers
 
 ---

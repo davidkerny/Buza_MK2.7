@@ -1,7 +1,7 @@
 From 49b92f9f4da03dad910d7865bfbc9d5e386b503a Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Thu, 3 Dec 2026 01:17:23 +0100
-Subject: [PATCH 14/16] rot90: Sensor Info - item names no longer cut (value
+Subject: [PATCH 14/26] rot90: Sensor Info - item names no longer cut (value
  column 11 chars as in portrait, filament value without %7 padding)
 
 ---

@@ -1,0 +1,32 @@
+From 8710f81074e04e46cffee9bb51815c74fe896df1 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 15:13:08 +0100
+Subject: [PATCH 25/26] rot90: progress screen - 'Remaining time' label on 2
+ lines, 'Print finished' in the small font (both were cut in the 74 px column)
+
+---
+ src/gui/dialogs/print_progress.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/dialogs/print_progress.cpp b/src/gui/dialogs/print_progress.cpp
+index dba789fe..057da4bc 100644
+--- a/src/gui/dialogs/print_progress.cpp
++++ b/src/gui/dialogs/print_progress.cpp
+@@ -125,11 +125,12 @@ PrintProgress::PrintProgress(window_t *parent)
+ #if BUZA_ROT90
+     // BUZA_ROT90 landscape: thumbnail 240x240 on the left, right column (x 240..320) with %, time and bar
+     progress_num.SetRect(Rect16(242, 16, 76, 34));
+-    estime_label.SetRect(Rect16(244, 70, 74, text_label_height));
++    estime_label.SetRect(Rect16(244, 58, 74, 2 * 13 + 2)); // 2 lines: "Remaining time" is 98 px in the small font
++    estime_label.set_is_multiline(true);
+     estime_value.SetRect(Rect16(244, 70 + text_label_height + text_value_y_offset, 74, text_value_height));
+     estime_value.set_font(Font::normal);
+     info_text.SetRect(Rect16(244, 70, 74, 60));
+-    info_text.set_font(Font::normal);
++    info_text.set_font(Font::small); // "Print finished" broke as "Print/finish/ed" in the normal font
+     progress_bar.SetRect(Rect16(244, 150, 72, GuiDefaults::ProgressBarHeight));
+     more_icon.SetRect(Rect16(320 - 4 - icon_size_x, 200, icon_size_x, icon_size_y));
+ #endif
+-- 
+2.56.0
+

@@ -1,7 +1,7 @@
 From ed70aa85a55f56eb3f2cbf47ea1c43b72041444a Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Fri, 4 Dec 2026 10:36:02 +0100
-Subject: [PATCH 15/16] rot90: centre Please-wait hourglass on 320 px, printing
+Subject: [PATCH 15/26] rot90: centre Please-wait hourglass on 320 px, printing
  screen file name 312 px wide
 
 ---

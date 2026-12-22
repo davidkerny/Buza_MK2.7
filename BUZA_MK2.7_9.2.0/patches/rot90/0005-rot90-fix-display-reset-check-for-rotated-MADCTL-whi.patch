@@ -1,7 +1,7 @@
 From 3073725ec8add4201dea234a1d05617cc9427829 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 1 Dec 2026 11:07:29 +0100
-Subject: [PATCH 05/16] rot90: fix display reset check for rotated MADCTL
+Subject: [PATCH 05/26] rot90: fix display reset check for rotated MADCTL
  (white flash every 1 s), clear splash over portrait bootloader screen
 
 ---

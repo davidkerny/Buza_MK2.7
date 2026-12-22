@@ -1,0 +1,30 @@
+From 091142640f4d5985bafdf973ebf6bc4e534caefa Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 14:51:25 +0100
+Subject: [PATCH 24/26] rot90: error screen fw version line wider (the buzaR
+ version string was cut)
+
+---
+ src/gui/screen_error.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/screen_error.cpp b/src/gui/screen_error.cpp
+index 68298925..055734e8 100644
+--- a/src/gui/screen_error.cpp
++++ b/src/gui/screen_error.cpp
+@@ -22,10 +22,10 @@ using namespace bsod_details;
+ // BUZA_ROT90 landscape 320x240: description over the full width (QR + "Scan me" hidden), info lines at the bottom
+ static const constexpr Rect16 QR_rect = Rect16(228, 52, 82, 82);
+ static const constexpr Rect16 link_rect = Rect16(10, 196, 300, 13);
+-static const constexpr Rect16 printer_model_rect = Rect16(10, 211, 150, 13);
++static const constexpr Rect16 printer_model_rect = Rect16(10, 211, 100, 13);
+ static const constexpr Rect16 help_txt_rect = Rect16(10, 182, 300, 13);
+ static const constexpr Rect16 title_line_rect = Rect16(10, 44, 300, 1);
+-static const constexpr Rect16 fw_version_rect = Rect16(160, 211, 150, 13);
++static const constexpr Rect16 fw_version_rect = Rect16(110, 211, 200, 13); // fits "9.2.0+17496.buzaR3-200"
+ static const constexpr Rect16 scan_me_rect = Rect16(228, 136, 82, 13);
+ static const constexpr Rect16 debug_info_rect = Rect16(10, 225, 300, 13);
+ static const constexpr Rect16 bsod_msg_rect = Rect16(10, GuiDefaults::RedscreenDescriptionRect.Top(), GuiDefaults::RedscreenDescriptionRect.Width(), 26);
+-- 
+2.56.0
+

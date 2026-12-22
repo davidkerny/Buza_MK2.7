@@ -1,0 +1,57 @@
+From f85cad778a5d2059d9d2f9a83772ec3d9b5fb53d Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 14:12:24 +0100
+Subject: [PATCH 20/26] rot90: error screen without QR code and 'Scan me',
+ description uses the full width
+
+---
+ include/guiconfig/GuiDefaults.hpp |  2 +-
+ src/gui/screen_error.cpp          | 10 +++++++---
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 9243581c..1ff97d95 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -220,7 +220,7 @@ struct GuiDefaults {
+ #if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+     static const constexpr Rect16 RedscreenTitleRect = Rect16(10, 24, GuiDefaults::ScreenWidth - 20, 20);
+ #if BUZA_ROT90
+-    static const constexpr Rect16 RedscreenDescriptionRect = Rect16(10, 50, 212, 128); // BUZA_ROT90: QR code on the right
++    static const constexpr Rect16 RedscreenDescriptionRect = Rect16(10, 50, GuiDefaults::ScreenWidth - 20, 128); // BUZA_ROT90: no QR code, full width
+ #else
+     static const constexpr Rect16 RedscreenDescriptionRect = Rect16(10, 50, GuiDefaults::ScreenWidth - 20, 130);
+ #endif
+diff --git a/src/gui/screen_error.cpp b/src/gui/screen_error.cpp
+index 8f8cdd17..68298925 100644
+--- a/src/gui/screen_error.cpp
++++ b/src/gui/screen_error.cpp
+@@ -19,11 +19,11 @@ using namespace crash_dump;
+ using namespace bsod_details;
+ 
+ #if BUZA_ROT90
+-// BUZA_ROT90 landscape 320x240: description left, QR right, info lines at the bottom
++// BUZA_ROT90 landscape 320x240: description over the full width (QR + "Scan me" hidden), info lines at the bottom
+ static const constexpr Rect16 QR_rect = Rect16(228, 52, 82, 82);
+-static const constexpr Rect16 link_rect = Rect16(10, 196, 210, 13);
++static const constexpr Rect16 link_rect = Rect16(10, 196, 300, 13);
+ static const constexpr Rect16 printer_model_rect = Rect16(10, 211, 150, 13);
+-static const constexpr Rect16 help_txt_rect = Rect16(10, 182, 210, 13);
++static const constexpr Rect16 help_txt_rect = Rect16(10, 182, 300, 13);
+ static const constexpr Rect16 title_line_rect = Rect16(10, 44, 300, 1);
+ static const constexpr Rect16 fw_version_rect = Rect16(160, 211, 150, 13);
+ static const constexpr Rect16 scan_me_rect = Rect16(228, 136, 82, 13);
+@@ -88,6 +88,10 @@ ScreenError::ScreenError()
+     txt_fw_version.set_check_overflow(false); // versions with git tag will probably fail the asserts
+     txt_fw_version.SetText(string_view_utf8::MakeCPUFLASH(version::project_version_full));
+     txt_printer_model.SetText(string_view_utf8::MakeCPUFLASH(PrinterModelInfo::current().display_str()));
++#if BUZA_ROT90
++    qr.Hide(); // BUZA_ROT90: no room for a readable QR in landscape, the description gets the space
++    txt_scan_me.Hide();
++#endif
+ 
+ #if HAS_LEDS()
+     leds::StatusLedsHandler::instance().set_error();
+-- 
+2.56.0
+

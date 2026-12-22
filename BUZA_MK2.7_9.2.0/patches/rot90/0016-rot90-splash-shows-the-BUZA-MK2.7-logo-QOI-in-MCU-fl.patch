@@ -1,7 +1,7 @@
 From b16ad869219398e70d5c61fcb8efe5367184f7b4 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Mon, 21 Dec 2026 18:21:22 +0100
-Subject: [PATCH 16/16] rot90: splash shows the BUZA MK2.7 logo (QOI in MCU
+Subject: [PATCH 16/26] rot90: splash shows the BUZA MK2.7 logo (QOI in MCU
  flash; the portrait bootloader logo is cleared)
 
 ---

@@ -1,0 +1,168 @@
+From 5b7338281665d06e156e3d5ade4f4a9a203e144b Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Tue, 22 Dec 2026 15:02:06 +0100
+Subject: [PATCH 23/26] rot90: progress thumbnail screen on the printing screen
+ (screensaver after Print Progress Time + knob past the last button opens it,
+ any input closes)
+
+---
+ src/gui/dialogs/print_progress.hpp |  7 ++++
+ src/gui/screen_printing.cpp        | 51 ++++++++++++++++++++++++++----
+ src/gui/screen_printing.hpp        |  2 ++
+ 3 files changed, 54 insertions(+), 6 deletions(-)
+
+diff --git a/src/gui/dialogs/print_progress.hpp b/src/gui/dialogs/print_progress.hpp
+index 09db8f26..94e06749 100644
+--- a/src/gui/dialogs/print_progress.hpp
++++ b/src/gui/dialogs/print_progress.hpp
+@@ -62,4 +62,11 @@ public:
+     void FinishedMode();
+     void StoppedMode();
+     void PrintingMode();
++#if BUZA_ROT90
++    /// BUZA_ROT90: open right away (knob turned past the last button of the printing screen)
++    void ShowNow() {
++        Show();
++        updateLoop(visibility_changed_t::yes);
++    }
++#endif
+ };
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index a2361526..07a5f3d8 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -180,6 +180,7 @@ screen_printing_data_t::screen_printing_data_t()
+ #endif
+ #if HAS_MINI_DISPLAY()
+ #if BUZA_ROT90
++    , print_progress(this)
+     // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
+     , w_filename(this, Rect16(4, 28, 312, 22))
+     , w_progress(this, Rect16(10, 52, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+@@ -277,7 +278,7 @@ screen_printing_data_t::screen_printing_data_t()
+ 
+     w_etime_label.set_font(Font::small);
+ 
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+     print_progress.init_gcode_info();
+ #endif
+ 
+@@ -286,6 +287,10 @@ screen_printing_data_t::screen_printing_data_t()
+ 
+     w_etime_value.set_font(etime_val_font);
+ 
++#if BUZA_ROT90
++    print_progress.Pause();
++    last_e_axis_position = marlin_vars().logical_curr_pos[MARLIN_VAR_INDEX_E];
++#endif
+ #if HAS_LARGE_DISPLAY()
+     print_progress.Pause();
+     last_e_axis_position = marlin_vars().logical_curr_pos[MARLIN_VAR_INDEX_E];
+@@ -325,7 +330,7 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+             break;
+         }
+ 
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+         if (p_state == printing_state_t::PRINTING) {
+             const auto &vars = marlin_vars();
+             const bool midprint = vars.logical_curr_pos[MARLIN_VAR_INDEX_Z] >= 1.0f;
+@@ -338,13 +343,16 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+                 last_e_axis_position = vars.logical_curr_pos[MARLIN_VAR_INDEX_E];
+             }
+ 
+-        } else if (p_state == printing_state_t::PRINTED && !shown_end_result) {
++        }
++    #if HAS_LARGE_DISPLAY()
++        else if (p_state == printing_state_t::PRINTED && !shown_end_result) {
+             start_showing_end_result();
+         }
++    #endif
+ #endif
+ 
+ // Update status message
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+         if (!print_progress.IsVisible())
+ #endif
+         {
+@@ -369,6 +377,19 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+ #if HAS_MINI_DISPLAY()
+         // Hide time information when popup is visible [BFW-6677]
+         set_print_time_visible(!message_popup.IsVisible() && !stoppedOrPrinted);
++    #if BUZA_ROT90
++        if (p_state == printing_state_t::PRINTED) {
++            if (print_progress.IsVisible()) {
++                print_progress.FinishedMode(); // opened by the knob after the print
++            } else {
++                print_progress.Pause(); // no screensaver after the print (as on the large display)
++            }
++        } else if (p_state == printing_state_t::STOPPED) {
++            print_progress.StoppedMode();
++        } else {
++            print_progress.PrintingMode();
++        }
++    #endif
+ #elif HAS_LARGE_DISPLAY()
+         rotating_circles.set_visible(!stoppedOrPrinted);
+         [&] {
+@@ -411,6 +432,24 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+         }
+         break;
+ 
++#if BUZA_ROT90
++    case GUI_event_t::KNOB: {
++        // BUZA_ROT90: one knob step past the last button is a virtual item that opens the progress thumbnail
++        // screen; any click/turn closes it again (DialogTimed). Skipped when the G-code has no progress thumbnail.
++        auto &ctx = *static_cast<GuiEventContext *>(param);
++        if (ctx.event.value<gui_event::KnobEvent>().diff > 0 && buttons[std::to_underlying(BtnSocket::Right)].IsFocused()
++            && (p_state == printing_state_t::PRINTING || p_state == printing_state_t::SKIPPABLE_OPERATION
++                || p_state == printing_state_t::PRINTED || p_state == printing_state_t::STOPPED)) {
++            print_progress.Resume(); // disables the dialog if there is no progress thumbnail
++            if (print_progress.isActive()) {
++                print_progress.ShowNow();
++                ctx.accept();
++                return; // the frame would move the focus onto the (now visible) dialog -> endless KNOB resend later
++            }
++        }
++        break;
++    }
++#endif
+ #if HAS_LARGE_DISPLAY()
+     case GUI_event_t::KNOB: {
+         auto &ctx = *static_cast<GuiEventContext *>(param);
+@@ -810,7 +849,7 @@ void screen_printing_data_t::change_print_state() {
+         case State::Pausing_ParkHead:
+ // When print is paused, progress screen needs to reinit it's thumbnail file handler
+ // because USB removal error crashes file handler access. Progress screen should not be enabled during pause -> reinit on EVERY pause
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+             print_progress.Pause();
+ #endif
+             return printing_state_t::PAUSING;
+@@ -839,7 +878,7 @@ void screen_printing_data_t::change_print_state() {
+         case State::CrashRecovery_Repeated_Crash:
+         case State::PowerPanic_Resume:
+             stop_pressed = false;
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+             print_progress.Resume();
+ #endif
+             return printing_state_t::RESUMING;
+diff --git a/src/gui/screen_printing.hpp b/src/gui/screen_printing.hpp
+index d7a41ea1..b6bb547c 100644
+--- a/src/gui/screen_printing.hpp
++++ b/src/gui/screen_printing.hpp
+@@ -61,6 +61,8 @@ class screen_printing_data_t : public ScreenPrintingModel {
+     window_icon_t arrow_left;
+ 
+     WindowProgressCircles rotating_circles;
++#elif BUZA_ROT90
++    PrintProgress print_progress; // BUZA_ROT90: progress thumbnail screen (screensaver + knob past the last button)
+ #endif
+ 
+     window_roll_text_t w_filename;
+-- 
+2.56.0
+
