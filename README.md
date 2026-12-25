@@ -6,35 +6,39 @@ An upgrade project enabling you to run Prusa MINI's Buddy board control electron
 
 ## 🚀 Quick Start: How to Start Printing
 
-1. **Download** the latest [PrusaSlicer Config Bundle (.ini)].
+1. **Download** the latest [PrusaSlicer Config Bundle (.ini)](PrusaSlicer_config_bundle_buza_MK2.7_v3.7.ini).
 2. In PrusaSlicer, navigate to:
    > **File** > **Import** > **Import Config Bundle**
 3. Select the downloaded `.ini` file and confirm.
-4. Slice and Print some fancy stuff.
+4. Slice and print some fancy stuff.
 
 ---
 
-## 💾 Firmware 9.2.0 buza3 (newest)
+## 💾 Firmware 9.2.0 (newest)
 
 <p align="center"><a href="images/mk27_fw_9.2.0_wip.jpg"><img src="images/mk27_fw_9.2.0_wip.jpg" width="60%" alt="Buza MK2.7 boot screen of the firmware 9.2.0, landscape display"></a></p>
 
-Folder [`BUZA_MK2.7_9.2.0/`](BUZA_MK2.7_9.2.0/) – based on official Prusa-Firmware-Buddy v9.2.0 for MINI. Runs on a Buza MK2.7 (photo);
-buzaR3-200 tested on a real printer.
+Folder [`BUZA_MK2.7_9.2.0/`](BUZA_MK2.7_9.2.0/) – based on official Prusa-Firmware-Buddy v9.2.0 for MINI.
 
-* `BUZA_MK27_9.2.0_buza<N>-200/400.bbf` – standard (portrait) display, 200/400-step X/Y motors
-* `BUZA_MK27_9.2.0_buzaR<N>-200/400.bbf` – experimental landscape (ROT90) display
-* Landscape: Bůža boot logo, tidier printing screen, print preview by knob, no QR codes
-* Everything from 8.0.3 buza3 plus: X/Y printer size 100–600 mm (Settings → Hardware → Experimental) driving
-  travel limits, homing, bed mesh, probe range, parking, selftest and first layer calibration; ROT90 splash logo
-* **New: landscape GUI v2 test build `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf`** – new home, printing, pre-print,
-  file list with thumbnails, one-line footer, faster menus. Simulator-tested only, printer test pending.
-  Landscape is the default from now on; no new portrait builds.
+**Landscape only from buzaR4 on.** Every MK2.7 has the display mounted landscape, so from buzaR4 only landscape
+builds (`buzaR<N>`) are made: two files per release, `-200` and `-400` for 1.8° / 0.9° X/Y motors.
+Portrait builds (`buza<N>`) ended with buza3; they stay in the folders, nobody makes new ones. One file less to mix up,
+even for a cajzl.
+
+| File | What | Status |
+|---|---|---|
+| `BUZA_MK27_9.2.0_buzaR3-200/400.bbf` | landscape, current release | buzaR3-200 tested on a real printer |
+| `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf` | landscape **GUI v2** test build: new home, printing, pre-print, file list with thumbnails, one-line footer, faster menus | simulator only, printer test pending |
+| `BUZA_MK27_9.2.0_buza3-200/400.bbf` | portrait, the last one | released with buzaR3, not printer-tested |
+
+* Everything from 8.0.3 buza3 plus X/Y printer size 100–600 mm (Settings → Hardware → Experimental) driving travel limits,
+  homing, bed mesh, probe range, parking, selftest and first layer calibration; Bůža boot logo, no QR codes
+* Details, after-flash checks and build steps: [`BUZA_MK2.7_9.2.0/README.md`](BUZA_MK2.7_9.2.0/README.md)
+* Changes against clean Prusa v9.2.0: [`patches/portrait/`](BUZA_MK2.7_9.2.0/patches/portrait/) (base layer) +
+  [`patches/rot90/`](BUZA_MK2.7_9.2.0/patches/rot90/) (landscape, on top)
+* Change log version by version (Czech): [`docs/ZMENY.md`](docs/ZMENY.md); all other docs: [`docs/README.md`](docs/README.md)
 
 <p align="center"><a href="images/mk27_fw_9.2.0_gui_v2.png"><img src="images/mk27_fw_9.2.0_gui_v2.png" width="80%" alt="GUI v2 in the simulator"></a></p>
-
-* [`patches/portrait/`](BUZA_MK2.7_9.2.0/patches/portrait/), [`patches/rot90/`](BUZA_MK2.7_9.2.0/patches/rot90/) – changes against clean Prusa v9.2.0
-* Change log version by version (Czech): [`docs/meetings/ZMENY.md`](docs/meetings/ZMENY.md); bootloader research: [`docs/research/bootloader/`](docs/research/bootloader/)
-* Details, build steps and after-flash checks in [`BUZA_MK2.7_9.2.0/README.md`](BUZA_MK2.7_9.2.0/README.md)
 
 ---
 
@@ -42,19 +46,19 @@ buzaR3-200 tested on a real printer.
 
 Folder [`BUZA_MK2.7_8.0.3/`](BUZA_MK2.7_8.0.3/) – based on official Prusa-Firmware-Buddy v8.0.3 for MINI:
 
-* `BUZA_MK27_8.0.3_buza<N>-200/400.bbf` – standard (portrait) display, 200/400-step X/Y motors
-* `BUZA_MK27_8.0.3_buzaR<N>-200/400.bbf` – experimental landscape (ROT90) display
+* `BUZA_MK27_8.0.3_buzaR3-200/400.bbf` – landscape display, 200/400-step X/Y motors
+* `BUZA_MK27_8.0.3_buza3-200/400.bbf` – portrait display (last portrait build of 8.0.3)
 * `Configuration_MINI.h`, `Configuration_MINI_adv.h` – MK2.7 config
-* [`patches/portrait/`](BUZA_MK2.7_8.0.3/patches/portrait/) – all changes against clean Prusa v8.0.3 as `git am` patches
-* [`patches/rot90/`](BUZA_MK2.7_8.0.3/patches/rot90/) – landscape display, applied on top of portrait
+* [`patches/portrait/`](BUZA_MK2.7_8.0.3/patches/portrait/) + [`patches/rot90/`](BUZA_MK2.7_8.0.3/patches/rot90/) – changes against clean Prusa v8.0.3
 * Build steps in [`BUZA_MK2.7_8.0.3/README.md`](BUZA_MK2.7_8.0.3/README.md)
 
 ---
 
 ## ⚙️ Slicer Presets Details
 
-* **PrusaSlicer profiles and settings:** Download and import the Config Bundle via `File > Import > Import Config Bundle`.
-* **Profiles:** Standard **MK3.5 profiles** also work out of the box. The printer eats the MK4 and MINI Gcodes too.
+* **PrusaSlicer profiles and settings:** import the Config Bundle via `File > Import > Import Config Bundle`.
+* **Profiles:** Standard **MK3.5 profiles** also work out of the box. The printer eats the MK4 and MINI G-codes too.
+* **Thumbnails:** add the MINI sizes `16x16, 220x124, 240x240` (QOI) to the printer profile, otherwise no previews on the printer.
 * **Homing & Levelling:** Utilizes `G28` for **Mesh Bed Leveling** (MK3S uses G80)
 
 ---
@@ -63,15 +67,13 @@ Folder [`BUZA_MK2.7_8.0.3/`](BUZA_MK2.7_8.0.3/) – based on official Prusa-Firm
 
 Once flashed, ensure the following settings are configured in the printer menu:
 
-* **Recommended: Disable Protections:**
+* **Recommended: Disable Protections** (9.2.0: Settings → Printer Functions; older: Settings → Hardware):
     * Turn **OFF** Crash Detection.
-    * Turn **OFF** the G-code checks. (Settings>Hardware>G-Code Checks)
-* **Motors:**
-    * FW 6.6.0.3 includes versions for **200-step (default) as well as 400-step motors**
-* **Input Shaper Tuning** *(Under Active Testing)*:
-    * *Option A:* **X-Axis:** `MZV 50Hz` | **Y-Axis:** `MZV 39Hz` (Works on AER Machines)
-    * *Option B:* **X-Axis:** `MZV 60Hz` | **Y-Axis:** `MZV 48Hz` (Damping Ratio: `0.1`, AI suggestion for MK3.5 ???)
-    * *Note: Input Shaper values might still need further verification.*
+    * Turn **OFF** the G-code checks.
+* **Motors:** every firmware since 6.6.0 comes for **200-step (default) and 400-step motors**.
+* **Input Shaper Tuning** *(under active testing, values not verified yet)*:
+    * *Option A:* **X-Axis:** `MZV 50Hz` | **Y-Axis:** `MZV 39Hz` (works on AER machines)
+    * *Option B:* **X-Axis:** `MZV 60Hz` | **Y-Axis:** `MZV 48Hz` (damping ratio `0.1`)
 
 ---
 
@@ -79,10 +81,11 @@ Once flashed, ensure the following settings are configured in the printer menu:
 
 ### Core Requirements:
 * **Frame/Bed:** Prusa MK3 or MK2 printer frame with a **24V PSU** and **MK52 heated bed**.
-* **Electronics:** Prusa **MINI Buddy control board** + **MINI LCD**.
+* **Electronics:** Prusa **MINI Buddy control board** + **MINI LCD** (mounted landscape).
 
 ### Required Hardware Mods to Build a New MK2.7:
 
+```text
 [ Buddy Board ] ──> Remove Appendix (Allow Unsigned FW)
 │
 ├──> [ Filament Sensor ] ──> Reverse Logic (Bypass IR PCB Transistor) & Change Pinout
@@ -90,10 +93,10 @@ Once flashed, ensure the following settings are configured in the printer menu:
 ├──> [ Z Motors ]        ──> Parallel Splitter Cable (Connect both Z-motors to 1 port)
 ├──> [ Noctua Fan ]      ──> Hardwire to 5V (Bypassing PWM for adequate cooling)
 └──> [ Heatbed ]         ──> Swap connector & upgrade fuse to 10-15A
-
+```
 
 * **Buddy Board:** Physical removal of the appendix/breakaway tab on the Buddy board is required to flash unsigned/custom firmware.
-* **Filament Sensor:** Reverse the IR sensor logic (preferable by bypassing the transistor on the sensor PCB) and modify the connector pinout.
+* **Filament Sensor:** Reverse the IR sensor logic (preferably by bypassing the transistor on the sensor PCB) and modify the connector pinout.
 * **Motors Direction:** Reverse X, Y, and Z stepper directions.
     * *Tip:* For the X-axis, this can be alternatively solved by physically mounting the motor to the front of the X-end part.
 * **Z-Axis:** A custom parallel splitter cable is required to connect both Z-axis stepper motors to the single Z-port on the Buddy board.
@@ -110,7 +113,6 @@ Get the printed parts designed specifically for these builds:
 * [Buza MK2.7 Upgrade for MK2.x](https://www.printables.com/model/65788-buza-mk27-upgrade-for-mk2x) (on Printables)
 * [Buza MK3b Upgrade for MK3S](https://www.printables.com/model/65785-buza-mk3b-upgrade-for-mk3s) (on Printables)
 
-
 ---
 
 ### Upgrading from older Firmware (Pre-4.4):
@@ -118,14 +120,6 @@ If your board is running firmware older than `4.4`, you must perform a step-by-s
 1. First, flash **version 4.4** (with bootloader 2.0): [Prusa MINI Firmware Downloads](https://help.prusa3d.com/downloads/mini-2?versions=all).
 2. Only after a successful update to `4.4` can you flash the newer firmware versions (6.x+).
 
-
-
 ---
 
-Build notes:
-FW:
-python build.py --preset mini --build-type release --version-suffix .x
-
-PNG2CC:
-python png2cc.py --folder ..\src\gui\res\converted_pngs ..\src\gui\res\png\
-
+**cajzl** – a Praguer; Brno's slow step-brother, the reason every manual gets written twice.
