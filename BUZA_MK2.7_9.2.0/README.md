@@ -44,6 +44,8 @@ What we **didn't** touch: thermal protection, heating, safety checks. Those stay
 
 ### buzaR4 – major GUI overhaul (test build buzaR4b2, not tested on a printer yet)
 
+**Testing:** follow [`TESTING_buzaR4b2_alpha.md`](TESTING_buzaR4b2_alpha.md) (ST-Link backup → GUI → BŮŽA bootloader 2.6.50 → way back 2.6.52 → optional landscape bootloader 2.6.51). Files: GitHub pre-release `fw-9.2.0-buzaR4b2-alpha1`.
+
 Not a polish, a rebuild: every screen of the landscape UI got a new layout, new buttons, new icons, a new footer and a
 faster redraw. The biggest change since we put a MINI board into an MK3 frame and called it Bůža. Pepík Cajzl calls it
 "a reskin" – the same way he calls Brno "a suburb of Vienna that got lost".
