@@ -37,3 +37,4 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
   commits roast Pepík Cajzl, one line next to a real explanation; no jokes in safety text.
 - The owner reviews simulator screenshots; a printer bbf only after approval; printer tests (speed + whole UI) together at the end.
 - Git: commit to `main`, no new branches; no push / release / PR merge without an explicit owner's order.
+- 2026-12-25 · next after buzaR4b2 · Big-thumbnail (progress) screen dropped: it was opened by an invisible knob position, which breaks the rule that every control is visible. Knob past the end buttons scrolls the file name instead (T18).
