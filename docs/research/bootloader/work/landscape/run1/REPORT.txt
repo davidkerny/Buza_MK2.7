@@ -1,0 +1,31 @@
+FAIL 01_boot_splash_verifying_app: 25 windows, stream 196296 B, lowest row 145, min SP 0x2001ee20
+       ! pixel stream differs (196296 vs 196296 B)
+OK   02_usb_verifying_bbf: 27 windows, stream 202968 B, lowest row 160, min SP 0x2001eeb8
+OK   03_flashing_percent: 32 windows, stream 197424 B, lowest row 160, min SP 0x2001ee58
+OK   04_erasing_xflash_eeprom: 29 windows, stream 192840 B, lowest row 160, min SP 0x2001eeb8
+OK   05_warning_signature_IGNORE_CANCEL: 94 windows, stream 355388 B, lowest row 236, min SP 0x2001edc0
+OK   06_warning_hash: 89 windows, stream 353408 B, lowest row 236, min SP 0x2001edc0
+OK   07_error_00: 56 windows, stream 341900 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_01: 111 windows, stream 363680 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_02: 122 windows, stream 368036 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_03: 122 windows, stream 368036 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_04: 85 windows, stream 353384 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_05: 97 windows, stream 357812 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_06: 86 windows, stream 353780 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_07: 81 windows, stream 351800 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_08: 111 windows, stream 363356 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_09: 144 windows, stream 376748 B, lowest row 236, min SP 0x2001ede8
+OK   07_error_10: 146 windows, stream 377540 B, lowest row 236, min SP 0x2001edf0
+OK   07_error_11: 153 windows, stream 380312 B, lowest row 236, min SP 0x2001edf0
+OK   07_error_12: 110 windows, stream 362960 B, lowest row 236, min SP 0x2001edf0
+OK   07_error_13: 155 windows, stream 381104 B, lowest row 236, min SP 0x2001edf0
+OK   07_error_14: 83 windows, stream 352592 B, lowest row 236, min SP 0x2001edf0
+OK   07_error_15: 113 windows, stream 364472 B, lowest row 236, min SP 0x2001edf0
+OK   08_dont_panic_erase: 123 windows, stream 366332 B, lowest row 236, min SP 0x2001eeb0
+OK   09_new_firmware_found: 89 windows, stream 359688 B, lowest row 236, min SP 0x2001ece0
+FAIL 10_splash_bar_0_to_100: 28 windows, stream 205656 B, lowest row 145, min SP 0x2001ee20
+       ! pixel stream differs (205656 vs 205656 B)
+OK   11_status_countdown: 27 windows, stream 184872 B, lowest row 160, min SP 0x2001ee58
+OK   12_warning_long_loop: 94 windows, stream 355388 B, lowest row 236, min SP 0x2001edc0
+OK   13_new_firmware_variant_countdown: 147 windows, stream 468552 B, lowest row 236, min SP 0x2001ece0
+== 2 failing checks; REF 39eaf8aa70a8e866 DUT 04652195e126b3e0; bands [(0, 35), (215, 52), (270, 68)] xoff 40

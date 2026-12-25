@@ -1,0 +1,91 @@
+
+/home/bezdred/.hermes/cache/scratch/tmpss2oaiyj/h.elf:     file format elf32-littlearm
+
+
+Disassembly of section .text:
+
+0801e000 <hook_magic>:
+ 801e000:	415a5542 	.word	0x415a5542
+ 801e004:	4e414c2d 	.word	0x4e414c2d
+ 801e008:	00003144 	.word	0x00003144
+
+0801e00c <caset_hook>:
+ 801e00c:	4b25      	ldr	r3, [pc, #148]	@ (801e0a4 <send_win+0x24>)
+ 801e00e:	8018      	strh	r0, [r3, #0]
+ 801e010:	8059      	strh	r1, [r3, #2]
+ 801e012:	4770      	bx	lr
+
+0801e014 <raset_hook>:
+ 801e014:	b5f8      	push	{r3, r4, r5, r6, r7, lr}
+ 801e016:	4b23      	ldr	r3, [pc, #140]	@ (801e0a4 <send_win+0x24>)
+ 801e018:	881c      	ldrh	r4, [r3, #0]
+ 801e01a:	885d      	ldrh	r5, [r3, #2]
+ 801e01c:	b280      	uxth	r0, r0
+ 801e01e:	b289      	uxth	r1, r1
+ 801e020:	b95c      	cbnz	r4, 801e03a <raset_hook+0x26>
+ 801e022:	2def      	cmp	r5, #239	@ 0xef
+ 801e024:	d109      	bne.n	801e03a <raset_hook+0x26>
+ 801e026:	b940      	cbnz	r0, 801e03a <raset_hook+0x26>
+ 801e028:	f240 123f 	movw	r2, #319	@ 0x13f
+ 801e02c:	4291      	cmp	r1, r2
+ 801e02e:	d104      	bne.n	801e03a <raset_hook+0x26>
+ 801e030:	f240 153f 	movw	r5, #319	@ 0x13f
+ 801e034:	2600      	movs	r6, #0
+ 801e036:	27ef      	movs	r7, #239	@ 0xef
+ 801e038:	e017      	b.n	801e06a <raset_hook+0x56>
+ 801e03a:	3428      	adds	r4, #40	@ 0x28
+ 801e03c:	3528      	adds	r5, #40	@ 0x28
+ 801e03e:	1a0f      	subs	r7, r1, r0
+ 801e040:	a21a      	add	r2, pc, #104	@ (adr r2, 801e0ac <bands>)
+ 801e042:	2300      	movs	r3, #0
+ 801e044:	f5b0 7fa0 	cmp.w	r0, #320	@ 0x140
+ 801e048:	d205      	bcs.n	801e056 <raset_hook+0x42>
+ 801e04a:	8816      	ldrh	r6, [r2, #0]
+ 801e04c:	42b0      	cmp	r0, r6
+ 801e04e:	d302      	bcc.n	801e056 <raset_hook+0x42>
+ 801e050:	8853      	ldrh	r3, [r2, #2]
+ 801e052:	3204      	adds	r2, #4
+ 801e054:	e7f9      	b.n	801e04a <raset_hook+0x36>
+ 801e056:	1ac6      	subs	r6, r0, r3
+ 801e058:	d500      	bpl.n	801e05c <raset_hook+0x48>
+ 801e05a:	2600      	movs	r6, #0
+ 801e05c:	19f7      	adds	r7, r6, r7
+ 801e05e:	2fef      	cmp	r7, #239	@ 0xef
+ 801e060:	dd03      	ble.n	801e06a <raset_hook+0x56>
+ 801e062:	27ef      	movs	r7, #239	@ 0xef
+ 801e064:	2eef      	cmp	r6, #239	@ 0xef
+ 801e066:	dd00      	ble.n	801e06a <raset_hook+0x56>
+ 801e068:	26ef      	movs	r6, #239	@ 0xef
+ 801e06a:	4620      	mov	r0, r4
+ 801e06c:	4629      	mov	r1, r5
+ 801e06e:	222a      	movs	r2, #42	@ 0x2a
+ 801e070:	f000 f806 	bl	801e080 <send_win>
+ 801e074:	4630      	mov	r0, r6
+ 801e076:	4639      	mov	r1, r7
+ 801e078:	222b      	movs	r2, #43	@ 0x2b
+ 801e07a:	f000 f801 	bl	801e080 <send_win>
+ 801e07e:	bdf8      	pop	{r3, r4, r5, r6, r7, pc}
+
+0801e080 <send_win>:
+ 801e080:	b513      	push	{r0, r1, r4, lr}
+ 801e082:	0a03      	lsrs	r3, r0, #8
+ 801e084:	f88d 3000 	strb.w	r3, [sp]
+ 801e088:	f88d 0001 	strb.w	r0, [sp, #1]
+ 801e08c:	0a0b      	lsrs	r3, r1, #8
+ 801e08e:	f88d 3002 	strb.w	r3, [sp, #2]
+ 801e092:	f88d 1003 	strb.w	r1, [sp, #3]
+ 801e096:	4610      	mov	r0, r2
+ 801e098:	4669      	mov	r1, sp
+ 801e09a:	2204      	movs	r2, #4
+ 801e09c:	4b02      	ldr	r3, [pc, #8]	@ (801e0a8 <send_win+0x28>)
+ 801e09e:	4798      	blx	r3
+ 801e0a0:	bd13      	pop	{r0, r1, r4, pc}
+ 801e0a2:	0000      	.short	0x0000
+ 801e0a4:	20010000 	.word	0x20010000
+ 801e0a8:	08008691 	.word	0x08008691
+
+0801e0ac <bands>:
+ 801e0ac:	00250000 	.word	0x00250000
+ 801e0b0:	003000d7 	.word	0x003000d7
+ 801e0b4:	0041010e 	.word	0x0041010e
+ 801e0b8:	0000ffff 	.word	0x0000ffff

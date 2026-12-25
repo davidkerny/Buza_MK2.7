@@ -1,0 +1,96 @@
+   4daf ccaci
+   4dbd #caci
+   6221 %eu(F
+   79bd Gayfv F
+   7f64 %D""(F
+   f935 %)F8F
+   ff8b 33`%h
+  105d9 G.F%h
+  12c05 5^a%a F
+  132bb F%K&H@
+  144a1 This error code is not found
+  144be in our database.
+  144cf Contact the support.
+  14538 USB drive not connected!
+  14551 Please insert a USB drive with
+  14570 a valid firmware file.
+  145cf Firmware file has invalid
+  145e9 size! Check the file on the
+  14605 USB drive and try again.
+  14666 Firmware file missing in the
+  14683 USB flash!
+  146fd Error erasing flash! Restart
+  1471a the printer and try again.
+  14794 Firmware signature
+  147a7 verification failed! Only
+  147c1 official signed firmware can
+  147de be flashed.
+  1482b Firmware hash verification
+  14846 failed! Firmware file is
+  1485f damaged. Try downloading and
+  1487c copying it onto the USB drive
+  148c2 Firmware in the internal flash
+  148e1 corrupted! Please reflash the
+  148ff firmware.
+  14959 Firmware&hardware versions do
+  14977 not match. Make sure you have
+  14995 the right firmware file for
+  149b1 your printer.
+  149ef 	Firmware/printer types do not
+  14a0e match. Make sure you have the
+  14a2c right firmware file for your
+  14a49 printer model.
+  14a87 Firmware/printer versions do
+  14aa4 not match! You are trying to
+  14ac1 flash FW meant for other
+  14ada revision of the Buddy board.
+  14b1e No firmware found in the
+  14b37 internal flash! Please flash
+  14b54 firmware first!
+  14bb5 File system error! Try a
+  14bce different USB drive or format
+  14bec the drive with FAT32
+  14c01 filesystem (all data will be
+  14c4c USB flash drive contains
+  14c65 unsupported firmware BBF file.
+  14ce3 Unable to verify the extruder
+  14d01 type, check the wiring and
+  14d1c connectors.
+  14e4d gwwwwww1
+  155de wwwwwu1
+  155e9 wwwwwwS
+  1d3a3 Bootloader %d.%d.%d
+  1d3b7 Website:
+  1d3c0 prusa.io/%s%.2d
+  1d3df Error! #%s%.2d
+  1d3f3 New firmware
+  1d400 Firmware
+  1d409 %d.%d.%d-%s+%hd
+  1d419 %.6s...
+  1d421 %s available.
+  1d42f Version: %s
+  1d43b File name: %s
+  1d449 Waiting ...
+  1d460 %3d%%
+  1d466 Flashing firmware...
+  1d487 This operation cannot be
+  1d4a0 undone. Current configuration
+  1d4be will be lost! Do you really
+  1d4da want to continue?
+  1d4f5 Erasing XFLASH & EEPROM
+  1d50d Verifying firmware
+  1d520 Warning!
+  1d529 %s #%s%.2d
+  1d534 Firmware signature verification
+  1d554 failed!
+  1d55c Firmware hash verification
+  1d577 failed!
+  1d5cf 0123456789abcdef
+  1d739 Infinity
+  1d746 REENT malloc succeeded
+  1d75d /mnt/workspace/workspace/GCC-10-pipeline/jenkins-GCC-10-pipeline-338_20211018_1634516203/src/newlib/newlib/libc/stdlib/dtoa.c
+  1d7db Balloc succeeded
+  1d84c /mnt/workspace/workspace/GCC-10-pipeline/jenkins-GCC-10-pipeline-338_20211018_1634516203/src/newlib/newlib/libc/stdlib/gdtoa-gethex.c
+  1d8e6 /mnt/workspace/workspace/GCC-10-pipeline/jenkins-GCC-10-pipeline-338_20211018_1634516203/src/newlib/newlib/libc/stdlib/mprec.c
+  1da75 , function: 
+  1da82 assertion "%s" failed: file "%s", line %d%s%s

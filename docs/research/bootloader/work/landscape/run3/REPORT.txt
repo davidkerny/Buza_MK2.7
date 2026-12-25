@@ -1,0 +1,5 @@
+OK   main/valid_app: jump_to_app reached; 302990 blocks, 424 MMIO writes, trace identical True, MMIO identical True, windows 44, min SP 0x2001f620, REF stop 134234576
+OK   main/unsigned_app: waiting (delay budget used up, screen idle); 1401733 blocks, 592 MMIO writes, trace identical True, MMIO identical True, windows 154, min SP 0x2001f46c, REF stop 134240432
+OK   main/blank_app: waiting (delay budget used up, screen idle); 495184 blocks, 590 MMIO writes, trace identical True, MMIO identical True, windows 153, min SP 0x2001f6a8, REF stop 134240432
+OK   main/update_flag_no_usb: jump_to_app reached; 302990 blocks, 424 MMIO writes, trace identical True, MMIO identical True, windows 44, min SP 0x2001f620, REF stop 134234576
+== 0 failing checks; REF 3d10c337db797103 DUT 67ad07a60437d952; bands [(0, 37), (215, 48), (270, 65)] xoff 40

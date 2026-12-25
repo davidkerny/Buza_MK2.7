@@ -1,0 +1,83 @@
+0x08012ee0 [data]  <- 0x80045f0@f0x80045d2, 0x8004e4e@f0x8004e16, 0x8005e1a@f0x8005df0, 0x800861c@f0x800861c, 0x800a0f8@f0x8009cf4, 0x800a33a@f0x8009cf4, 0x800a38c@f0x8009cf4
+0x08012f68 [data]  <- 0x80068c4@f0x800679c, 0x8008e26@f0x8008c80
+0x08012f6c [data]  <- 0x800740c@f0x800739a, 0x8007412@f0x800739a
+0x0801301c [data]  <- 0x8006bde@f0x8006b8c
+0x0801305c [data]  <- 0x8006e54@f0x8006b8c
+0x0801313a 'No error'                                                    <- 0x8009512@f0x8009468
+0x08013ac0 [data]  <- 0x800a4ae@f0x8009cf4
+0x08013ad4 [data]  <- 0x800a7c4@f0x8009cf4
+0x0801d1c8 [data]  <- 0x800e414@f0x800e3f8, 0x8010fb6@f0x8010f9c, 0x8011014@f0x801100c
+0x0801d1cc [data]  <- 0x8005ee8@f0x8005df0
+0x0801d1db [data]  <- 0x8006980@f0x8006974
+0x0801d1dd '*.bbf'                                                       <- 0x80069f6@f0x8006974
+0x0801d1e3 'Bootloader %d.%d.%d'                                         <- 0x8009178@f0x80090de
+0x0801d1ee '%d.%d.%d'                                                    <- 0x80099a0@f0x800974c
+0x0801d1f7 'Website:\nprusa.io/%s%.2d'                                   <- 0x80091ee@f0x80091d0
+0x0801d210 'Warning!'                                                    <- 0x8009260@f0x8009230
+0x0801d219 '%s #%s%.2d'                                                  <- 0x8009262@f0x8009230
+0x0801d224 'Firmware signature\nverification failed!'                    <- 0x80092da@f0x8009230
+0x0801d24c 'Firmware hash\nverification failed!'                         <- 0x8009420@f0x8009230
+0x0801d26f 'IGNORE'                                                      <- 0x8009320@f0x8009230, 0x80093b8@f0x8009230
+0x0801d276 'CANCEL'                                                      <- 0x800934e@f0x8009230, 0x80093e8@f0x8009230
+0x0801d27d 'RESET'                                                       <- 0x800956e@f0x8009468
+0x0801d283 'CONTINUE'                                                    <- 0x8009570@f0x8009468
+0x0801d28c 'Error! #%s%.2d'                                              <- 0x800949e@f0x8009468
+0x0801d29b '%3ds'                                                        <- 0x800972c@f0x800971c
+0x0801d2a0 'New firmware'                                                <- 0x80097ec@f0x800974c, 0x8009ac4@f0x800974c
+0x0801d2ad 'Firmware'                                                    <- 0x80097ee@f0x800974c, 0x8009ac6@f0x800974c
+0x0801d2b6 '%d.%d.%d-%s+%hd'                                             <- 0x80097b0@f0x800974c
+0x0801d2c6 '%.6s...'                                                     <- 0x80097e2@f0x800974c
+0x0801d2ce '%s\navailable.\nVersion: %s\nFile name: %s'                  <- 0x80097fe@f0x800974c
+0x0801d2f6 'Waiting ...'                                                 <- 0x800986c@f0x800974c
+0x0801d302 'FLASH'                                                       <- 0x800989a@f0x800974c, 0x8009932@f0x800974c
+0x0801d308 'SKIP'                                                        <- 0x80098c4@f0x800974c, 0x8009964@f0x800974c
+0x0801d30d '%3d%%'                                                       <- 0x8009afc@f0x8009ae4
+0x0801d313 "DON'T PANIC"                                                 <- 0x8009b66@f0x8009b1c
+0x0801d31f 'This operation can\nnot be undone.\nCurrent configura-\ntion will be lost!\nDo you really\nwant to continue?'  <- 0x8009ba6@f0x8009b1c
+0x0801d387 'ERASE'                                                       <- 0x8009bd0@f0x8009b1c, 0x8009c6a@f0x8009b1c
+0x0801d38d [data]  <- 0x8009bf6@f0x8009b1c, 0x8009c98@f0x8009b1c
+0x0801d390 '126'                                                         <- 0x800aace@f0x8009cf4, 0x800adfc@f0x8009cf4, 0x800b4de@f0x8009cf4
+0x0801d394 'Erasing XFLASH & EEPROM'                                     <- 0x800afa2@f0x8009cf4
+0x0801d3ac 'Verifying firmware'                                          <- 0x800b460@f0x8009cf4
+0x0801d3bf 'Flashing firmware...'                                        <- 0x800b53e@f0x8009cf4
+0x0801d3d8 'INF'                                                         <- 0x800e8d0@f0x800e840
+0x0801d3dc 'inf'                                                         <- 0x800e8d2@f0x800e840
+0x0801d3dd [data]  <- 0x800f81e@f0x800f48a
+0x0801d3e0 'NAN'                                                         <- 0x800e92c@f0x800e840
+0x0801d3e4 'nan'                                                         <- 0x800e92a@f0x800e840
+0x0801d3e5 [data]  <- 0x800f7da@f0x800f48a
+0x0801d3e8 [data]  <- 0x800ea50@f0x800e840, 0x800eac0@f0x800e840, 0x8010ebc@f0x8010310
+0x0801d3e9 [data]  <- 0x80103e6@f0x8010310
+0x0801d3ea '0123456789ABCDEF'                                            <- 0x800ee50@f0x800ed88, 0x800ee7a@f0x800ed88, 0x800eef6@f0x800ed88
+0x0801d3fb '0123456789abcdef'                                            <- 0x800ef2c@f0x800ed88
+0x0801d40c 'e%ld'                                                        <- 0x800f3a0@f0x800ed88
+0x0801d414 [data]  <- 0x800f530@f0x800f48a
+0x0801d428 [data]  <- 0x800f7f0@f0x800f48a
+0x0801d440 [data]  <- 0x800fa88@f0x800f48a
+0x0801d469 [data]  <- 0x80100fa@f0x80100d4
+0x0801d569 'Infinity'                                                    <- 0x80103a6@f0x8010310, 0x8010eca@f0x8010310
+0x0801d56c 'inity'                                                       <- 0x800f82e@f0x800f48a
+0x0801d572 'NaN'                                                         <- 0x80103a2@f0x8010310, 0x80103bc@f0x8010310
+0x0801d576 'REENT malloc succeeded'                                      <- 0x8010340@f0x8010310, 0x801182e@f0x8011818, 0x80118ae@f0x8011898, 0x8011c50@f0x8011c1c
+0x0801d58d '/mnt/workspace/workspace/GCC-10-pipeline/jenkins-GCC-10-pipeline-338_20211018_1634516203/src/newlib/newlib/libc/stdlib/dtoa.c'  <- 0x8010344@f0x8010310
+0x0801d60b 'Balloc succeeded'                                            <- 0x80105b8@f0x8010310, 0x8010cc2@f0x8010310, 0x8011314@f0x80111a4, 0x80115c0@f0x80111a4, 0x801192c@f0x80118dc, 0x801198e@f0x8011968, 0x8011aaa@f0x8011a9c, 0x8011b00@f0x8011ac8, 0x8011cfc@f0x8011cd0, 0x8011e08@f0x8011de8, 0x8011e3a@f0x8011de8, 0x801200c@f0x8011ff4
+0x0801d61c [data]  <- 0x80127ce@f0x801276c, 0x8012970@f0x8012910, 0x8012c0e@f0x8012b70, 0x8012c7e@f0x8012c38
+0x0801d63c [data]  <- 0x8012786@f0x801276c, 0x8012928@f0x8012910, 0x8012ba6@f0x8012b70, 0x8012c4e@f0x8012c38
+0x0801d65c [data]  <- 0x80127c4@f0x801276c, 0x8012966@f0x8012910, 0x8012c04@f0x8012b70, 0x8012c74@f0x8012c38
+0x0801d67c '/mnt/workspace/workspace/GCC-10-pipeline/jenkins-GCC-10-pipeline-338_20211018_1634516203/src/newlib/newlib/libc/stdlib/gdtoa-gethex.c'  <- 0x801131a@f0x80111a4
+0x0801d704 [data]  <- 0x800f4d8@f0x800f48a, 0x80111b4@f0x80111a4
+0x0801d716 '/mnt/workspace/workspace/GCC-10-pipeline/jenkins-GCC-10-pipeline-338_20211018_1634516203/src/newlib/newlib/libc/stdlib/mprec.c'  <- 0x8011830@f0x8011818, 0x80118b0@f0x8011898, 0x801192e@f0x80118dc, 0x8011990@f0x8011968, 0x8011aac@f0x8011a9c, 0x8011b02@f0x8011ac8, 0x8011c52@f0x8011c1c, 0x8011cfe@f0x8011cd0, 0x8011e10@f0x8011de8, 0x801200e@f0x8011ff4
+0x0801d798 [data]  <- 0x800f996@f0x800f48a, 0x800f9b2@f0x800f48a, 0x8010662@f0x8010310, 0x801067a@f0x8010310, 0x80106b6@f0x8010310
+0x0801d7c0 [data]  <- 0x800f87c@f0x800f48a, 0x800f8b6@f0x800f48a, 0x800f8d8@f0x800f48a, 0x800f906@f0x800f48a, 0x800f92e@f0x800f48a, 0x800fa1e@f0x800f48a, 0x801049c@f0x8010310, 0x801064a@f0x8010310, 0x80106ba@f0x8010310, 0x8010788@f0x8010310, 0x80107f6@f0x8010310
+0x0801d888 [data]  <- 0x8011c2c@f0x8011c1c
+0x0801d894 '#-0+ '                                                       <- 0x80122be@f0x801227c, 0x8012320@f0x801227c, 0x8012998@f0x8012910, 0x80129fa@f0x8012910
+0x0801d89a 'hlL'                                                         <- 0x80123ac@f0x801227c, 0x8012a86@f0x8012910
+0x0801d89e 'efgEFG'                                                      <- 0x80123d2@f0x801227c, 0x8012aac@f0x8012910
+0x0801d8a5 ', function: '                                                <- 0x8012614@f0x8012604
+0x0801d8b2 'assertion "%s" failed: file "%s", line %d%s%s\n'             <- 0x801261c@f0x8012604
+0x0801d8e0 [data]  <- 0x800f3ce@f0x800ed88, 0x800f84c@f0x800f48a, 0x8012628@f0x8012604
+0x0801d8ec [data]  <- 0x800e2ba@f0x800e2b8, 0x800e2bc@f0x800e2b8, 0x800e2d4@f0x800e2b8
+0x0801d8f8 [data]  <- 0x800e2d2@f0x800e2b8, 0x800e3c8@f0x800e300
+0x0801d8fc [data]  <- 0x800e3c6@f0x800e300
+0x0801d960 [data]  <- 0x800e490@f0x800e3f8
+0x0801fffa [data]  <- 0x800916a@f0x80090de
