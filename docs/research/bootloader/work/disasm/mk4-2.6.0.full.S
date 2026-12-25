@@ -1,5 +1,5 @@
 
-/home/bezdred/Projects/Buza_MK2.7/docs/research/bootloader/work/bins/bootloader-mk4-2.6.0/bootloader.bin:     file format binary
+work/bins/bootloader-mk4-2.6.0/bootloader.bin:     file format binary
 
 
 Disassembly of section .data:

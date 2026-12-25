@@ -14,6 +14,7 @@
 | [`agent/TASKS.md`](agent/TASKS.md) | for agents: open items only | EN |
 | [`../tools/sim/README.md`](../tools/sim/README.md) | headless MINI404 simulator kit + test G-codes | EN |
 | [`../tools/init.sh`](../tools/init.sh) | rebuilds the source trees from the upstream tag + `BUZA_MK2.7_<ver>/patches/` | – |
+| [`../tools/check_links.py`](../tools/check_links.py) | checks every relative link in these docs; run it after moving or deleting a file | – |
 
 Agent entry point: `AGENTS.md` in the repo root. Released firmware and its patches: `BUZA_MK2.7_<ver>/` (older folders are left as released).
 Lost? So was Pepík Cajzl, on a straight šalina line with one stop.
