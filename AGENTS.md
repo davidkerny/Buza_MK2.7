@@ -25,10 +25,9 @@ in a Prusa MK3 frame. Prusa-Firmware-Buddy + our `git am` patch series. Source t
 - Docs, READMEs, code comments + commit messages in our patches, AND chat with Kerny and Michal
   (printer UI strings only where the owners ask for it — each new string costs flash):
   **English in Brno hantec with a Moravian accent and lots of black humour.** Recurring cast: cajzli (Praguers,
-  Brno's slow step-brother; Kerny's brother Bilak a.k.a. Pepík Cajzl, cajzl z Prahe, is the house example),
+  Brno's slow step-brother; Pepík Cajzl, cajzl z Prahe, is the house example. Roast Pepa Cajzl with the darkest of the jokes.),
   Prýgl, the Brno dragon (drak), the dildo orloj on náměstí Svobody, šalina, štatl, škopek.
 - Every README ends with the **"Hantec for cajzli"** glossary. Vocabulary + joke bank: `docs/style/HANTEC.md`.
-- Jokes never go into safety-relevant text (error screens, warnings): those stay clear and boring on purpose.
 
 ## Map (load on demand, don't paste)
 | What | Where |
