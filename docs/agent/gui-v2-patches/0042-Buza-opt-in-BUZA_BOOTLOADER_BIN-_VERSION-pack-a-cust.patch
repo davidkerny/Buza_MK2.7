@@ -1,0 +1,87 @@
+From c394ac8e53e9f24b28a61e3c0b0cecaa466a8e22 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Fri, 25 Dec 2026 11:09:00 +0100
+Subject: [PATCH 42/42] Buza: opt-in BUZA_BOOTLOADER_BIN/_VERSION - pack a
+ custom bootloader.bin into the bbf (TEST, off by default)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+-DBUZA_BOOTLOADER_BIN=<path> -DBUZA_BOOTLOADER_VERSION=<x.y.z> replace Prusa's bootloader-mini 2.6.0 in the
+bbf's bootloader tarball and make the app's bootloader_update require that version (required_version.hpp).
+Configure fails unless the file exists, the version is x.y.z and it equals the version bytes the bootloader
+reports (0x1FFFA in the bin = BOOTLOADER_VERSION_ADDRESS): a mismatch would reflash it on every boot or never
+install it. Prints a "TEST build, do not release" warning when set.
+Both unset (default): no change at all - release build bbf/bin sha256 identical to the commit before.
+Pepík Cajzl would ship it on the strength of a nice splash screen; we ship it after a printer test.
+---
+ CMakeLists.txt               | 10 ++++++++++
+ src/resources/CMakeLists.txt | 31 +++++++++++++++++++++++++++++++
+ 2 files changed, 41 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b8f0ea29..ee671dc0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -57,6 +57,16 @@ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+ if(BUZA_SIM_SKIP_INIT)
+   add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+ endif()
++# BUZA opt-in: pack our own bootloader.bin (e.g. the BUZA splash) into the bbf instead of Prusa's and make the app's
++# bootloader_update require its version. Both empty (default) = Prusa's bootloader, byte-identical build. TEST only.
++set(BUZA_BOOTLOADER_BIN
++    ""
++    CACHE FILEPATH "Buza: custom bootloader.bin packed into the bbf (empty = Prusa's)"
++    )
++set(BUZA_BOOTLOADER_VERSION
++    ""
++    CACHE STRING "Buza: version of BUZA_BOOTLOADER_BIN, e.g. 2.6.50 (must match its version bytes)"
++    )
+ 
+ include(ProjectOptions.cmake)
+ 
+diff --git a/src/resources/CMakeLists.txt b/src/resources/CMakeLists.txt
+index eea401c2..05103d48 100644
+--- a/src/resources/CMakeLists.txt
++++ b/src/resources/CMakeLists.txt
+@@ -140,6 +140,37 @@ if(BOOTLOADER_UPDATE)
+   get_dependency_version("bootloader-${BOOTLOADER_VARIANT}" bootloader_version_str)
+   set(bootloader_bin "${bootloader_dir}/bootloader.bin")
+ 
++  # BUZA opt-in custom bootloader (top-level CMakeLists.txt). The app flashes the packed bootloader.bin when the
++  # installed one is older than the required version, so both must agree: the version bytes at 0x0801FFFA
++  # (offset 0x1FFFA, BOOTLOADER_VERSION_ADDRESS) must equal BUZA_BOOTLOADER_VERSION, or the printer would reflash
++  # it on every boot (bytes lower) or never install it (bytes higher). Pepík Cajzl updates his bootloader the same
++  # way he changes šalina lines in Brno: every stop, just to be sure.
++  if(BUZA_BOOTLOADER_BIN OR BUZA_BOOTLOADER_VERSION)
++    if(NOT EXISTS "${BUZA_BOOTLOADER_BIN}")
++      message(FATAL_ERROR "BUZA_BOOTLOADER_BIN '${BUZA_BOOTLOADER_BIN}' does not exist")
++    endif()
++    if(NOT BUZA_BOOTLOADER_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
++      message(FATAL_ERROR "BUZA_BOOTLOADER_VERSION '${BUZA_BOOTLOADER_VERSION}' is not major.minor.patch")
++    endif()
++    math(EXPR buza_bl_want "(${CMAKE_MATCH_1} << 16) | (${CMAKE_MATCH_2} << 8) | ${CMAKE_MATCH_3}"
++         OUTPUT_FORMAT HEXADECIMAL
++         )
++    file(READ "${BUZA_BOOTLOADER_BIN}" buza_bl_bytes OFFSET 131066 LIMIT 3 HEX)
++    if(NOT buza_bl_bytes MATCHES "^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$")
++      message(FATAL_ERROR "BUZA_BOOTLOADER_BIN is too short to hold a version at offset 0x1FFFA")
++    endif()
++    math(EXPR buza_bl_have "0x${buza_bl_bytes}" OUTPUT_FORMAT HEXADECIMAL)
++    if(NOT buza_bl_have STREQUAL buza_bl_want)
++      message(
++        FATAL_ERROR
++          "BUZA_BOOTLOADER_BIN carries version bytes ${buza_bl_bytes}, BUZA_BOOTLOADER_VERSION wants ${BUZA_BOOTLOADER_VERSION}"
++        )
++    endif()
++    set(bootloader_bin "${BUZA_BOOTLOADER_BIN}")
++    set(bootloader_version_str "${BUZA_BOOTLOADER_VERSION}")
++    message(WARNING "BUZA: custom bootloader ${BUZA_BOOTLOADER_BIN} (${BUZA_BOOTLOADER_VERSION}) - TEST build, do not release")
++  endif()
++
+   add_tar_image(bootloader-tarball)
+   tar_image_add_file(bootloader-tarball "${bootloader_bin}" "/bootloader.bin")
+   tar_image_build(bootloader-tarball)
+-- 
+2.56.0
+

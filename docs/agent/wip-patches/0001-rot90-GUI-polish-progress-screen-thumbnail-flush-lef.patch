@@ -1,0 +1,244 @@
+From 20461fd74afa9859b2da34cc35a475f340e76119 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Wed, 23 Dec 2026 21:04:04 +0100
+Subject: [PATCH 01/11] rot90: GUI polish - progress screen (thumbnail flush
+ left, % + bar in the upper third, remaining time in the lower third, no '>'),
+ home icons lower, footer 36 px (6 menu rows), printing screen more air on
+ top, Messages no longer covers the footer
+
+---
+ include/guiconfig/GuiDefaults.hpp  |  5 ++--
+ src/common/gcode/gcode_info.cpp    |  2 ++
+ src/common/gcode/gcode_info.hpp    |  2 ++
+ src/gui/ScreenPrintingModel.cpp    |  2 +-
+ src/gui/dialogs/print_progress.cpp | 37 +++++++++++++++++++++++-------
+ src/gui/dialogs/print_progress.hpp |  2 ++
+ src/gui/screen_home.cpp            |  4 ++--
+ src/gui/screen_messages.cpp        |  6 ++++-
+ src/gui/screen_messages.hpp        |  4 ++++
+ src/gui/screen_printing.cpp        | 17 +++++++-------
+ 10 files changed, 59 insertions(+), 22 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 1ff97d95..d9104440 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -18,11 +18,12 @@ struct GuiDefaults {
+     static constexpr size_t FooterLines = FOOTER_LINES__;
+     static constexpr size_t FooterIconTextSpace = 3; // space between icon and text of footer item in px
+ #if BUZA_ROT90
+-    static constexpr padding_ui8_t FooterPadding = { 4, 7, 4, 1 }; // BUZA_ROT90: footer lines 3 px lower (same total height)
++    static constexpr padding_ui8_t FooterPadding = { 4, 1, 4, 1 }; // BUZA_ROT90: compact footer, 36 px instead of 48 -> menus show 6 rows
++    static constexpr size_t FooterLinesSpace = 2;
+ #else
+     static constexpr padding_ui8_t FooterPadding = { 4, 4, 4, 4 }; // number of edge pixels that will remain black in all cases
+-#endif
+     static constexpr size_t FooterLinesSpace = 8; // space between footer lines
++#endif
+     static constexpr Rect16::Height_t FooterItemHeight = 16; // must match font and icon height
+     static constexpr size_ui16_t FooterIconSize = { 16, FooterItemHeight }; // DO NOT CHANGE HEIGHT!!! it must match item height (item height can be changed instead), real icon height can be smaller
+     static constexpr Rect16::Height_t FooterTextHeight = FooterItemHeight; // DO NOT CHANGE!!!        it must match item height (item height can be changed instead), real text height can be smaller
+diff --git a/src/common/gcode/gcode_info.cpp b/src/common/gcode/gcode_info.cpp
+index b5702dc3..d6de09eb 100644
+--- a/src/common/gcode/gcode_info.cpp
++++ b/src/common/gcode/gcode_info.cpp
+@@ -102,6 +102,7 @@ void GCodeInfo::load(IGcodeReader &reader) {
+ #if HAS_GUI()
+     info_.has_preview_thumbnail_ = IGcodeReader::Index::present(index.thumbnails[0].position);
+     info_.has_progress_thumbnail_ = IGcodeReader::Index::present(index.thumbnails[1].position) || IGcodeReader::Index::present(index.thumbnails[2].position);
++    info_.buza_progress_240_ = IGcodeReader::Index::present(index.thumbnails[1].position);
+ #endif
+ 
+     // If we didn't get any thumbnails in the index, it means they are mixed into the metadata.
+@@ -511,6 +512,7 @@ void GCodeInfo::parse_comment(GcodeBuffer::String comment, bool plaintext_gcodes
+             };
+             check(thumbnail_sizes::preview_thumbnail_width, thumbnail_sizes::preview_thumbnail_height, info_.has_preview_thumbnail_);
+             check(thumbnail_sizes::progress_thumbnail_width, thumbnail_sizes::progress_thumbnail_height, info_.has_progress_thumbnail_);
++            check(thumbnail_sizes::progress_thumbnail_width, thumbnail_sizes::progress_thumbnail_height, info_.buza_progress_240_);
+             check(thumbnail_sizes::old_progress_thumbnail_width, thumbnail_sizes::progress_thumbnail_height, info_.has_progress_thumbnail_);
+ 
+             return;
+diff --git a/src/common/gcode/gcode_info.hpp b/src/common/gcode/gcode_info.hpp
+index cd717ef8..055472ca 100644
+--- a/src/common/gcode/gcode_info.hpp
++++ b/src/common/gcode/gcode_info.hpp
+@@ -143,6 +143,7 @@ private:
+ #endif
+         bool has_preview_thumbnail_ = false; ///< True if gcode has preview thumbnail
+         bool has_progress_thumbnail_ = false; ///< True if gcode has progress thumbnail
++        bool buza_progress_240_ = false; ///< BUZA_ROT90: the progress thumbnail is the 240 px wide one
+         bool filament_described = false; ///< Filament info was found in gcode's comments
+         bool new_firmware_available = false;
+ 
+@@ -199,6 +200,7 @@ public:
+ 
+     bool has_preview_thumbnail() const { return info_.has_preview_thumbnail_; } ///< Check if file has preview thumbnail
+     bool has_progress_thumbnail() const { return info_.has_progress_thumbnail_; } ///< Check if file has progress thumbnail
++    bool buza_has_progress_240() const { return info_.buza_progress_240_; }
+     bool has_filament_described() const { return info_.filament_described; } ///< Check if file has filament described
+     const GCodePerExtruderInfo &get_per_extruder_info() const { return per_extruder_info; } ///< Get info about G-code for each extruder
+     const std::optional<uint16_t> &get_bed_preheat_temp() const { return info_.bed_preheat_temp; } ///< Get info about bed preheat temperature
+diff --git a/src/gui/ScreenPrintingModel.cpp b/src/gui/ScreenPrintingModel.cpp
+index 57d81870..b6753f17 100644
+--- a/src/gui/ScreenPrintingModel.cpp
++++ b/src/gui/ScreenPrintingModel.cpp
+@@ -10,7 +10,7 @@
+ namespace {
+ constexpr uint16_t btn_size = GuiDefaults::ButtonIconSize;
+ #if BUZA_ROT90
+-constexpr uint16_t btn_y_offset = 104; // BUZA_ROT90: buttons row above the footer (footer starts at 192)
++constexpr uint16_t btn_y_offset = 114; // BUZA_ROT90: buttons row above the footer (footer starts at 204)
+ #else
+ constexpr uint16_t btn_y_offset = 185;
+ #endif
+diff --git a/src/gui/dialogs/print_progress.cpp b/src/gui/dialogs/print_progress.cpp
+index 057da4bc..1e43ff1a 100644
+--- a/src/gui/dialogs/print_progress.cpp
++++ b/src/gui/dialogs/print_progress.cpp
+@@ -123,16 +123,14 @@ PrintProgress::PrintProgress(window_t *parent)
+     progress_num.set_font(progress_num_font);
+ 
+ #if BUZA_ROT90
+-    // BUZA_ROT90 landscape: thumbnail 240x240 on the left, right column (x 240..320) with %, time and bar
+-    progress_num.SetRect(Rect16(242, 16, 76, 34));
+-    estime_label.SetRect(Rect16(244, 58, 74, 2 * 13 + 2)); // 2 lines: "Remaining time" is 98 px in the small font
+-    estime_label.set_is_multiline(true);
+-    estime_value.SetRect(Rect16(244, 70 + text_label_height + text_value_y_offset, 74, text_value_height));
++    // BUZA_ROT90 landscape: thumbnail at the left edge, texts in the free right column (see buza_layout)
++    estime_label.set_is_multiline(true); // "Remaining time" is 98 px in the small font
++    estime_label.SetAlignment(Align_t::CenterTop());
++    estime_value.SetAlignment(Align_t::CenterTop());
+     estime_value.set_font(Font::normal);
+-    info_text.SetRect(Rect16(244, 70, 74, 60));
++    info_text.SetAlignment(Align_t::CenterTop());
+     info_text.set_font(Font::small); // "Print finished" broke as "Print/finish/ed" in the normal font
+-    progress_bar.SetRect(Rect16(244, 150, 72, GuiDefaults::ProgressBarHeight));
+-    more_icon.SetRect(Rect16(320 - 4 - icon_size_x, 200, icon_size_x, icon_size_y));
++    more_icon.Hide(); // the '>' hint is not needed
+ #endif
+ }
+ 
+@@ -186,7 +184,30 @@ void PrintProgress::UpdateTexts() {
+     }
+ }
+ 
++#if BUZA_ROT90
++// Thumbnail flush left (240x240, or the old 200x240 one), the column right of it gets the texts:
++// % and bar around the golden section of the height (upper third), remaining time in the lower third.
++void PrintProgress::buza_layout() {
++    const int16_t img_w = gcode_info.buza_has_progress_240() ? 240 : GuiDefaults::OldSlicerProgressImgWidth;
++    if (img_w == buza_img_w) {
++        return;
++    }
++    buza_img_w = img_w; // the G-code scan may finish after the screen opened -> re-layout once it knows
++    const int16_t x = img_w + 8;
++    const uint16_t w = GuiDefaults::ScreenWidth - 8 - x;
++    thumbnail.SetRect(Rect16(0, 0, img_w, GuiDefaults::ScreenHeight));
++    progress_num.SetRect(Rect16(x, 52, w, 32));
++    progress_bar.SetRect(Rect16(x, 90, w, GuiDefaults::ProgressBarHeight));
++    estime_label.SetRect(Rect16(x, 160, w, 2 * 13 + 2));
++    estime_value.SetRect(Rect16(x, img_w == 240 ? 190 : 177, w, text_value_height)); // label is 2 lines in the 64 px column
++    info_text.SetRect(Rect16(x, 160, w, 40));
++}
++#endif
++
+ void PrintProgress::updateLoop(visibility_changed_t visibility_changed) {
++#if BUZA_ROT90
++    buza_layout();
++#endif
+ 
+     // ProgressMode_t::STOPPED_INIT invokes Invalidate(), due to black screen bug during Stopping from plink/Connect
+     if (visibility_changed == visibility_changed_t::yes || mode == ProgressMode_t::STOPPED_INIT) {
+diff --git a/src/gui/dialogs/print_progress.hpp b/src/gui/dialogs/print_progress.hpp
+index 94e06749..7078b5a3 100644
+--- a/src/gui/dialogs/print_progress.hpp
++++ b/src/gui/dialogs/print_progress.hpp
+@@ -63,6 +63,8 @@ public:
+     void StoppedMode();
+     void PrintingMode();
+ #if BUZA_ROT90
++    void buza_layout();
++    int16_t buza_img_w = 0;
+     /// BUZA_ROT90: open right away (knob turned past the last button of the printing screen)
+     void ShowNow() {
+         Show();
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index 14bb89eb..51d8ac3b 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -99,9 +99,9 @@ constexpr size_t buttonsXSpacing = 36;
+ constexpr size_t buttonTextWidth = 96;
+ constexpr size_t buttonTextHeight = 13; // font_regular_7x13
+ 
+-constexpr size_t buttonTopOffset = 27;
++constexpr size_t buttonTopOffset = 32; // body 24..204: 8 px under the header, 8 px between rows, 8 px above the footer
+ constexpr size_t buttonTextTopOffset = buttonTopOffset + 64 + 1;
+-constexpr size_t buttonRowPitch = 64 + 20;
++constexpr size_t buttonRowPitch = 64 + 1 + 13 + 8;
+ 
+ constexpr Rect16 logoRect = Rect16(0, 0, 0, 0);
+ #elif HAS_MINI_DISPLAY()
+diff --git a/src/gui/screen_messages.cpp b/src/gui/screen_messages.cpp
+index b3184973..76809c35 100644
+--- a/src/gui/screen_messages.cpp
++++ b/src/gui/screen_messages.cpp
+@@ -11,7 +11,11 @@ screen_messages_data_t::screen_messages_data_t()
+     : screen_t()
+     , header(this)
+     , footer(this)
+-    , term(this, GuiDefaults::RectScreenBody.TopLeft(), &term_buff) { // Rect16(10, 28, 11 * 20, 18 * 16))
++#if BUZA_ROT90
++    , term(this, point_i16_t { 6, GuiDefaults::HeaderHeight + 4 }, &term_buff) {
++#else
++    , term(this, GuiDefaults::RectScreenBody.TopLeft(), &term_buff) {
++#endif // Rect16(10, 28, 11 * 20, 18 * 16))
+     header.SetText(_("MESSAGES"));
+     ClrMenuTimeoutClose();
+     ClrOnSerialClose();
+diff --git a/src/gui/screen_messages.hpp b/src/gui/screen_messages.hpp
+index 02e6575c..5c511008 100644
+--- a/src/gui/screen_messages.hpp
++++ b/src/gui/screen_messages.hpp
+@@ -9,7 +9,11 @@ struct screen_messages_data_t : public screen_t {
+     window_header_t header;
+     StatusFooter footer;
+     window_term_t term;
++#if BUZA_ROT90
++    term_buff_t<28, 9> term_buff; // BUZA_ROT90: 308x162 px, stays above the footer (20x13 covered its left part)
++#else
+     term_buff_t<20, 13> term_buff;
++#endif
+     uint32_t last_message_id = 0;
+ 
+ public:
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 07a5f3d8..182eb38a 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -182,14 +182,15 @@ screen_printing_data_t::screen_printing_data_t()
+ #if BUZA_ROT90
+     , print_progress(this)
+     // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
+-    , w_filename(this, Rect16(4, 28, 312, 22))
+-    , w_progress(this, Rect16(10, 52, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+-    , w_progress_txt(this, Rect16(4, 69, 90, 30)) // font: Normal (11x18 px)
+-    // labels share one row (y 66, text bottom 82), values 4 px below; remaining time ends with the bar (x 310)
+-    , w_time_label(this, Rect16(96, 66, 100, 16), is_multiline::no)
+-    , w_time_value(this, Rect16(96, 82, 100, 20), is_multiline::no)
+-    , w_etime_label(this, Rect16(198, 66, 112, 16), is_multiline::no)
+-    , w_etime_value(this, Rect16(198, 82, 112, 20), is_multiline::yes)
++    // more air under the header, buttons closer to the (40 px) footer
++    , w_filename(this, Rect16(4, 31, 312, 22))
++    , w_progress(this, Rect16(10, 57, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
++    , w_progress_txt(this, Rect16(4, 74, 90, 30)) // font: Normal (11x18 px)
++    // labels share one row (y 71), values 4 px below; remaining time ends with the bar (x 310)
++    , w_time_label(this, Rect16(96, 71, 100, 16), is_multiline::no)
++    , w_time_value(this, Rect16(96, 87, 100, 20), is_multiline::no)
++    , w_etime_label(this, Rect16(198, 71, 112, 16), is_multiline::no)
++    , w_etime_value(this, Rect16(198, 87, 112, 20), is_multiline::yes)
+ #else
+     , w_filename(this, Rect16(10, 33, 220, 29))
+     , w_progress(this, Rect16(10, 70, GuiDefaults::RectScreen.Width() - 2 * 10, 16))
+-- 
+2.56.0
+

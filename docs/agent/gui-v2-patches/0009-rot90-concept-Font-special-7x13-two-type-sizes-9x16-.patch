@@ -1,0 +1,46 @@
+From a18b928f8899f57db393969400fe055880e1d507 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 02:14:51 +0100
+Subject: [PATCH 09/42] rot90 concept: Font::special = 7x13 (two type sizes,
+ 9x16 font not linked)
+
+---
+ src/gui/fonts.cpp | 4 ++++
+ src/gui/fonts.hpp | 4 ++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/src/gui/fonts.cpp b/src/gui/fonts.cpp
+index 6a9c233b..095bc36c 100644
+--- a/src/gui/fonts.cpp
++++ b/src/gui/fonts.cpp
+@@ -14,7 +14,11 @@ const font_t *resource_font(Font font) {
+     case Font::big:
+         return &font_regular_11x18;
+     case Font::special:
++    #if BUZA_ROT90
++        return &font_regular_7x13; // BUZA_ROT90 concept: 2 type sizes only, the 9x16 font (12 kB) is not linked
++    #else
+         return &font_regular_9x16;
++    #endif
+ #else
+     case Font::small:
+         return &font_regular_9x16;
+diff --git a/src/gui/fonts.hpp b/src/gui/fonts.hpp
+index a5e50279..18049180 100644
+--- a/src/gui/fonts.hpp
++++ b/src/gui/fonts.hpp
+@@ -65,7 +65,11 @@ consteval font_size_t resource_font_size(Font id) {
+     case Font::big: // Big font removed to save flash
+         return font_regular_11x18.size();
+     case Font::special:
++    #if BUZA_ROT90
++        return font_regular_7x13.size();
++    #else
+         return font_regular_9x16.size();
++    #endif
+ #endif
+ 
+ #if not PRINTER_IS_PRUSA_MINI()
+-- 
+2.56.0
+

@@ -1,0 +1,31 @@
+From 7149b58f53519d5552b6560ff136d98f1c005e8f Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 00:48:39 +0100
+Subject: [PATCH 05/42] rot90: warning dialog texts indented one character from
+ the left
+
+---
+ src/gui/standard_frame/frame_qr_prompt.cpp | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index d98e774a..cb3d2f12 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -86,9 +86,10 @@ void FrameQRPrompt::layout_contents() {
+     // BUZA_ROT90: no QR code and no "Scan me!" (user's choice); the text and the link use the full width
+     qr.Hide();
+     scan_me.Hide();
+-    info.SetRect(Rect16(f.Left(), f.Top() + row, f.Width(), f.Height() - 3 * row)); // one row lower, less empty space under the header
+-    details.SetRect(Rect16(f.Left(), f.Top() + f.Height() - 2 * row, f.Width(), row));
+-    link.SetRect(Rect16(f.Left(), f.Top() + f.Height() - row, f.Width(), row));
++    const int16_t ind = width(Font::small); // one character from the left
++    info.SetRect(Rect16(f.Left() + ind, f.Top() + row, f.Width() - ind, f.Height() - 3 * row)); // one row lower, less empty space under the header
++    details.SetRect(Rect16(f.Left() + ind, f.Top() + f.Height() - 2 * row, f.Width() - ind, row));
++    link.SetRect(Rect16(f.Left() + ind, f.Top() + f.Height() - row, f.Width() - ind, row));
+ #elif HAS_LARGE_DISPLAY()
+     // Two columns: text on the left, QR on the right.
+     const int16_t left_w = f.Width() - qr_size - spacing;
+-- 
+2.56.0
+

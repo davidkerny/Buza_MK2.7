@@ -1,0 +1,148 @@
+From 9ebd067321cdc4a40d373550f2ee10cd08bfbb21 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 16:43:33 +0100
+Subject: [PATCH 22/42] rot90 GUI v2: Color::mix exact at alpha 0 and 255 (no
+ darker square behind glyphs on orange)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Color::mix() divides by 256 instead of 255, so a fully transparent pixel returned back*255/256. On Prusa
+orange (R 0xF8, exactly on an RGB565 step) that drops red to 0xF0: every 48x48 glyph on a focused home tile
+sat in a visible darker 48x48 square (sim screenshot, pixel values 240 vs 248). BUZA_ROT90 adds +255 before
+the shift: alpha 0 -> back, 255 -> front exactly, every other alpha within 1 LSB of /255 (checked for all
+alphas). Same speed, MCU flash +0 B (sim build). Portrait keeps Prusa's formula.
+
+Pepík Cajzl rounds down too, mostly the bill.
+---
+ src/common/utils/color.cpp                    |  13 +++++
+ .../res/png/buza_thumb_placeholder_48x48.png  | Bin 1022 -> 0 bytes
+ utils/buza_make_thumb_placeholder.py          |  51 ------------------
+ 3 files changed, 13 insertions(+), 51 deletions(-)
+ delete mode 100644 src/gui/res/png/buza_thumb_placeholder_48x48.png
+ delete mode 100644 utils/buza_make_thumb_placeholder.py
+
+diff --git a/src/common/utils/color.cpp b/src/common/utils/color.cpp
+index 92fbd134..b45fd036 100644
+--- a/src/common/utils/color.cpp
++++ b/src/common/utils/color.cpp
+@@ -5,6 +5,10 @@
+ 
+ #include <str_utils.hpp>
+ 
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
++
+ struct ColorPreset {
+     std::string_view name;
+     Color color;
+@@ -33,9 +37,18 @@ Color Color::mix(Color back, Color front, uint8_t front_alpha) {
+ 
+     const uint8_t front_alpha_inv = 255 - front_alpha;
+     Color result;
++#if BUZA_ROT90
++    // BUZA_ROT90: "+ 255" makes alpha 0 / 255 exact. Without it a transparent pixel on Prusa orange (R 0xF8, right
++    // on a 565 step) came out 0xF0 and every glyph on an orange tile sat in a visible darker square. Even Pepík
++    // Cajzl saw it, and he thinks orange is a Brno rumour.
++    result.b = (front_alpha * front.b + front_alpha_inv * back.b + 255) >> 8;
++    result.g = (front_alpha * front.g + front_alpha_inv * back.g + 255) >> 8;
++    result.r = (front_alpha * front.r + front_alpha_inv * back.r + 255) >> 8;
++#else
+     result.b = (front_alpha * front.b + front_alpha_inv * back.b) >> 8;
+     result.g = (front_alpha * front.g + front_alpha_inv * back.g) >> 8;
+     result.r = (front_alpha * front.r + front_alpha_inv * back.r) >> 8;
++#endif
+     return result;
+ }
+ 
+diff --git a/src/gui/res/png/buza_thumb_placeholder_48x48.png b/src/gui/res/png/buza_thumb_placeholder_48x48.png
+deleted file mode 100644
+index 17fba9710a58ff617b7fe080bdcaf518de76a604..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 1022
+zcmeAS@N?(olHy`uVBq!ia0y~yU@!n-4mJh`hH$2z?F<aeM?GB}Ln>~)o$2Ti5-8HP
+z|Hx6Dm>mU%+~Rs7JVHD?B0@Y-5-*ej0t|u-yfOr5ED2em60vAY#{v%zkAMrV3l;=S
+zSn#01si~<+FJ?!<!$Yp!k!Kd2t$%1>d;Ixq^T$3F2?wf=m*2PjKJWAY|CYtMIXOKw
+z+n7GxSts-3zN`kb*5`|jP7gFUtUWIva8jIIYU@jWhlz6}S-v&)#gr|OiC~!KbK?y|
+z_OIO{KiJkVneKezU}(VihRJu9HDgu7YzNy5d@`?g-#)<hL9`=o8FQ<{cBjSRk6Atl
+zu3)gs<T2omVQ*{P@yzOLPQBGn!7Ghyb03K>a4A0RFm=-RE01UHn6#5=#<dthgH>}f
+zPqs0q9^m=Fz2e#(#sdHOw({9BjQkB&374Oom-)cFV<IPeSA*cu%GuBS8tqz-6*V00
+zX58MO_aLIUyzxHQ{z)5TUIeV!7qUjJ!L#+yj?T{u%$9Dwr+J2}@p#p9<6dUV0PZ#1
+zzht7;ytpFAnR#fFz1K6XgnJ8aS3h-s>?+g2asK*KmZk$?5BN4rbxbWtxVL%nPOrk#
+zyTT(x=M;YOO{-baGW+}@x9E=+Yo65pJlALxoBX}<qr{@pS97nvRNL5mR4DOZn}tH~
+zv!j=0zqGiZTw{M>N0f}g^4XlHy^iXKsmn5apDLVr@WrML`_3EWbXz34$Ov9hN_zfR
+zrA|^nsg}R{gwUZsTn{!M6D)KNn0aSeI(x6!tSgCoO=oF_XcjWr2#T-C(9>GCVZ-cG
+zSt44-T(T-VW%tXZJD<trd=}N~v+YRutB*b*CwDGPDc!Xqc2f0cqgRcUu|KmnuAD5l
+z`+#<<n~TnF?TV69B@v32)i+svV@}2>#y&oBUplucdeY8_`@XO1+y5M^+~##ES@X1&
+zrmuU`Q?~Q3RhRY`?Of4+vQy63e4$G0>E-(-tQ9O<XI0E7t8uQ;R&4p>19Kui8p#xX
+z*j*LKo^)VQ=G;9Vhd$&)Om4id)L*-_M1jvly_8p```1)%$FrgF+-!BR*B75#-J|>A
+zqUnZTM^3f|?8=h6Ya9LFDs<MS*ALlS=QzzVknQkm4Xx)0joN<gm1(xGWaumoW;g%F
+z=a*ibes;y}>!)K3((6s{?#&S5Ec+R{RQze9?a}1TD=(cA-R`ZH7d&(7eN)X854X;o
+z!0m<!AsLJF9_!pF-H^e(phYU`dauA4DdFQ=BX6(Sx*>b@7B>EflBHSp_s%|8<Jp<~
+zFZY_8>hig^Um9F*>zv@!6|r8f^M$p0r^2&63D?ba;;tB7%`Dzvy?)03nVPT8m8>?H
+l_VDZax|REj6k>mK+v&f3pHeFo#lXP8;OXk;vd$@?2>>ZA+fD!g
+
+diff --git a/utils/buza_make_thumb_placeholder.py b/utils/buza_make_thumb_placeholder.py
+deleted file mode 100644
+index a8f9dcdf..00000000
+--- a/utils/buza_make_thumb_placeholder.py
++++ /dev/null
+@@ -1,51 +0,0 @@
+-#!/usr/bin/env python3
+-"""BUZA_ROT90 landscape GUI v2: placeholder glyph for an empty thumbnail slot (G-code without a QOI thumbnail).
+-
+-A 48x48 isometric cube outline in #8A8A8A on transparent, drawn 8x supersampled and box-filtered down (smooth
+-anti-aliasing on the #3A3A3A placeholder tile). Lives in xflash like every icon: 0 B of MCU flash for the
+-picture itself. Pepík Cajzl prints without thumbnails anyway, he says the cube is a surprise.
+-"""
+-import sys
+-from pathlib import Path
+-
+-from PIL import Image, ImageDraw
+-
+-ROOT = Path(__file__).resolve().parent.parent
+-OUT = ROOT / 'src/gui/res/png/buza_thumb_placeholder_48x48.png'
+-SS = 8  # supersampling
+-SIZE = 48
+-GREY = (0x8A, 0x8A, 0x8A)
+-LINE = 2.5  # px at 1x
+-
+-
+-def main():
+-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT
+-    n = SIZE * SS
+-    cov = Image.new('L', (n, n), 0)
+-    d = ImageDraw.Draw(cov)
+-    s = lambda x, y: (x * SS, y * SS)  # noqa: E731
+-    cx, r = 24.0, 18.0  # centre, half width of the hexagon outline
+-    dy = r * 0.57735  # tan(30 deg): isometric edge slope
+-    top, bot = 24.0 - r, 24.0 + r
+-    p_top = (cx, top)
+-    p_lt, p_rt = (cx - r, top + dy), (cx + r, top + dy)
+-    p_c = (cx, top + 2 * dy)  # front top corner
+-    p_lb, p_rb = (cx - r, bot - dy), (cx + r, bot - dy)
+-    p_bot = (cx, bot)
+-    edges = [(p_top, p_rt), (p_rt, p_rb), (p_rb, p_bot), (p_bot, p_lb), (p_lb, p_lt), (p_lt, p_top),  # outline
+-             (p_lt, p_c), (p_rt, p_c), (p_c, p_bot)]  # front edges
+-    w = int(round(LINE * SS))
+-    for a, b in edges:
+-        d.line([s(*a), s(*b)], fill=255, width=w)
+-    for p in (p_top, p_lt, p_rt, p_c, p_lb, p_rb, p_bot):  # round joints
+-        x, y = s(*p)
+-        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=255)
+-    alpha = cov.resize((SIZE, SIZE), Image.BOX)
+-    img = Image.new('RGBA', (SIZE, SIZE), GREY + (0,))
+-    img.putalpha(alpha)
+-    img.save(out, optimize=True)
+-    print(out)
+-
+-
+-if __name__ == '__main__':
+-    main()
+-- 
+2.56.0
+

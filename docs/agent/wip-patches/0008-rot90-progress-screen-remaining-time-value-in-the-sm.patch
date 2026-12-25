@@ -1,0 +1,27 @@
+From 9cb670c231f37a85dceaeb1684aae67062ad8b88 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 01:14:49 +0100
+Subject: [PATCH 08/11] rot90: progress screen remaining time value in the
+ small font, white
+
+---
+ src/gui/dialogs/print_progress.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/gui/dialogs/print_progress.cpp b/src/gui/dialogs/print_progress.cpp
+index 1e43ff1a..2654cedc 100644
+--- a/src/gui/dialogs/print_progress.cpp
++++ b/src/gui/dialogs/print_progress.cpp
+@@ -127,7 +127,8 @@ PrintProgress::PrintProgress(window_t *parent)
+     estime_label.set_is_multiline(true); // "Remaining time" is 98 px in the small font
+     estime_label.SetAlignment(Align_t::CenterTop());
+     estime_value.SetAlignment(Align_t::CenterTop());
+-    estime_value.set_font(Font::normal);
++    estime_value.set_font(Font::small); // same size as the label, white (label is silver)
++    estime_value.SetTextColor(COLOR_WHITE);
+     info_text.SetAlignment(Align_t::CenterTop());
+     info_text.set_font(Font::small); // "Print finished" broke as "Print/finish/ed" in the normal font
+     more_icon.Hide(); // the '>' hint is not needed
+-- 
+2.56.0
+

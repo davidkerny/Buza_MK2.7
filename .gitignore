@@ -1,0 +1,9 @@
+# licensed fonts, never commit
+docs/research/bootloader/work/fonts/
+# Prusa bootloader binaries and anything derived from them (closed source): local only
+docs/research/bootloader/work/bins/
+docs/research/bootloader/work/disasm/
+docs/research/bootloader/listing/
+docs/research/bootloader/candidates_UNTESTED/
+docs/research/bootloader/work/
+docs/research/bootloader/decomp/

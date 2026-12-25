@@ -1,0 +1,178 @@
+From 47c8c3321e12f9284918abc05f1d7be447768a73 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Fri, 25 Dec 2026 01:08:35 +0100
+Subject: [PATCH 40/42] rot90 GUI v2: printing-screen file name in Font::normal
+ white without extension, 4 s hold before it rolls [+80 B]
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Owner picked mockup v10 row C. The long file name (LFN) now sits at y30 in the 11x18 font, white,
+with .gcode/.bgcode/.g/.gco cut off (case-insensitive). Too long for the 160 px column = it stands
+4 s at the start, rolls to the end, 1 s there, jumps back, repeat.
+
+txtroll_t gets a per-instance start hold (uint8_t, 100 ms units) in the padding byte after font_w:
+sizeof stays 12, menus keep Prusa's 300 ms / 1000 ms. Only the name's own rect is invalidated per
+tick, the window dies with the screen, so the roll stops with it.
+
+Status line moved to y50 (2 small lines end at y76), percent to y76 so the rects don't overlap;
+bar stays y96. Sim build FLASH 95.11 % -> 95.12 % (+80 B). Checked in the sim with
+Prevadec_spojitosti_mini_n04_petg_0.2mm.gcode (BUZASTAT): waiting for hotend/bed fits, roll clean.
+
+Pepík Cajzl reads his file names off the šalina timetable at the same speed; now he gets 4 s
+head start, kéma.
+---
+ src/gui/screen_printing.cpp             | 33 +++++++++++++++++++------
+ src/guiapi/include/text_roll.hpp        | 13 ++++++++++
+ src/guiapi/include/window_roll_text.hpp |  4 +++
+ src/guiapi/src/text_roll.cpp            |  4 +++
+ 4 files changed, 47 insertions(+), 7 deletions(-)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index a121e03f..ee298ef8 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -26,6 +26,10 @@
+ #include <bsod/bsod.h>
+ #include <utils/string_builder.hpp>
+ #include <gui/event/knob_event.hpp>
++#if BUZA_ROT90
++    #include <cstring>
++    #include <strings.h> // strcasecmp: file name shown without its G-code extension
++#endif
+ 
+ #if HAS_MMU2()
+     #include <feature/prusa/MMU2/mmu2_mk4.h>
+@@ -203,12 +207,13 @@ screen_printing_data_t::screen_printing_data_t()
+ #if BUZA_ROT90
+     , print_progress(this)
+     // BUZA_ROT90 GUI v2 (mockup v5): thumbnail slot 136x124 left, info column x 152..312 on the 8 px grid:
+-    // file name y32, status y48, percent y72 (right), bar y96, Elapsed y120, Remaining y140; buttons y168.
++    // file name y30 (Font::normal), status y50 (2 small lines), percent y76 (right), bar y96, Elapsed y120,
++    // Remaining y140; buttons y168.
+     // Label and value rects of a row must not overlap: each window_text fills its whole rect when redrawn.
+     , w_thumb(this, buza_thumb_rect)
+-    , w_filename(this, Rect16(buza_col_x, 32, buza_col_w, 13))
++    , w_filename(this, Rect16(buza_col_x, 30, buza_col_w, 18))
+     , w_progress(this, Rect16(buza_col_x, 96, buza_col_w, 6))
+-    , w_progress_txt(this, Rect16(buza_col_x, 72, buza_col_w, 18)) // Font::normal, the only big thing here
++    , w_progress_txt(this, Rect16(buza_col_x, 76, buza_col_w, 18)) // Font::normal; under the 2-line status (y50..76)
+     , w_time_label(this, Rect16(buza_col_x, 120, buza_elapsed_label_w, 13), is_multiline::no)
+     , w_time_value(this, Rect16(buza_col_x + buza_elapsed_label_w, 120, buza_col_w - buza_elapsed_label_w, 13), is_multiline::no)
+     , w_etime_label(this, Rect16(buza_col_x, 140, buza_remaining_label_w, 13), is_multiline::no)
+@@ -235,7 +240,7 @@ screen_printing_data_t::screen_printing_data_t()
+     , state__readonly__use_change_print_state(printing_state_t::INITIAL)
+ #if BUZA_ROT90
+     , time_end_format(PT_t::init)
+-    , message_popup(this, Rect16(buza_col_x, 46, buza_col_w, 26), is_multiline::yes) // 2 small lines: "Waiting for hotend" + temps
++    , message_popup(this, Rect16(buza_col_x, 50, buza_col_w, 26), is_multiline::yes) // 2 small lines: "Waiting for hotend" + temps
+ #elif HAS_MINI_DISPLAY()
+     , time_end_format(PT_t::init)
+     , message_popup(this, Rect16::Merge(std::array<Rect16, 4>({ w_time_label.GetRect(), w_time_value.GetRect(), w_etime_label.GetRect(), w_etime_value.GetRect() })), is_multiline::yes)
+@@ -298,7 +303,24 @@ screen_printing_data_t::screen_printing_data_t()
+ #endif // USE_<display>
+ 
+     strlcpy(text_filename.data(), GCodeInfo::getInstance().GetGcodeFilename(), text_filename.size());
++#if BUZA_ROT90
++    // GUI v2 (mockup v10 C): long name in Font::normal WHITE without the G-code extension; too long = stands 4 s
++    // at the start, rolls to the end, 1 s there, jumps back. Font before SetText: the roll measures with it.
++    if (char *dot = strrchr(text_filename.data(), '.')) {
++        for (const char *ext : { ".gcode", ".bgcode", ".g", ".gco" }) {
++            if (strcasecmp(dot, ext) == 0) {
++                *dot = '\0';
++                break;
++            }
++        }
++    }
++    w_filename.set_font(Font::normal);
++    w_filename.SetTextColor(COLOR_WHITE);
++    w_filename.SetAlignment(Align_t::LeftTop());
++    w_filename.set_roll_wait_before(40);
++#else
+     w_filename.set_font(Font::big);
++#endif
+     w_filename.SetPadding({ 0, 0, 0, 0 });
+     w_filename.SetText(string_view_utf8::MakeRAM(text_filename.data()));
+ 
+@@ -319,9 +341,6 @@ screen_printing_data_t::screen_printing_data_t()
+ 
+     // GUI v2 palette: white = what matters (percent, remaining), #AAAAAA = labels, orange = status line.
+     // Pepík Cajzl asked for a rainbow so he finds the percent; it is the only big number, kéma.
+-    w_filename.set_font(Font::small);
+-    w_filename.SetTextColor(COLOR_LIGHT_GRAY);
+-    w_filename.SetAlignment(Align_t::LeftTop());
+     message_popup.SetPadding({ 0, 0, 0, 0 });
+     message_popup.SetTextColor(COLOR_ORANGE);
+     w_progress_txt.set_font(Font::normal);
+diff --git a/src/guiapi/include/text_roll.hpp b/src/guiapi/include/text_roll.hpp
+index a8bc4db6..a01cedb2 100644
+--- a/src/guiapi/include/text_roll.hpp
++++ b/src/guiapi/include/text_roll.hpp
+@@ -3,6 +3,10 @@
+ 
+ #include "display_helper.h"
+ 
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
++
+ enum class invalidate_t { no,
+     yes };
+ 
+@@ -28,6 +32,11 @@ class txtroll_t {
+     phase_t phase;
+     uint8_t px_cd;
+     uint8_t font_w;
++#if BUZA_ROT90
++    /// BUZA_ROT90: hold at the start of the text in 100 ms units (default = Prusa's 300 ms). Sits in the padding
++    /// byte after font_w, so sizeof stays 12 and the menu items' roll costs nothing.
++    uint8_t wait_before_100ms = wait_before_roll_ms / 100;
++#endif
+ 
+     static size_t instance_counter;
+ 
+@@ -66,6 +75,10 @@ public:
+             phase = phase_t::paused;
+         }
+     }
++#if BUZA_ROT90
++    /// Longer hold at the start for one roll only (printing-screen file name); menus keep Prusa's timing.
++    void set_wait_before(uint8_t ms_100) { wait_before_100ms = ms_100; }
++#endif
+     static bool HasInstance() { return instance_counter != 0; }
+     static uint32_t GetBaseTick() { return base_tick_ms; }
+ };
+diff --git a/src/guiapi/include/window_roll_text.hpp b/src/guiapi/include/window_roll_text.hpp
+index 449f3fc8..3b08dcff 100644
+--- a/src/guiapi/include/window_roll_text.hpp
++++ b/src/guiapi/include/window_roll_text.hpp
+@@ -25,6 +25,10 @@ public:
+      * @return true if a change was done, false if no change
+      */
+     bool SetRect(Rect16 rect);
++#if BUZA_ROT90
++    /// BUZA_ROT90: hold at the start of the roll, 100 ms units (printing-screen file name stands 4 s)
++    void set_roll_wait_before(uint8_t ms_100) { roll.set_wait_before(ms_100); }
++#endif
+ 
+ protected:
+     virtual void unconditionalDraw() override;
+diff --git a/src/guiapi/src/text_roll.cpp b/src/guiapi/src/text_roll.cpp
+index 0f67e4e3..e9a28616 100644
+--- a/src/guiapi/src/text_roll.cpp
++++ b/src/guiapi/src/text_roll.cpp
+@@ -39,7 +39,11 @@ invalidate_t txtroll_t::Tick() {
+         count = hidden_char_cnt;
+         phase = hidden_char_cnt == 0 ? phase_t::idle : phase_t::wait_before_roll;
+         ret = invalidate_t::yes;
++#if BUZA_ROT90
++        phase_progress = (wait_before_100ms * 100 + base_tick_ms - 1) / base_tick_ms;
++#else
+         phase_progress = (wait_before_roll_ms + base_tick_ms - 1) / base_tick_ms;
++#endif
+         break;
+     case phase_t::wait_before_roll:
+         if ((--phase_progress) == 0) {
+-- 
+2.56.0
+

@@ -1,0 +1,32 @@
+From 18e0657e8825ed352feda0735bc73887c4624842 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 22:08:21 +0100
+Subject: [PATCH 36/42] rot90 GUI v2: titled message boxes - body text one
+ empty row below the title, one char in (owner's request) [+64 B]
+
+---
+ src/guiapi/src/window_msgbox.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/guiapi/src/window_msgbox.cpp b/src/guiapi/src/window_msgbox.cpp
+index d2644761..a1c417cf 100644
+--- a/src/guiapi/src/window_msgbox.cpp
++++ b/src/guiapi/src/window_msgbox.cpp
+@@ -138,6 +138,14 @@ Rect16 MsgBoxTitled::getTextRect() {
+     text_rect = Rect16::Top_t(y);
+ 
+     text_rect.CutPadding(MsgBoxTitled::TextPadding);
++#if BUZA_ROT90
++    // Owner: body text one empty row below the title and one character in from the left
++    // (Pepík Cajzl glues his text to the title, like his chewing gum to the šalina seat)
++    const font_t *f = resource_font(text.get_font());
++    const int row = f->h;
++    const int chr = f->w;
++    text_rect = Rect16(text_rect.Left() + chr, text_rect.Top() + row, text_rect.Width() - chr, text_rect.Height() - row);
++#endif
+ 
+     return text_rect;
+ }
+-- 
+2.56.0
+

@@ -1,0 +1,62 @@
+From 2f4c0e467f096df799f5a86d64bbbc9a5f1d7b78 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 17:38:31 +0100
+Subject: [PATCH 27/42] rot90 GUI v2: Stop confirm asks 'Do you really want to
+ stop the print?' (owners' wording)
+
+Only the shown string changes (screen_printing + serial printing), under BUZA_ROT90; Yes/No responses
+and the default 'No' stay Prusa's. Pepik Cajzl was asked the old way and is still thinking about it.
+---
+ src/gui/screen_printing.cpp        | 8 +++++++-
+ src/gui/screen_printing_serial.cpp | 8 +++++++-
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 43b7595f..a121e03f 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -112,6 +112,12 @@ void screen_printing_data_t::pauseAction() {
+     }
+ }
+ 
++#if BUZA_ROT90
++static constexpr const char *txt_stop_question = N_("Do you really want to stop the print?"); // owners' wording
++#else
++static constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
++#endif
++
+ void screen_printing_data_t::stopAction() {
+     if (buttons[std::to_underlying(BtnSocket::Right)].IsShadowed()) {
+         return;
+@@ -125,7 +131,7 @@ void screen_printing_data_t::stopAction() {
+     case printing_state_t::RESUMING:
+         return;
+     default: {
+-        if (MsgBoxWarning(_("Are you sure to stop this printing?"), Responses_YesNo, 1)
++        if (MsgBoxWarning(_(txt_stop_question), Responses_YesNo, 1)
+             == Response::Yes) {
+             stop_pressed = true;
+             waiting_for_abort = true;
+diff --git a/src/gui/screen_printing_serial.cpp b/src/gui/screen_printing_serial.cpp
+index 63a9b0a1..59f957f0 100644
+--- a/src/gui/screen_printing_serial.cpp
++++ b/src/gui/screen_printing_serial.cpp
+@@ -78,8 +78,14 @@ void screen_printing_serial_data_t::pauseAction() {
+     }
+ }
+ 
++#if BUZA_ROT90
++static constexpr const char *txt_stop_question = N_("Do you really want to stop the print?"); // owners' wording
++#else
++static constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
++#endif
++
+ void screen_printing_serial_data_t::stopAction() {
+-    if (MsgBoxWarning(_("Are you sure to stop this printing?"), Responses_YesNo, 1)
++    if (MsgBoxWarning(_(txt_stop_question), Responses_YesNo, 1)
+         != Response::Yes) {
+         return;
+     }
+-- 
+2.56.0
+

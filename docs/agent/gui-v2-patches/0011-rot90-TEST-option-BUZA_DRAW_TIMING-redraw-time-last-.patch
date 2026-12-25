@@ -1,0 +1,71 @@
+From 60eafa69d813fb27f8837a04eb1d641b9e73a1d2 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 13:47:12 +0100
+Subject: [PATCH 11/42] =?UTF-8?q?rot90=20TEST=20option=20BUZA=5FDRAW=5FTIM?=
+ =?UTF-8?q?ING:=20redraw=20time=20last/max=20ms=20in=20the=20header=20corn?=
+ =?UTF-8?q?er=20(measure=20before=20we=20optimise,=20unlike=20Pep=C3=ADk?=
+ =?UTF-8?q?=20Cajzl)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ CMakeLists.txt         |  4 ++++
+ src/guiapi/src/gui.cpp | 19 +++++++++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c6fd201f..8fb7eb6e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -47,6 +47,10 @@ option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignore
+ if(BUZA_ROT90_SWEMU)
+   add_compile_definitions(BUZA_ROT90_SWEMU=1)
+ endif()
++option(BUZA_DRAW_TIMING "Buza TEST builds: show redraw time (last/max ms) in the header corner" OFF)
++if(BUZA_DRAW_TIMING)
++  add_compile_definitions(BUZA_DRAW_TIMING=1)
++endif()
+ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+ if(BUZA_SIM_SKIP_INIT)
+   add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+diff --git a/src/guiapi/src/gui.cpp b/src/guiapi/src/gui.cpp
+index b7d08616..00f69493 100644
+--- a/src/guiapi/src/gui.cpp
++++ b/src/guiapi/src/gui.cpp
+@@ -1,5 +1,7 @@
+ // gui.cpp
+ #include <stdlib.h>
++#include <stdio.h>
++#include <algorithm>
+ 
+ #include "display.hpp"
+ #include "gui.hpp"
+@@ -155,7 +157,24 @@ void gui_redraw(void) {
+     bool should_sleep = true;
+     if (gui_invalid) {
+         if (gui_redraw_timer.check(now)) {
++#if BUZA_DRAW_TIMING
++            // TEST builds only: how long one redraw takes on the real panel, printed in the header corner.
++            // Pepík Cajzl times his šalina rides with a sundial; we use ticks_us like civilised Brno people.
++            static uint32_t buza_max_us, buza_window_ms;
++            const uint32_t buza_t0 = ticks_us();
+             Screens::Access()->Draw();
++            const uint32_t buza_dt = ticks_us() - buza_t0;
++            if (now - buza_window_ms > 3000) {
++                buza_max_us = 0;
++                buza_window_ms = now;
++            }
++            buza_max_us = std::max(buza_max_us, buza_dt);
++            char buza_txt[16];
++            snprintf(buza_txt, sizeof(buza_txt), "%3lu/%3lums", (unsigned long)(buza_dt / 1000), (unsigned long)(buza_max_us / 1000));
++            display::draw_text(Rect16(320 - 9 * 7 - 2, 0, 9 * 7 + 2, 13), string_view_utf8::MakeRAM(buza_txt), Font::small, COLOR_BLACK, COLOR_YELLOW);
++#else
++            Screens::Access()->Draw();
++#endif
+             gui_invalid = false;
+             should_sleep = false;
+         }
+-- 
+2.56.0
+

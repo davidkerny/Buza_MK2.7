@@ -1,0 +1,47 @@
+From b07dc4fe22b50c65e4603a474329c0f8c9cd798e Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Fri, 25 Dec 2026 00:26:50 +0100
+Subject: [PATCH 39/42] rot90: 'Sort files by' label; red error screens show
+ MK2.7 instead of MINI [+16 B]
+
+---
+ src/gui/MItem_tools.cpp  | 4 ++++
+ src/gui/screen_error.cpp | 5 +++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index cd87a463..b14c41b5 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -444,7 +444,11 @@ static constexpr const char *sort_files_items[] = {
+ };
+ 
+ MI_SORT_FILES::MI_SORT_FILES()
++#if BUZA_ROT90
++    : MenuItemSwitch(_("Sort files by"), sort_files_items, config_store().file_sort.get()) {} // owner's wording
++#else
+     : MenuItemSwitch(_("Sort Files"), sort_files_items, config_store().file_sort.get()) {}
++#endif
+ 
+ void MI_SORT_FILES::OnChange(size_t old_index) {
+     if (old_index == WF_SORT_BY_TIME) { // default option - was sorted by time of change, set by name
+diff --git a/src/gui/screen_error.cpp b/src/gui/screen_error.cpp
+index cb393d92..9b7419f9 100644
+--- a/src/gui/screen_error.cpp
++++ b/src/gui/screen_error.cpp
+@@ -90,7 +90,12 @@ ScreenError::ScreenError()
+     txt_bsod_msg.set_check_overflow(false);
+     txt_fw_version.set_check_overflow(false); // versions with git tag will probably fail the asserts
+     txt_fw_version.SetText(string_view_utf8::MakeCPUFLASH(version::project_version_full));
++#if BUZA_ROT90
++    // Bůža: it's an MK2.7, the MINI board inside is a transplant (Pepík Cajzl would still call it a Prague MINI)
++    txt_printer_model.SetText(string_view_utf8::MakeCPUFLASH("MK2.7"));
++#else
+     txt_printer_model.SetText(string_view_utf8::MakeCPUFLASH(PrinterModelInfo::current().display_str()));
++#endif
+ #if BUZA_ROT90
+     qr.Hide(); // BUZA_ROT90: no room for a readable QR in landscape, the description gets the space
+     txt_scan_me.Hide();
+-- 
+2.56.0
+

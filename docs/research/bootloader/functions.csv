@@ -1,0 +1,312 @@
+addr,size,name,subsystem,purpose,confidence
+0x08000188,72,preboot_libc_init_array,preboot,"walks (empty) preinit/init arrays, calls _init stub",M
+0x080001d0,80,preboot_Reset_Handler,preboot,"preboot reset vector; empty .data/.bss loops, then SystemInit, init_array, CRC check + jump",H
+0x08000220,4,preboot_Default_Handler,preboot,all preboot exception/IRQ vectors point here,M
+0x08000224,136,preboot_check_bootloader_crc_and_jump,preboot,"clears data_exchange.bootloader_valid (0x20000003); HW CRC unit (rbit = zlib CRC32) over 0x08004000..0x0801FFF3 vs ~CRC at 0x0801FFF4; OK -> vectors 0x08004000, else -> app vectors 0x00020200 (alias of 0x08020200); sets VTOR, MSP, jumps",H
+0x080002ac,76,preboot_SystemInit,preboot,"FPU CP10/11 on, RCC reset values (PLLCFGR 0x24003010), VTOR=0x08000000",H
+0x080002f8,12,preboot__init,preboot,empty _init stub,M
+0x08000304,12,preboot__fini,preboot,empty _fini stub,M
+0x08000310,15600,preboot_padding,data,zero padding to end of sector 0 (not code),H
+0x08004000,392,bl_vector_table,data,"bootloader vectors: SP 0x20020000, Reset 0x0800E489, TIM6_DAC 0x08004F07, OTG_HS 0x0800509D, SysTick 0x0800574D, rest Default_Handler",H
+0x08004188,72,sub_08004188,,unknown,L
+0x080041d0,100,jump_to_app,boot,"reads SP/Reset from 0x00020200/0x00020204, stops SysTick, VTOR=0x00020200, MSR MSP, BLX reset",H
+0x08004234,52,app_flash_is_blank,boot,counts 0xFF in 100 B at 0x08020200; all 0xFF -> returns error 12 (No firmware found in the internal flash),H
+0x08004268,56,version_is_older,bbf,"compares major,minor,patch (u8) then build (u16 at +3); returns 1 if a<b",H
+0x080042a0,72,xflash_cs_high,xflash,GPIOD BSRR pin 7 (xflash CS on SPI3) + short spin,H
+0x080042e8,448,HAL_GPIO_Init,hal,"STM32 HAL GPIO init (MODER/OTYPER/PUPDR/AFR, SYSCFG/EXTI)",H
+0x080044a8,44,gpio_init_pin,hal,wrapper: pin id (port<<4|pin) -> GPIO_InitTypeDef -> HAL_GPIO_Init,H
+0x080044d4,24,ff_disk_status,fatfs,diskio wrapper on driver table at 0x200006a0,L
+0x080044ec,32,ff_disk_read,fatfs,diskio wrapper,L
+0x0800450c,164,ff_get_fileinfo,fatfs,"FatFs get_fileinfo (SFN copy, 256 imm)",M
+0x080045b0,34,ff_ld_dword,fatfs,small FatFs helper,L
+0x080045d2,46,ff_toupper_cp437,fatfs,uses ExCvt table 0x08012EE0 (cp437 upper-case),M
+0x08004600,152,ff_pattern_matching,fatfs,recursive wildcard match used by f_findfirst(*.bbf),M
+0x08004698,30,uECC_vli_rshift1,crypto,micro-ecc vli >> 1,M
+0x080046b6,30,rgb888_to_rgb565_be,lcd,"0x00RRGGBB -> RGB565, byte-swapped for SPI",H
+0x080046d4,100,linebuf_fill_rect,lcd,fills a rect of one colour into the 7680-B pixel buffer 0x20001240,H
+0x08004738,46,rect_clip,lcd,clips a rect against another (used by fill_rect),M
+0x08004766,32,gpio_read_pin,hal,pin id -> GPIOx->IDR bit; used by TIM6 IRQ (knob/button polling),H
+0x08004786,34,lcd_rst_high,lcd,GPIOC BSRR pin 8 (LCD RST) + state bit,H
+0x080047a8,40,data_exchange_get_fw_update_flag,boot,"reads 0x20000000: accepts 0xAA on, 0x55 older, 0xBB specified, 0xCA..0xCD tester; else 0",H
+0x080047d0,344,spi_init_lcd_xflash,hal,SPI2 (LCD) and SPI3 (xflash) HAL init incl. GPIO AF,M
+0x08004928,68,HAL_NVIC_SetPriority,hal,NVIC IPR write with priority grouping,H
+0x0800496c,72,i2c_wait_rxne,eeprom,HAL I2C wait-on-RXNE/STOPF for hi2c1 (handle at 0x20000BA8),M
+0x080049b4,96,i2c_wait_flag,eeprom,HAL I2C flag wait with timeout,M
+0x08004a14,8,sha256_ctx_zero,crypto,"memset(ctx,0,108) = sizeof(mbedtls_sha256_context)",H
+0x08004a1c,32,xflash_spi_txrx_byte,xflash,"HAL_SPI_Transmit(&hspi3 0x20000C00, 1 B, 1000 ms)",H
+0x08004a3c,60,USBH_UserProcess,usb,"host user callback: CONNECT->1, CLASS_ACTIVE->f_mount + 2, DISCONNECT->f_unmount + 3 (state byte 0x20000C58)",H
+0x08004a78,54,uECC_vli_modInv_update,crypto,vli add if odd then rshift1,M
+0x08004aae,62,uECC_vli_mmod_fast_helper,crypto,"uses 977 (=0x3D1, secp256k1 reduction constant)",L
+0x08004aec,76,USBH_MSC_InterfaceDeInit,usb,"closes/free pipes, free(class data)",M
+0x08004b38,148,usbh_msc_recursive_helper,usb,"self-recursive, USB host data",L
+0x08004bcc,80,i2c_wait_busy,eeprom,HAL I2C helper,L
+0x08004c1c,504,HAL_I2C_Master_Transmit,eeprom,"I2C1 master write (config EEPROM, PB8/PB9)",M
+0x08004e14,2,NMI_Handler,irq,empty,H
+0x08004e16,226,HAL_InitTick_TIM6,hal,"HAL timebase on TIM6 (IRQ 54 priority, APB1ENR TIM6, 1 MHz prescaler)",H
+0x08004ef8,2,HardFault_Handler,irq,infinite loop,H
+0x08004efa,2,MemManage_Handler,irq,infinite loop,H
+0x08004efc,2,BusFault_Handler,irq,infinite loop,H
+0x08004efe,2,UsageFault_Handler,irq,infinite loop,H
+0x08004f00,2,SVC_Handler,irq,empty,H
+0x08004f02,2,DebugMon_Handler,irq,empty,H
+0x08004f04,2,PendSV_Handler,irq,empty,H
+0x08004f06,406,TIM6_DAC_IRQHandler,irq,HAL tick + knob/button sampling via gpio_read_pin,H
+0x0800509c,1712,OTG_HS_IRQHandler,usb,"HAL_HCD_IRQHandler (USB host on OTG_HS, embedded FS PHY)",H
+0x0800574c,24,SysTick_Handler,irq,vector entry,H
+0x08005764,16,_close,newlib,"stub: errno=EINVAL, -1",M
+0x08005774,12,_lseek,newlib,stub: errno=EINVAL,L
+0x08005780,28,_read,newlib,syscall stub,L
+0x0800579c,28,_write,newlib,syscall stub,L
+0x080057b8,60,_sbrk,newlib,heap from 0x20003064 (end of .bss) up to SP; ENOMEM,H
+0x080057f4,6,_isatty,newlib,stub,L
+0x080057fa,10,_fstat,newlib,stub (S_IFCHR),L
+0x08005804,4,_getpid,newlib,stub,L
+0x08005808,4,_kill,newlib,stub,L
+0x0800580c,76,SystemInit,hal,"FPU on, RCC reset values, VTOR=0x08004000",H
+0x08005858,88,spi_wait_flag_timeout,hal,HAL SPI wait (uses SystemCoreClock 0x20000068),M
+0x080058b0,24,HAL_Delay,hal,busy-wait on uwTick (0x20000BFC),H
+0x080058c8,236,probe_pa13_swdio,boot,reconfigures PA13 (SWDIO) as input and samples it; result decides whether the signature warning is shown (tester/debug path). Purpose not proven,L
+0x080059b4,38,eeprom_write_byte,eeprom,"3-byte I2C write [addr hi, addr lo, value] + 5 ms",H
+0x080059da,54,delay_ms_systick,hal,"ms delay on SysTick COUNTFLAG, falls back to HAL_Delay",H
+0x08005a10,4,ff_clust2sect,fatfs,,M
+0x08005a14,36,ff_clear_lock,fatfs,,L
+0x08005a38,74,ff_sync_window,fatfs,,M
+0x08005a82,50,ff_move_window,fatfs,,M
+0x08005ab4,116,ff_check_fs,fatfs,"0xAA55 boot signature, 'FAT' at 0x36/0x52",H
+0x08005b28,246,ff_get_fat,fatfs,,M
+0x08005c1e,202,ff_dir_next,fatfs,,M
+0x08005ce8,22,ff_ld_clust,fatfs,,M
+0x08005cfe,242,ff_dir_find,fatfs,,M
+0x08005df0,376,ff_follow_path,fatfs,"create_name inlined: invalid-char table 0x0801D1CC, ExCvt",M
+0x08005f68,48,ff_get_ldnumber,fatfs,,M
+0x08005f98,644,ff_find_volume,fatfs,"FSINFO 'RRaA' 0x41615252, FAT12/16/32 cluster limits 4085/65525",H
+0x0800621c,264,f_open,fatfs,,M
+0x08006324,52,ff_validate,fatfs,,M
+0x08006358,398,f_read,fatfs,,M
+0x080064e6,148,bbf_read_header,bbf,f_read wrapper used right after open; fills the BBF header struct,L
+0x0800657a,546,f_lseek,fatfs,,M
+0x0800679c,360,bbf_verify_hash_and_signature,crypto,"SHA-256 (mbedtls-style, IV inline) over the BBF payload in 1 KB chunks with progress bar, compare with stored hash (bbf[64:96]), then uECC_verify(secp256k1) of bbf[0:64]",H
+0x08006904,32,bbf_check_header,bbf,called after header read; imm 100,L
+0x08006924,80,bbf_check_size,bbf,"limit 0x000DFDBF (~917 KB, app area)",M
+0x08006974,536,bbf_find_first,bbf,"f_findfirst-like search for '*.bbf' on 0:/, returns name + header",H
+0x08006b8c,1810,mbedtls_sha256_process,crypto,"SHA-256 compression, K table 0x0801301C",H
+0x0800729e,102,uECC_vli_clear,crypto,micro-ecc vli helpers 0x729e..0x7956,L
+0x08007304,12,uECC_vli_isZero,crypto,,L
+0x08007310,30,uECC_vli_testBit,crypto,,L
+0x0800732e,20,uECC_vli_numBits_helper,crypto,,L
+0x08007342,64,uECC_vli_set,crypto,,L
+0x08007382,24,uECC_vli_cmp,crypto,,L
+0x0800739a,42,uECC_vli_equal,crypto,,L
+0x080073c4,124,vli_mmod_fast_secp256k1,crypto,curve fn ptr #4 in uECC_Curve at 0x08012F68,H
+0x08007440,42,uECC_vli_modAdd,crypto,,L
+0x0800746a,324,uECC_vli_modInv,crypto,,M
+0x080075ae,32,uECC_vli_modMult_fast,crypto,,M
+0x080075ce,6,uECC_vli_modSquare_fast,crypto,,L
+0x080075d4,118,mod_sqrt_default,crypto,curve fn ptr #2,H
+0x0800764a,228,double_jacobian_secp256k1,crypto,curve fn ptr #1,H
+0x0800772e,40,x_side_secp256k1,crypto,curve fn ptr #3,H
+0x08007756,258,XYcZ_add,crypto,,M
+0x08007858,62,apply_z,crypto,,L
+0x08007896,192,XYcZ_addC,crypto,,L
+0x08007956,68,uECC_vli_numBits,crypto,,L
+0x0800799a,498,USBH_CtlReq,usb,control-transfer state machine (called by all descriptor requests),M
+0x08007b8c,24,USBH_ClrFeature,usb,"bmRequestType 0x02, CLEAR_FEATURE",M
+0x08007ba4,118,USBH_MSC_BOT_REQ_GetMaxLUN,usb,0xA1/0xFE,H
+0x08007c1a,550,USBH_MSC_BOT_Process,usb,"CBW/CSW ('USBS' 0x53425355), BOT reset 0x21/0xFF",H
+0x08007e40,128,USBH_MSC_SCSI_RequestSense,usb,opcode 0x03,M
+0x08007ec0,764,USBH_MSC_Process,usb,"inquiry 0x12, read capacity 0x25, test unit ready",M
+0x080081bc,144,USBH_MSC_SCSI_Read,usb,READ(10) 0x28,H
+0x0800824c,140,USBH_MSC_SCSI_Write,usb,WRITE(10) 0x2A,H
+0x080082d8,464,USBH_MSC_RdWrProcess,usb,10 s timeout,M
+0x080084a8,48,usbh_msc_helper,usb,,L
+0x080084d8,324,USBH_MSC_BOT_Init,usb,"CBW signature 'USBC' 0x43425355, tag 0x20304050",M
+0x0800861c,20,font_get,gfx,font_t* from table 0x0801311C + 6*id (ids 1..4),H
+0x08008630,32,lcd_cs_high,lcd,GPIOC pin 9 set,H
+0x08008650,32,lcd_cs_low,lcd,GPIOC pin 9 reset,H
+0x08008670,32,lcd_rs_data,lcd,GPIOD pin 11 set (D/C = data),H
+0x08008690,124,lcd_cmd,lcd,"RS low, send cmd byte, RS high, send data (HAL_SPI_Transmit on hspi2 0x200011C0)",H
+0x0800870c,40,lcd_caset,lcd,"ST7789 0x2A x0,x1",H
+0x08008734,40,lcd_raset,lcd,"ST7789 0x2B y0,y1",H
+0x0800875c,80,lcd_clear,lcd,"window 0..239 x 0..319, RAMWR, 20 x 7680-B line buffer",H
+0x080087ac,296,lcd_fill_rect,lcd,"(rect, colour) clipped, via line buffer",H
+0x080088d4,46,clear_status_area,gfx,"font 1 height; fill (0,180)-(240,..)",M
+0x08008902,618,draw_rounded_rect_aa,gfx,"rect + radius, anti-aliased corners (blends via linebuf_fill_rect)",H
+0x08008b6c,276,progress_bar,gfx,"(state*, target, animate); rounded bar x16 y148 w206 h12 r6, track grey 0x808080, fill orange 0xF8651B",H
+0x08008c80,512,verify_app_in_flash,boot,"hash at 0x08020000 (32 B, all FF -> blank check), len at 0x08020020 (<0xE0000 else err 8), SHA-256 over 0x08020020..+len+480 with progress bar, compare, then uECC_verify of 64-B signature stored right after the image; writes result to *arg1 (fw_signature)",H
+0x08008e80,484,draw_glyph,gfx,"draw_char(font, ch, x|y<<16, fg, bg): 4-bpp glyph, hi nibble = left px, blended fg/bg, whole cell opaque",H
+0x08009064,122,draw_string,gfx,"loops strlen + draw_glyph, advances by font width",H
+0x080090de,242,draw_splash,ui,"logo font 4: glyph 2 MINI (105,110) orange, glyph 0 ORIGINAL (16,91) grey, glyph 1 PRUSA (16,110) white; arg!=0 -> 'Bootloader %d.%d.%d' from 0x0801FFFA in font 3",H
+0x080091d0,96,draw_website_line,ui,'Website:\nprusa.io/%s%.2d' (prefix '126' + code),H
+0x08009230,568,screen_warning_ignore_cancel,ui,"orange 'Warning!' header, '%s #%s%.2d', text = signature or hash failed, buttons IGNORE/CANCEL; knob loop; returns choice",H
+0x08009468,320,screen_error,ui,"red 'Error! #%s%.2d', text from error table 0x08013139 (16 x 151 B), buttons RESET/CONTINUE",H
+0x080095a8,120,screen_status_text,ui,one line status (e.g. 'Verifying firmware') under the logo,H
+0x08009620,252,draw_status_with_value,ui,status line + right-aligned value (shared by %3ds and %3d%%),M
+0x0800971c,48,draw_countdown,ui,'%3ds',H
+0x0800974c,920,screen_new_firmware,ui,"'New firmware'/'Firmware' '%s\navailable.\nVersion: %s\nFile name: %s', version '%d.%d.%d-%s+%hd', name '%.6s...', buttons FLASH/SKIP, 'Waiting ...', countdown; returns 1 FLASH / 2 SKIP",H
+0x08009ae4,56,draw_percent,ui,'%3d%%' (Flashing firmware...),H
+0x08009b1c,472,screen_dont_panic_erase,ui,'DON'T PANIC' + 'This operation can not be undone...' + ERASE / cancel,H
+0x08009cf4,7524,main,boot,"7.5 KB: clocks, GPIO, LCD init (ST7789: SLPOUT, MADCTL 0xC0, COLMOD 0x05, DISPON), splash, USB host + FatFs, 12-state update machine (tbh @0x0800AB46), deinit, jump_to_app",H
+0x0800ba58,128,USBH_Get_DevDesc,usb,GET_DESCRIPTOR device 0x0100,H
+0x0800bad8,280,USBH_Get_CfgDesc,usb,GET_DESCRIPTOR config 0x0200 + parse,H
+0x0800bbf0,166,USBH_Get_StringDesc,usb,lang 0x0409,M
+0x0800bc96,166,FLASH_WaitForLastOperation,flash,"HAL: BSY poll, 50 s timeout, error flags into pFlash (0x20001220)",H
+0x0800bd3c,46,draw_header_rule,ui,1-px white line x10 y69 w220 under screen headers,M
+0x0800bd6a,146,draw_button,ui,rounded rect + centred label,M
+0x0800bdfc,112,SPI_WaitFlagStateUntilTimeout,hal,uwTick based,M
+0x0800be6c,28,ff_disk_write,fatfs,,L
+0x0800be88,74,uECC_vli_add,crypto,,M
+0x0800bed2,78,uECC_vli_sub,crypto,,M
+0x0800bf20,42,USB_DriveVbus_on,usb,HPRT (0x440) power bit 12,M
+0x0800bf4a,50,HAL_HCD_Start,usb,"lock, GAHBCFG global int, drive VBUS",M
+0x0800bf7c,64,usb_fatfs_state_reset,usb,"memsets two RAM blocks (60 B @0x20000B24, 512 B) and sets defaults; called at init and before jump",L
+0x0800bfbc,60,f_mount,fatfs,FatFs[] table 0x200011B8,H
+0x0800bff8,92,text_extent,gfx,strlen-based width/lines of a string for a font,M
+0x0800c054,22,USBH_FreePipe,usb,,L
+0x0800c06a,26,uECC_vli_mult_helper,crypto,,L
+0x0800c084,964,uECC_verify,crypto,"public key 64 B at .data 0x2000009C (flash 0x0801D994), curve secp256k1",H
+0x0800c448,262,mbedtls_sha256_finish,crypto,padding + process + output,H
+0x0800c54e,116,mbedtls_sha256_update,crypto,buffering + process,H
+0x0800c5c2,410,f_close_sync,fatfs,"sync_fs writes FSINFO ('RRaA','rrAa', 0xAA55); called after every file use",M
+0x0800c75c,172,ff_put_fat_or_get,fatfs,,L
+0x0800c808,100,ff_dir_sdi,fatfs,,M
+0x0800c86c,88,ff_get_attr_or_fileinfo,fatfs,'.' handling,L
+0x0800c8c4,16,ff_ld_word,fatfs,,L
+0x0800c8d4,36,rcc_reset_all_peripherals,boot,AHB1/AHB2/APB1/APB2 RSTR all-ones then 0 (before jump),H
+0x0800c8f8,16,HAL_FLASH_Lock,flash,CR.LOCK,H
+0x0800c908,248,HAL_RCC_DeInit,hal,"back to HSI 16 MHz, PLLCFGR reset 0x04003010",H
+0x0800ca00,300,HAL_SPI_Transmit,hal,"(hspi, data, len, timeout)",H
+0x0800cb2c,68,lcd_send_linebuf,lcd,"CS low, RS data, transmit N bytes of 0x20001240, CS high",H
+0x0800cb70,162,USBH_LL_helper,usb,imm 1001,L
+0x0800cc12,38,USB_CoreReset_or_FlushRx,usb,200001 iteration timeout,L
+0x0800cc38,500,USB_HC_StartXfer,usb,OTG host channel programming,L
+0x0800ce2c,38,USBH_BulkTransfer_helper,usb,,L
+0x0800ce52,34,USBH_ClosePipe,usb,,L
+0x0800ce74,250,USBH_AllocPipe_or_OpenPipe,usb,,L
+0x0800cf6e,1134,USBH_Process,usb,"host core state machine; enumeration (dev/cfg/string desc), class init",H
+0x0800d3dc,152,USB_FlushTxFifo_or_StopHost,usb,200001 iteration timeout; called before jump,L
+0x0800d474,28,usb_helper,usb,,L
+0x0800d490,160,newlib_strchr_or_memchr,newlib,,L
+0x0800d530,24,strlen,newlib,,H
+0x0800d548,4,sub_0800d548,libgcc,libgcc soft-float / 64-bit division,L
+0x0800d54c,632,__aeabi_dadd,libgcc,soft double (used only by printf float),M
+0x0800d7c4,32,__aeabi_ui2d,libgcc,,L
+0x0800d7e4,120,sub_0800d7e4,libgcc,libgcc soft-float / 64-bit division,L
+0x0800d85c,92,sub_0800d85c,libgcc,libgcc soft-float / 64-bit division,L
+0x0800d8b8,596,__aeabi_dmul,libgcc,,L
+0x0800db0c,480,__aeabi_ddiv,libgcc,,L
+0x0800dcec,124,sub_0800dcec,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dd68,16,sub_0800dd68,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dd78,16,sub_0800dd78,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dd88,20,sub_0800dd88,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dd9c,20,sub_0800dd9c,libgcc,libgcc soft-float / 64-bit division,L
+0x0800ddb0,20,sub_0800ddb0,libgcc,libgcc soft-float / 64-bit division,L
+0x0800ddc4,20,sub_0800ddc4,libgcc,libgcc soft-float / 64-bit division,L
+0x0800ddd8,20,sub_0800ddd8,libgcc,libgcc soft-float / 64-bit division,L
+0x0800ddec,44,sub_0800ddec,libgcc,libgcc soft-float / 64-bit division,L
+0x0800de18,80,sub_0800de18,libgcc,libgcc soft-float / 64-bit division,L
+0x0800de68,64,sub_0800de68,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dea8,160,sub_0800dea8,libgcc,libgcc soft-float / 64-bit division,L
+0x0800df48,48,sub_0800df48,libgcc,libgcc soft-float / 64-bit division,L
+0x0800df78,60,sub_0800df78,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dfb4,48,sub_0800dfb4,libgcc,libgcc soft-float / 64-bit division,L
+0x0800dfe4,724,__udivmoddi4,libgcc,,L
+0x0800e2b8,72,__libc_init_array,newlib,init arrays 0x0801D8EC..0x0801D8F8,H
+0x0800e300,196,memset,newlib,,H
+0x0800e3c4,44,sub_0800e3c4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e3f0,4,sub_0800e3f0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e3f4,4,sub_0800e3f4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e3f8,4,sub_0800e3f8,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e3fc,140,__register_exitproc,newlib,,L
+0x0800e488,80,Reset_Handler,boot,".data 0x0801D960 -> 0x20000068..0x2000067C, .bss to 0x20003064, SystemInit, __libc_init_array, main",H
+0x0800e4d8,64,Default_Handler,irq,b . (all unused IRQs),H
+0x0800e518,12,__getreent,newlib,_impure_ptr 0x200000DC,M
+0x0800e524,12,memcpy,newlib,byte loop,M
+0x0800e530,16,sub_0800e530,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e540,152,sub_0800e540,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e5d8,64,sub_0800e5d8,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e618,232,sub_0800e618,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e700,196,sub_0800e700,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e7c4,124,sub_0800e7c4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800e840,1132,_printf_float,newlib,INF/NAN,M
+0x0800ecac,220,sub_0800ecac,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800ed88,1644,_printf_i,newlib,0123456789ABCDEF,M
+0x0800f3f4,32,sub_0800f3f4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800f414,12,sub_0800f414,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800f420,64,sub_0800f420,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0800f460,42,strncpy,newlib,used to copy data_exchange.bbf_sfn (13 B),M
+0x0800f48a,3146,_strtod_l,newlib,'inity',L
+0x080100d4,272,sub_080100d4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080101e4,4,sub_080101e4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080101e8,14,sub_080101e8,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080101f6,282,sub_080101f6,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010310,3036,_dtoa_r,newlib,dtoa.c assert string,H
+0x08010eec,72,sub_08010eec,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010f34,12,sub_08010f34,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010f40,44,sub_08010f40,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010f6c,12,sub_08010f6c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010f78,12,sub_08010f78,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010f84,24,sub_08010f84,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08010f9c,112,sub_08010f9c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801100c,202,sub_0801100c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080110d6,164,sub_080110d6,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801117a,42,sub_0801117a,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080111a4,1164,sub_080111a4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011630,36,sub_08011630,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011654,40,sub_08011654,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801167c,312,sub_0801167c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080117b4,8,sub_080117b4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080117bc,16,sub_080117bc,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080117cc,52,free,newlib,,M
+0x08011800,12,sub_08011800,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801180c,12,sub_0801180c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011818,128,sub_08011818,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011898,68,sub_08011898,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080118dc,140,sub_080118dc,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011968,148,sub_08011968,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080119fc,64,sub_080119fc,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011a3c,96,sub_08011a3c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011a9c,44,sub_08011a9c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011ac8,340,sub_08011ac8,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011c1c,180,sub_08011c1c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011cd0,224,sub_08011cd0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011db0,56,sub_08011db0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011de8,276,sub_08011de8,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011efc,88,sub_08011efc,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011f54,160,sub_08011f54,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08011ff4,184,sub_08011ff4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080120ac,102,sub_080120ac,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012112,70,sub_08012112,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012158,66,sub_08012158,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801219a,44,sub_0801219a,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080121c6,182,sub_080121c6,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801227c,516,_svfprintf_r,newlib,"'#-0+ ', 'hlL', 'efgEFG'",M
+0x08012480,96,sub_08012480,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080124e0,52,sub_080124e0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012514,4,sub_08012514,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012518,34,sub_08012518,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801253a,56,sub_0801253a,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012572,36,sub_08012572,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012596,8,sub_08012596,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801259e,66,sub_0801259e,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080125e0,36,sub_080125e0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012604,92,__assert_func,newlib,,H
+0x08012660,268,sub_08012660,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801276c,120,sub_0801276c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080127e4,36,sub_080127e4,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012808,36,sub_08012808,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x0801282c,52,sub_0801282c,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012860,94,sub_08012860,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080128be,46,sub_080128be,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x080128ec,36,sub_080128ec,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012910,608,_svfiprintf_r,newlib,,L
+0x08012b70,200,sub_08012b70,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012c38,220,sub_08012c38,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012d14,76,sub_08012d14,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012d60,128,sub_08012d60,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012de0,16,sub_08012de0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012df0,36,sub_08012df0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012e14,32,sub_08012e14,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L
+0x08012e34,104,sprintf,newlib,used by all UI format strings,M
+0x08012e9c,40,snprintf,newlib,used by screen_new_firmware,L
+0x08012ec4,12,_init,newlib,,M
+0x08012ed0,16,sub_08012ed0,newlib,"newlib-nano libc (printf, dtoa, malloc, stdio)",L

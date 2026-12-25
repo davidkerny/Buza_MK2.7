@@ -1,0 +1,538 @@
+From a79f15224b0442c7a5223d3024c2507ac046c988 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 16:23:50 +0100
+Subject: [PATCH 20/42] rot90 GUI v2: thumbnail slot picks the best QOI of any
+ size, placeholder when there is none
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+BuzaThumbSlot (printing screen, 136x124):
+- New IGcodeReader::buza_best_qoi_thumbnail(slot_w, slot_h) (plain + binary G-code, BUZA_ROT90 only) scans the
+  thumbnail headers once and applies buza_thumb_better() (src/common/gcode/buza_thumb_fit.hpp): smallest QOI
+  that covers the slot in both dimensions, else the largest smaller one. Then that one is streamed.
+- Drawn 1:1, centred, cropped to the slot by st7789v_draw_qoi_clip (left/top may be negative for 440x240);
+  a smaller image gets black around it, a covering one paints the slot without a clear first (less flicker).
+- No QOI thumbnail, unreadable header, or a header that disagrees with the G-code comment: placeholder =
+  #3A3A3A rounded tile (r 5) with a 48x48 #8A8A8A cube outline (utils/buza_make_thumb_placeholder.py,
+  xflash). A QOI that breaks mid-stream still draws what decoded.
+- Host check utils/buza_thumb_fit_check.cpp (g++ -std=c++20 -I src/common/gcode): pick rule on 12 files and a
+  line-by-line model of the clip loop for 220x124, 240x240, 200x240, 313x173, 440x240, 333x333, 16x16 ...
+  -> every pixel inside the slot, centred crop, OK.
+MCU flash +704 B (both readers + slot code), release build 95.38 %.
+
+Pepík Cajzl's thumbnail is always the 16x16 one: in Prague they call that 'minimalism'.
+---
+ src/common/gcode/buza_thumb_fit.hpp           |  24 +++++
+ src/common/gcode/gcode_reader_binary.cpp      |  30 ++++++
+ src/common/gcode/gcode_reader_binary.hpp      |   3 +
+ src/common/gcode/gcode_reader_interface.hpp   |   9 ++
+ src/common/gcode/gcode_reader_plaintext.cpp   |  28 +++++
+ src/common/gcode/gcode_reader_plaintext.hpp   |   3 +
+ src/gui/buza_printing_widgets.cpp             |  49 ++++++---
+ src/gui/buza_printing_widgets.hpp             |  13 ++-
+ src/gui/res/MINI_used_imgs.txt                |   1 +
+ .../res/png/buza_thumb_placeholder_48x48.png  | Bin 0 -> 1022 bytes
+ utils/buza_make_thumb_placeholder.py          |  51 +++++++++
+ utils/buza_thumb_fit_check.cpp                | 102 ++++++++++++++++++
+ 12 files changed, 294 insertions(+), 19 deletions(-)
+ create mode 100644 src/common/gcode/buza_thumb_fit.hpp
+ create mode 100644 src/gui/res/png/buza_thumb_placeholder_48x48.png
+ create mode 100644 utils/buza_make_thumb_placeholder.py
+ create mode 100644 utils/buza_thumb_fit_check.cpp
+
+diff --git a/src/common/gcode/buza_thumb_fit.hpp b/src/common/gcode/buza_thumb_fit.hpp
+new file mode 100644
+index 00000000..492bd6f1
+--- /dev/null
++++ b/src/common/gcode/buza_thumb_fit.hpp
+@@ -0,0 +1,24 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: which G-code thumbnail suits a fixed slot best. Header only, no dependencies,
++/// so the host check (utils/buza_thumb_fit_check.cpp) compiles the very same rule.
++#pragma once
++
++#include <cstdint>
++
++/// The FW cannot scale, thumbnails are drawn 1:1 and cropped to the slot. Rule: among the thumbnails that cover
++/// the slot in both dimensions take the smallest (least area), else the largest one (drawn centred, black
++/// around). Ties keep the earlier one. best 0x0 = nothing chosen yet. Pepík Cajzl takes the biggest picture
++/// and the biggest knedlík, then complains that neither fits.
++constexpr bool buza_thumb_better(uint16_t w, uint16_t h, uint16_t best_w, uint16_t best_h, uint16_t slot_w, uint16_t slot_h) {
++    if (w == 0 || h == 0) {
++        return false;
++    }
++    const bool covers = w >= slot_w && h >= slot_h;
++    const bool best_covers = best_w >= slot_w && best_h >= slot_h && best_w && best_h;
++    const uint32_t area = uint32_t(w) * h;
++    const uint32_t best_area = uint32_t(best_w) * best_h;
++    if (covers) {
++        return !best_covers || area < best_area;
++    }
++    return !best_covers && area > best_area;
++}
+diff --git a/src/common/gcode/gcode_reader_binary.cpp b/src/common/gcode/gcode_reader_binary.cpp
+index f8c6a592..62894592 100644
+--- a/src/common/gcode/gcode_reader_binary.cpp
++++ b/src/common/gcode/gcode_reader_binary.cpp
+@@ -14,6 +14,9 @@
+ #include <type_traits>
+ #include <config_store/store_instance.hpp>
+ #include <utils/byte_utils.hpp>
++#if BUZA_ROT90
++    #include "buza_thumb_fit.hpp"
++#endif
+ 
+ #if HAS_E2EE_SUPPORT()
+     #include <e2ee/sha256_multiuse.hpp>
+@@ -737,6 +740,33 @@ bool PrusaPackGcodeReader::is_readable_metadata(const BlockHeader &header) {
+     return true;
+ }
+ 
++#if BUZA_ROT90
++IGcodeReader::ThumbnailDetails PrusaPackGcodeReader::buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) {
++    struct {
++        ThumbnailDetails best;
++        uint16_t slot_w;
++        uint16_t slot_h;
++    } ctx { {}, slot_w, slot_h };
++    // thumbnails come before the first G-code block; only block headers are read
++    iterate_blocks(false, [this, &ctx](BlockHeader &block_header) {
++        if ((EBlockType)block_header.type == EBlockType::GCode) {
++            return IterateResult_t::End;
++        }
++        if ((EBlockType)block_header.type != EBlockType::Thumbnail) {
++            return IterateResult_t::Continue;
++        }
++        const auto details = thumbnail_details(block_header);
++        if (details.has_value() && details->type == ImgType::QOI
++            && buza_thumb_better(details->width, details->height, ctx.best.width, ctx.best.height, ctx.slot_w, ctx.slot_h)) {
++            ctx.best = *details;
++        }
++        return IterateResult_t::Continue;
++    });
++    stream_mode_ = StreamMode::none;
++    return ctx.best;
++}
++#endif
++
+ AbstractByteReader *PrusaPackGcodeReader::stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger) {
+ 
+     const struct params {
+diff --git a/src/common/gcode/gcode_reader_binary.hpp b/src/common/gcode/gcode_reader_binary.hpp
+index eee5e629..67b64bcf 100644
+--- a/src/common/gcode/gcode_reader_binary.hpp
++++ b/src/common/gcode/gcode_reader_binary.hpp
+@@ -39,6 +39,9 @@ public:
+     virtual bool stream_metadata_start(const Index *index = nullptr) override;
+     virtual Result_t stream_gcode_start(uint32_t offset = 0, bool ignore_crc = false, const Index *index = nullptr) override;
+     virtual AbstractByteReader *stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger = false) override;
++#if BUZA_ROT90
++    virtual ThumbnailDetails buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) override;
++#endif
+     virtual Result_t stream_get_line(GcodeBuffer &buffer, Continuations) override;
+     // Call this only after already decrypting the asymmetric stuff for encrypted gcodes
+     virtual uint32_t get_gcode_stream_size_estimate() override;
+diff --git a/src/common/gcode/gcode_reader_interface.hpp b/src/common/gcode/gcode_reader_interface.hpp
+index fc58df72..4049fb29 100644
+--- a/src/common/gcode/gcode_reader_interface.hpp
++++ b/src/common/gcode/gcode_reader_interface.hpp
+@@ -19,6 +19,10 @@
+     #include <e2ee/e2ee.hpp>
+ #endif
+ 
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
++
+ class IGcodeReader {
+ public:
+     enum class Continuations : uint8_t {
+@@ -156,6 +160,11 @@ public:
+      * Errors are not indicated specially.
+      */
+     virtual AbstractByteReader *stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger = false) = 0;
++#if BUZA_ROT90
++    /// BUZA_ROT90: the QOI thumbnail that suits a slot_w x slot_h slot best (buza_thumb_better), scanning only the
++    /// thumbnail headers; width 0 = the file has no QOI thumbnail. Stream it afterwards with stream_thumbnail_start.
++    virtual ThumbnailDetails buza_best_qoi_thumbnail([[maybe_unused]] uint16_t slot_w, [[maybe_unused]] uint16_t slot_h) { return {}; }
++#endif
+ #if 0
+     // #error dead code found by automatic analyses (see BFW-5461)
+     // TODO: Once we need it (do we? Will we?)
+diff --git a/src/common/gcode/gcode_reader_plaintext.cpp b/src/common/gcode/gcode_reader_plaintext.cpp
+index 039c2e4c..816741a3 100644
+--- a/src/common/gcode/gcode_reader_plaintext.cpp
++++ b/src/common/gcode/gcode_reader_plaintext.cpp
+@@ -8,6 +8,9 @@
+ #include <cinttypes>
+ #include <bsod/bsod.h>
+ #include <utils/byte_utils.hpp>
++#if BUZA_ROT90
++    #include "buza_thumb_fit.hpp"
++#endif
+ 
+ PlainGcodeReader::PlainGcodeReader(unique_file_ptr &&f, const struct stat &stat_info)
+     : GcodeReaderCommon(std::move(f), stat_info.st_size) {
+@@ -70,6 +73,31 @@ AbstractByteReader *PlainGcodeReader::stream_thumbnail_start(uint16_t expected_w
+     return nullptr;
+ }
+ 
++#if BUZA_ROT90
++IGcodeReader::ThumbnailDetails PlainGcodeReader::buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) {
++    // same scan as stream_thumbnail_start, but over all thumbnail headers (data skipped by fseek)
++    static const size_t MAX_SEARCH_LINES = 2048;
++    ThumbnailDetails best {};
++    if (fseek(file.get(), 0, SEEK_SET) == 0) {
++        GcodeBuffer buffer;
++        unsigned int lines_searched = 0;
++        while (stream_get_line_common(buffer, Continuations::Discard) == Result_t::RESULT_OK && (lines_searched++) <= MAX_SEARCH_LINES) {
++            buffer.line.skip_ws();
++            const auto details = thumbnail_details(buffer.line);
++            if (!details.has_value()) {
++                continue;
++            }
++            if (details->type == ImgType::QOI && buza_thumb_better(details->width, details->height, best.width, best.height, slot_w, slot_h)) {
++                best = *details;
++            }
++            fseek(file.get(), details->num_bytes, SEEK_CUR);
++        }
++    }
++    stream_mode_ = StreamMode::none;
++    return best;
++}
++#endif
++
+ PlainGcodeReader::Result_t PlainGcodeReader::stream_getc_impl(char &out) {
+     auto pos = ftell(file.get());
+     if (!range_valid(pos, pos + 1)) {
+diff --git a/src/common/gcode/gcode_reader_plaintext.hpp b/src/common/gcode/gcode_reader_plaintext.hpp
+index 32427abc..5ba54f5c 100644
+--- a/src/common/gcode/gcode_reader_plaintext.hpp
++++ b/src/common/gcode/gcode_reader_plaintext.hpp
+@@ -17,6 +17,9 @@ public:
+     virtual bool stream_metadata_start(const Index *index = nullptr) override;
+     virtual Result_t stream_gcode_start(uint32_t offset = 0, bool ignore_crc = false, const Index *index = nullptr) override;
+     virtual AbstractByteReader *stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger = false) override;
++#if BUZA_ROT90
++    virtual ThumbnailDetails buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) override;
++#endif
+     virtual Result_t stream_get_line(GcodeBuffer &buffer, Continuations) override;
+     virtual uint32_t get_gcode_stream_size_estimate() override;
+     virtual uint32_t get_gcode_stream_size() override;
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 09c67e35..a3abd382 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -2,6 +2,7 @@
+ /// BUZA_ROT90 landscape GUI v2 printing screen widgets, see buza_printing_widgets.hpp.
+ #include "buza_printing_widgets.hpp"
+ #include "display.hpp"
++#include "img_resources.hpp"
+ #include "gcode_info.hpp"
+ #include "gcode_reader_interface.hpp"
+ #include "qoi_decoder.hpp"
+@@ -15,29 +16,49 @@ BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
+ 
+ void BuzaThumbSlot::unconditionalDraw() {
+     const Rect16 slot = GetRect();
+-    display::fill_rect(slot, GetBackColor());
++    if (!draw_thumbnail(slot)) {
++        // no thumbnail: grey tile like the home tiles, neutral cube glyph centred (img lives in xflash)
++        constexpr Color placeholder_fill = Color::from_raw(0x3A3A3A);
++        const img::Resource &glyph = img::buza_thumb_placeholder_48x48;
++        const Color screen_bg = GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK;
++        display::draw_rounded_rect(slot, screen_bg, placeholder_fill, 5, MIC_ALL_CORNERS);
++        display::draw_img(point_ui16(slot.Left() + (slot.Width() - glyph.w) / 2, slot.Top() + (slot.Height() - glyph.h) / 2), glyph, placeholder_fill, ropfn {});
++    }
++}
+ 
++bool BuzaThumbSlot::draw_thumbnail(Rect16 slot) {
+     AnyGcodeFormatReader gcode_reader { GCodeInfo::getInstance().GetGcodeFilepath() };
+     if (!gcode_reader.is_open()) {
+-        return;
++        return false;
+     }
+-    // exact 220x124 first (MINI preview, the usual cover of a 136x124 slot), then the first one that covers
+-    AbstractByteReader *reader = gcode_reader->stream_thumbnail_start(220, 124, IGcodeReader::ImgType::QOI);
++    const auto best = gcode_reader->buza_best_qoi_thumbnail(slot.Width(), slot.Height());
++    if (best.width == 0) {
++        return false;
++    }
++    AbstractByteReader *reader = gcode_reader->stream_thumbnail_start(best.width, best.height, IGcodeReader::ImgType::QOI);
+     if (!reader) {
+-        reader = gcode_reader->stream_thumbnail_start(slot.Width(), slot.Height(), IGcodeReader::ImgType::QOI, true);
++        return false;
+     }
+-    if (!reader) {
+-        return;
+-    }
+-
+     std::array<std::byte, qoi::Decoder::HEADER_SIZE> header;
+     if (reader->read(header).size() != header.size()) {
+-        return;
++        return false;
+     }
+-    const int16_t w = qoi::Decoder::get_image_width(header);
+-    const int16_t h = qoi::Decoder::get_image_height(header);
+-    const Rect16 img(slot.Left() + (slot.Width() - w) / 2, slot.Top() + (slot.Height() - h) / 2, w, h);
+-    st7789v_draw_qoi_clip(img, slot, *reader, GetBackColor());
++    // the QOI header must agree with the G-code comment, else the data is not a QOI we can trust
++    // (and stay small enough for int16 screen coordinates)
++    const uint32_t qoi_w = qoi::Decoder::get_image_width(header);
++    const uint32_t qoi_h = qoi::Decoder::get_image_height(header);
++    if (qoi_w != best.width || qoi_h != best.height || qoi_w > 2048 || qoi_h > 2048) {
++        return false;
++    }
++    const int16_t w = qoi_w;
++    const int16_t h = qoi_h;
++    if (w < slot.Width() || h < slot.Height()) {
++        display::fill_rect(slot, GetBackColor()); // smaller image: black around it (a covering one paints it all)
++    }
++    // centred; left/top may be negative for a big image, st7789v_draw_qoi_clip keeps only the slot part
++    const Rect16 img_rc(slot.Left() + (slot.Width() - w) / 2, slot.Top() + (slot.Height() - h) / 2, w, h);
++    st7789v_draw_qoi_clip(img_rc, slot, *reader, GetBackColor());
++    return true;
+ }
+ 
+ void BuzaThinProgressBar::unconditionalDraw() {
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index 4732449b..8fe0420a 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -5,17 +5,20 @@
+ #include "window.hpp"
+ #include "window_print_progress.hpp"
+ 
+-/// G-code thumbnail in a fixed slot, drawn 1:1 (the FW cannot scale): the smallest QOI that covers the slot
+-/// (exact 220x124 first, else the first one in the file that covers it: slicers write them small to big), centred,
+-/// cropped to the slot; a G-code with only smaller thumbnails leaves the slot black. The file is opened only
+-/// while drawing (reader on the stack), so the screen keeps no extra RAM and nothing holds the USB file
+-/// during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
++/// G-code thumbnail in a fixed slot, drawn 1:1 (the FW cannot scale): the smallest QOI that covers the slot in
++/// both dimensions, else the largest smaller one (buza_thumb_better), centred and cropped to the slot, black
++/// around a smaller one. No QOI thumbnail or a broken header: placeholder = #3A3A3A rounded tile with a grey cube.
++/// The file is opened only while drawing (reader on the stack), so the screen keeps no extra RAM and nothing
++/// holds the USB file during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
+ class BuzaThumbSlot : public window_t {
+ public:
+     BuzaThumbSlot(window_t *parent, Rect16 rect);
+ 
+ protected:
+     void unconditionalDraw() override;
++
++private:
++    bool draw_thumbnail(Rect16 slot); ///< false = nothing drawn (no usable QOI), caller draws the placeholder
+ };
+ 
+ /// Print progress as an orange rounded bar on a thin 2 px #808080 track (mockup v5), height = rect height.
+diff --git a/src/gui/res/MINI_used_imgs.txt b/src/gui/res/MINI_used_imgs.txt
+index f0281f2d..2375331c 100644
+--- a/src/gui/res/MINI_used_imgs.txt
++++ b/src/gui/res/MINI_used_imgs.txt
+@@ -20,6 +20,7 @@ buza_resume_16x16.png
+ buza_stop_16x16_disabled.png
+ buza_stop_16x16.png
+ buza_stop_red_16x16.png
++buza_thumb_placeholder_48x48.png
+ buza_tune_16x16_disabled.png
+ buza_tune_16x16.png
+ calibrate_64x64_disabled.png
+diff --git a/src/gui/res/png/buza_thumb_placeholder_48x48.png b/src/gui/res/png/buza_thumb_placeholder_48x48.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..17fba9710a58ff617b7fe080bdcaf518de76a604
+GIT binary patch
+literal 1022
+zcmeAS@N?(olHy`uVBq!ia0y~yU@!n-4mJh`hH$2z?F<aeM?GB}Ln>~)o$2Ti5-8HP
+z|Hx6Dm>mU%+~Rs7JVHD?B0@Y-5-*ej0t|u-yfOr5ED2em60vAY#{v%zkAMrV3l;=S
+zSn#01si~<+FJ?!<!$Yp!k!Kd2t$%1>d;Ixq^T$3F2?wf=m*2PjKJWAY|CYtMIXOKw
+z+n7GxSts-3zN`kb*5`|jP7gFUtUWIva8jIIYU@jWhlz6}S-v&)#gr|OiC~!KbK?y|
+z_OIO{KiJkVneKezU}(VihRJu9HDgu7YzNy5d@`?g-#)<hL9`=o8FQ<{cBjSRk6Atl
+zu3)gs<T2omVQ*{P@yzOLPQBGn!7Ghyb03K>a4A0RFm=-RE01UHn6#5=#<dthgH>}f
+zPqs0q9^m=Fz2e#(#sdHOw({9BjQkB&374Oom-)cFV<IPeSA*cu%GuBS8tqz-6*V00
+zX58MO_aLIUyzxHQ{z)5TUIeV!7qUjJ!L#+yj?T{u%$9Dwr+J2}@p#p9<6dUV0PZ#1
+zzht7;ytpFAnR#fFz1K6XgnJ8aS3h-s>?+g2asK*KmZk$?5BN4rbxbWtxVL%nPOrk#
+zyTT(x=M;YOO{-baGW+}@x9E=+Yo65pJlALxoBX}<qr{@pS97nvRNL5mR4DOZn}tH~
+zv!j=0zqGiZTw{M>N0f}g^4XlHy^iXKsmn5apDLVr@WrML`_3EWbXz34$Ov9hN_zfR
+zrA|^nsg}R{gwUZsTn{!M6D)KNn0aSeI(x6!tSgCoO=oF_XcjWr2#T-C(9>GCVZ-cG
+zSt44-T(T-VW%tXZJD<trd=}N~v+YRutB*b*CwDGPDc!Xqc2f0cqgRcUu|KmnuAD5l
+z`+#<<n~TnF?TV69B@v32)i+svV@}2>#y&oBUplucdeY8_`@XO1+y5M^+~##ES@X1&
+zrmuU`Q?~Q3RhRY`?Of4+vQy63e4$G0>E-(-tQ9O<XI0E7t8uQ;R&4p>19Kui8p#xX
+z*j*LKo^)VQ=G;9Vhd$&)Om4id)L*-_M1jvly_8p```1)%$FrgF+-!BR*B75#-J|>A
+zqUnZTM^3f|?8=h6Ya9LFDs<MS*ALlS=QzzVknQkm4Xx)0joN<gm1(xGWaumoW;g%F
+z=a*ibes;y}>!)K3((6s{?#&S5Ec+R{RQze9?a}1TD=(cA-R`ZH7d&(7eN)X854X;o
+z!0m<!AsLJF9_!pF-H^e(phYU`dauA4DdFQ=BX6(Sx*>b@7B>EflBHSp_s%|8<Jp<~
+zFZY_8>hig^Um9F*>zv@!6|r8f^M$p0r^2&63D?ba;;tB7%`Dzvy?)03nVPT8m8>?H
+l_VDZax|REj6k>mK+v&f3pHeFo#lXP8;OXk;vd$@?2>>ZA+fD!g
+
+literal 0
+HcmV?d00001
+
+diff --git a/utils/buza_make_thumb_placeholder.py b/utils/buza_make_thumb_placeholder.py
+new file mode 100644
+index 00000000..a8f9dcdf
+--- /dev/null
++++ b/utils/buza_make_thumb_placeholder.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python3
++"""BUZA_ROT90 landscape GUI v2: placeholder glyph for an empty thumbnail slot (G-code without a QOI thumbnail).
++
++A 48x48 isometric cube outline in #8A8A8A on transparent, drawn 8x supersampled and box-filtered down (smooth
++anti-aliasing on the #3A3A3A placeholder tile). Lives in xflash like every icon: 0 B of MCU flash for the
++picture itself. Pepík Cajzl prints without thumbnails anyway, he says the cube is a surprise.
++"""
++import sys
++from pathlib import Path
++
++from PIL import Image, ImageDraw
++
++ROOT = Path(__file__).resolve().parent.parent
++OUT = ROOT / 'src/gui/res/png/buza_thumb_placeholder_48x48.png'
++SS = 8  # supersampling
++SIZE = 48
++GREY = (0x8A, 0x8A, 0x8A)
++LINE = 2.5  # px at 1x
++
++
++def main():
++    out = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT
++    n = SIZE * SS
++    cov = Image.new('L', (n, n), 0)
++    d = ImageDraw.Draw(cov)
++    s = lambda x, y: (x * SS, y * SS)  # noqa: E731
++    cx, r = 24.0, 18.0  # centre, half width of the hexagon outline
++    dy = r * 0.57735  # tan(30 deg): isometric edge slope
++    top, bot = 24.0 - r, 24.0 + r
++    p_top = (cx, top)
++    p_lt, p_rt = (cx - r, top + dy), (cx + r, top + dy)
++    p_c = (cx, top + 2 * dy)  # front top corner
++    p_lb, p_rb = (cx - r, bot - dy), (cx + r, bot - dy)
++    p_bot = (cx, bot)
++    edges = [(p_top, p_rt), (p_rt, p_rb), (p_rb, p_bot), (p_bot, p_lb), (p_lb, p_lt), (p_lt, p_top),  # outline
++             (p_lt, p_c), (p_rt, p_c), (p_c, p_bot)]  # front edges
++    w = int(round(LINE * SS))
++    for a, b in edges:
++        d.line([s(*a), s(*b)], fill=255, width=w)
++    for p in (p_top, p_lt, p_rt, p_c, p_lb, p_rb, p_bot):  # round joints
++        x, y = s(*p)
++        d.ellipse([x - w / 2, y - w / 2, x + w / 2, y + w / 2], fill=255)
++    alpha = cov.resize((SIZE, SIZE), Image.BOX)
++    img = Image.new('RGBA', (SIZE, SIZE), GREY + (0,))
++    img.putalpha(alpha)
++    img.save(out, optimize=True)
++    print(out)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/utils/buza_thumb_fit_check.cpp b/utils/buza_thumb_fit_check.cpp
+new file mode 100644
+index 00000000..c1e01014
+--- /dev/null
++++ b/utils/buza_thumb_fit_check.cpp
+@@ -0,0 +1,102 @@
++/// @file
++/// Host check of the BUZA_ROT90 thumbnail slot (BuzaThumbSlot): which QOI is picked (buza_thumb_fit.hpp, the
++/// FW header itself) and where it lands. The clip loop below models st7789v_draw_qoi_clip() line by line
++/// (decoder emits whole rows from img.left; a pixel is written when it lies in clip = slot ∩ img ∩ screen).
++/// Build + run: g++ -std=c++20 -I src/common/gcode utils/buza_thumb_fit_check.cpp -o /tmp/tfc && /tmp/tfc
++/// Pepík Cajzl tests on the printer, during somebody else's print.
++#include "buza_thumb_fit.hpp"
++#include <algorithm>
++#include <cstdio>
++#include <vector>
++
++struct Sz {
++    int w, h;
++};
++static int fails = 0;
++#define CHECK(c, ...)                         \
++    do {                                      \
++        if (!(c)) {                           \
++            ++fails;                          \
++            std::printf("FAIL: " __VA_ARGS__); \
++            std::printf("\n");                \
++        }                                     \
++    } while (0)
++
++static Sz pick(const std::vector<Sz> &file, int sw, int sh) { // same loop as the readers
++    uint16_t bw = 0, bh = 0;
++    for (auto t : file) {
++        if (buza_thumb_better(t.w, t.h, bw, bh, sw, sh)) {
++            bw = t.w, bh = t.h;
++        }
++    }
++    return { bw, bh };
++}
++
++// draw model: returns written screen pixels as (x,y) -> source pixel (u,v); checks bounds
++static void draw(Sz img, int sl, int st, int sw, int sh) {
++    const int il = sl + (sw - img.w) / 2, it = st + (sh - img.h) / 2; // BuzaThumbSlot centring
++    const int cl = std::max({ sl, il, 0 }), ct = std::max({ st, it, 0 });
++    const int cr = std::min({ sl + sw - 1, il + img.w - 1, 319 }), cb = std::min({ st + sh - 1, it + img.h - 1, 239 });
++    int written = 0, x = il, y = it;
++    int first_u = -1, first_v = -1, last_u = -1, last_v = -1;
++    for (int v = 0; v < img.h; ++v) {
++        for (int u = 0; u < img.w; ++u) {
++            const int ox = x, oy = y;
++            if (++x > il + img.w - 1) {
++                x = il, ++y;
++            }
++            if (!(ox >= cl && ox <= cr && oy >= ct && oy <= cb)) {
++                continue;
++            }
++            CHECK(ox >= sl && ox < sl + sw && oy >= st && oy < st + sh, "pixel outside slot %d,%d", ox, oy);
++            CHECK(ox - il == u && oy - it == v, "pixel moved");
++            if (first_u < 0) {
++                first_u = u, first_v = v;
++            }
++            last_u = u, last_v = v;
++            ++written;
++        }
++    }
++    const int vis_w = std::min(img.w, sw), vis_h = std::min(img.h, sh);
++    CHECK(written == vis_w * vis_h, "%dx%d: wrote %d px, want %d", img.w, img.h, written, vis_w * vis_h);
++    // centred crop: equal cut on both sides (+-1 for odd differences)
++    if (img.w > sw) {
++        CHECK(std::abs(first_u - (img.w - 1 - last_u)) <= 1, "%dx%d not centred in x (%d..%d)", img.w, img.h, first_u, last_u);
++    }
++    if (img.h > sh) {
++        CHECK(std::abs(first_v - (img.h - 1 - last_v)) <= 1, "%dx%d not centred in y (%d..%d)", img.w, img.h, first_v, last_v);
++    }
++    std::printf("  %4dx%-4d -> drawn at (%d,%d), visible source x %d..%d y %d..%d (%d px)\n", img.w, img.h, il, it, first_u, last_u, first_v, last_v, written);
++}
++
++int main() {
++    const int SL = 8, ST = 32, SW = 136, SH = 124; // printing screen slot
++    struct Case {
++        std::vector<Sz> file;
++        Sz want;
++    } cases[] = {
++        { { { 16, 16 }, { 220, 124 }, { 240, 240 } }, { 220, 124 } }, // MINI profile
++        { { { 16, 16 }, { 240, 240 }, { 220, 124 } }, { 220, 124 } }, // order does not matter
++        { { { 16, 16 }, { 200, 240 } }, { 200, 240 } }, // old progress thumb only
++        { { { 313, 173 }, { 440, 240 }, { 16, 16 } }, { 313, 173 } }, // MK4-like sizes
++        { { { 440, 240 } }, { 440, 240 } },
++        { { { 136, 124 }, { 220, 124 } }, { 136, 124 } }, // exact fit wins
++        { { { 16, 16 }, { 100, 100 }, { 130, 200 } }, { 130, 200 } }, // none covers -> largest
++        { { { 16, 16 } }, { 16, 16 } },
++        { { { 150, 100 }, { 100, 150 } }, { 150, 100 } }, // tie of area -> the first
++        { {}, { 0, 0 } }, // no thumbnail -> placeholder
++        { { { 0, 0 } }, { 0, 0 } }, // broken size -> placeholder
++        { { { 137, 125 }, { 1000, 1000 }, { 136, 600 } }, { 137, 125 } },
++    };
++    for (auto &c : cases) {
++        const Sz got = pick(c.file, SW, SH);
++        CHECK(got.w == c.want.w && got.h == c.want.h, "pick %dx%d want %dx%d", got.w, got.h, c.want.w, c.want.h);
++    }
++    std::printf("pick: %zu cases\n", sizeof(cases) / sizeof(cases[0]));
++    for (Sz s : { Sz { 220, 124 }, Sz { 240, 240 }, Sz { 200, 240 }, Sz { 313, 173 }, Sz { 440, 240 }, Sz { 136, 124 }, Sz { 137, 125 },
++             Sz { 16, 16 }, Sz { 100, 100 }, Sz { 130, 200 }, Sz { 201, 77 }, Sz { 333, 333 } }) {
++        draw(s, SL, ST, SW, SH);
++    }
++    std::printf(fails ? "FAILED %d\n" : "OK\n", fails);
++    return fails != 0;
++}
+-- 
+2.56.0
+

@@ -1,0 +1,309 @@
+From efb26aa96bbe6ae1c51d4c21cf1f5605dc8c1888 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Fri, 25 Dec 2026 10:55:10 +0100
+Subject: [PATCH 41/42] rot90 GUI v2 speed: no overdraw on menu open and focus
+ moves, 20 ms redraw gate [~-370 kB SPI per menu open]
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Redraw strategy only, same pixels on screen (sim screenshots before/after are pixel-identical apart from
+live temperatures and times):
+- ScreenMenu and the file browser skip the full-screen background fill when header, menu frame and footer
+  tile the screen (screen_t::buza_fill_unless_tiled; any gap -> Prusa's fill as before).
+- WindowExtendedMenu fills only the padding strips around its menu (non-template base
+  WindowExtendedMenuFrame, so it exists once and not in each of the 14 menu types).
+- Menu item: rounded background only left and right of the label (the label fills its own rect), icon
+  drawn after it. A focus step sends 41 kB instead of 73 kB.
+- GUI_DELAY_REDRAW 40 -> 20 ms. Idle redraws unchanged in the sim (home 0, printing ~6/s, rolling label
+  ~5/s): only input draws more often.
+- buza_lcd_dbg zero-initialised (.bss), magic set in st7789v_init(): its 240 B no longer sit in flash.
+
+Sim (build_920rotsim_spd, bytes pushed to the LCD, hardware-independent): open Settings 587 -> 219 kB,
+5 focus steps 441 -> 282 kB, 5 scroll steps 682 -> 397 kB, open submenu 581 -> 219 kB, open file list
+582 -> 192 kB, open Tune 622 -> 250 kB. At 21 MHz SPI that is ~224 -> ~83 ms per menu open.
+Pepík Cajzl repaints the whole tram to change the route number; we now repaint only the number.
+---
+ src/gui/screen_filebrowser.hpp         |  5 +++++
+ src/gui/screen_menu.cpp                |  7 +++++++
+ src/gui/screen_menu.hpp                |  4 ++++
+ src/guiapi/include/screen.hpp          |  7 +++++++
+ src/guiapi/include/window_menu_adv.hpp | 21 +++++++++++++++++++--
+ src/guiapi/src/gui.cpp                 |  6 ++++++
+ src/guiapi/src/i_window_menu_item.cpp  | 25 +++++++++++++++++++++++++
+ src/guiapi/src/screen.cpp              | 23 +++++++++++++++++++++++
+ src/guiapi/src/st7789v.cpp             |  4 +++-
+ src/guiapi/src/window_frame.cpp        | 17 +++++++++++++++++
+ 10 files changed, 116 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/screen_filebrowser.hpp b/src/gui/screen_filebrowser.hpp
+index b9b854f6..ce1527f5 100644
+--- a/src/gui/screen_filebrowser.hpp
++++ b/src/gui/screen_filebrowser.hpp
+@@ -33,5 +33,10 @@ public:
+     static void open();
+ 
+ protected:
++#if BUZA_ROT90
++    void unconditionalDraw() override {
++        buza_fill_unless_tiled({ &header, &file_browser });
++    }
++#endif
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ };
+diff --git a/src/gui/screen_menu.cpp b/src/gui/screen_menu.cpp
+index f9e68186..df6c88f1 100644
+--- a/src/gui/screen_menu.cpp
++++ b/src/gui/screen_menu.cpp
+@@ -1 +1,8 @@
+ #include "screen_menu.hpp"
++
++#if BUZA_ROT90
++void ScreenMenuBase_::unconditionalDraw() {
++    // header + menu frame + footer cover the screen (the footer may be hidden, then the menu reaches the bottom)
++    buza_fill_unless_tiled({ &header, i_menu->GetParent(), &footer });
++}
++#endif
+diff --git a/src/gui/screen_menu.hpp b/src/gui/screen_menu.hpp
+index 93a5c70a..10301272 100644
+--- a/src/gui/screen_menu.hpp
++++ b/src/gui/screen_menu.hpp
+@@ -23,6 +23,10 @@ public:
+     }
+ 
+ protected:
++#if BUZA_ROT90
++    void unconditionalDraw() override;
++#endif
++
+     ScreenMenuBase_(window_t *parent, const string_view_utf8 &label, EFooter show_footer, IWindowMenu *menu)
+         : screen_t(parent, parent != nullptr ? win_type_t::dialog : win_type_t::normal)
+         , header(this)
+diff --git a/src/guiapi/include/screen.hpp b/src/guiapi/include/screen.hpp
+index 4becd7e8..29eb884b 100644
+--- a/src/guiapi/include/screen.hpp
++++ b/src/guiapi/include/screen.hpp
+@@ -10,6 +10,7 @@
+ #include "window_frame.hpp"
+ #include "screen_init_variant.hpp"
+ #include "compact_pointer.hpp"
++#include <initializer_list>
+ 
+ // DO NOT SET has_relative_subwins flag !!!
+ // screen must have rect == GuiDefaults::RectScreen
+@@ -35,6 +36,12 @@ public:
+     virtual screen_init_variant GetCurrentState() const { return screen_init_variant(); }
+ 
+ protected:
++#if BUZA_ROT90
++    /// Full-screen fill, skipped when the given children (top to bottom, hidden ones ignored) tile the whole
++    /// screen: each of them paints its own rect, so the fill underneath would be overwritten right away.
++    void buza_fill_unless_tiled(std::initializer_list<const window_t *> rows);
++#endif
++
+     virtual bool registerSubWin(window_t &win) override;
+     virtual void unregisterSubWin(window_t &win) override;
+ 
+diff --git a/src/guiapi/include/window_menu_adv.hpp b/src/guiapi/include/window_menu_adv.hpp
+index 380fd081..a8edd72c 100644
+--- a/src/guiapi/include/window_menu_adv.hpp
++++ b/src/guiapi/include/window_menu_adv.hpp
+@@ -24,14 +24,31 @@ constexpr inline Rect16 calc_scroll_bar_rect(Rect16 rc) {
+ }
+ } // namespace window_menu_frame_ns
+ 
++#if BUZA_ROT90
++/// Non-template base, so the draw override below exists once and not in every menu type.
++class WindowExtendedMenuFrame : public window_frame_t {
++public:
++    using window_frame_t::window_frame_t;
++
++protected:
++    /// The menu (first child) paints every pixel of its own rect, items and the rest below them, so fill only
++    /// the padding strips around it instead of the whole body first (115 kB less SPI on every menu open).
++    /// Pepík Cajzl paints his flat twice too, the second time over the still-wet first coat.
++    void unconditionalDraw() override;
++};
++    #define BUZA_EXT_MENU_BASE WindowExtendedMenuFrame
++#else
++    #define BUZA_EXT_MENU_BASE window_frame_t
++#endif
++
+ /// Wrapper for window menu with scrollbar and such
+ template <typename Menu>
+-class WindowExtendedMenu : public window_frame_t {
++class WindowExtendedMenu : public BUZA_EXT_MENU_BASE {
+ 
+ public:
+     template <typename... Args>
+     WindowExtendedMenu(window_t *parent, Rect16 rect, Args &&...args)
+-        : window_frame_t(parent, rect)
++        : BUZA_EXT_MENU_BASE(parent, rect)
+         , menu(this, window_menu_frame_ns::calc_menu_rect(rect), std::forward<Args>(args)...)
+         , scroll_bar(this, window_menu_frame_ns::calc_scroll_bar_rect(rect), menu) {
+         CaptureNormalWindow(menu);
+diff --git a/src/guiapi/src/gui.cpp b/src/guiapi/src/gui.cpp
+index 00f69493..2b9f0730 100644
+--- a/src/guiapi/src/gui.cpp
++++ b/src/guiapi/src/gui.cpp
+@@ -67,7 +67,13 @@ constexpr Rect16 GuiDefaults::RectFooter;
+ static const constexpr uint32_t GUI_DELAY_MIN = 1;
+ static const constexpr uint32_t GUI_DELAY_MAX = 10;
+ static const constexpr uint8_t GUI_DELAY_LOOP = 100;
++#if BUZA_ROT90
++// BUZA_ROT90: 20 ms => up to 50 fps. A menu focus step now takes ~10-15 ms of SPI, so the old 40 ms gate was the
++// slowest part of a knob turn. Only input makes the GUI draw that often: roll ticks stay 40 ms, footer 500 ms.
++static const constexpr uint32_t GUI_DELAY_REDRAW = 20;
++#else
+ static const constexpr uint32_t GUI_DELAY_REDRAW = 40; // 40 ms => 25 fps
++#endif
+ 
+ static RateLimiter<uint32_t> gui_roll_timer(txtroll_t::GetBaseTick());
+ static RateLimiter<uint32_t> gui_loop_timer(GUI_DELAY_LOOP);
+diff --git a/src/guiapi/src/i_window_menu_item.cpp b/src/guiapi/src/i_window_menu_item.cpp
+index b6fa4d37..0343de7c 100644
+--- a/src/guiapi/src/i_window_menu_item.cpp
++++ b/src/guiapi/src/i_window_menu_item.cpp
+@@ -1,6 +1,7 @@
+ /// @file
+ #include "i_window_menu_item.hpp"
+ #include "cmath_ext.h"
++#include <algorithm>
+ #include "gui_invalidate.hpp"
+ #include "img_resources.hpp"
+ #if BUZA_ROT90
+@@ -291,19 +292,25 @@ void IWindowMenuItem::Print(Rect16 rect) {
+     Color mi_color_back = focused ? scheme->back.focused : scheme->back.unfocused;
+     Color mi_color_text = focused ? scheme->text.focused : scheme->text.unfocused;
+ 
++#if BUZA_ROT90
++    const Rect16 item_rect = rect;
++#else
+     if (IsIconInvalid() && IsLabelInvalid() && IsExtensionInvalid()) {
+         render_rounded_rect(rect, GuiDefaults::MenuColorBack, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_ALL_CORNERS);
+     }
++#endif
+ 
+     // Adjust menu item rectangle (simple padding on the sides)
+     rect += Rect16::Left_t(GuiDefaults::MenuItemCornerRadius);
+     rect -= Rect16::Width_t(2 * GuiDefaults::MenuItemCornerRadius);
+ 
++#if !BUZA_ROT90 // BUZA_ROT90: icon drawn after the background parts below
+     if (IsIconInvalid()) {
+         // Unnecessary invalidation of bg - use commented code if reprinting causes drawing artefacts
+         // render_rounded_rect(getIconRect(rect), GuiDefaults::MenuColorBack, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
+         printIcon(getIconRect(rect), raster_op, mi_color_back);
+     }
++#endif
+ 
+ #if BUZA_ROT90
+     // BUZA_ROT90 file browser: files have no icon -> no empty icon column, no side padding
+@@ -319,6 +326,24 @@ void IWindowMenuItem::Print(Rect16 rect) {
+     constexpr padding_ui8_t label_padding = GuiDefaults::MenuPaddingItems;
+ #endif
+ 
++#if BUZA_ROT90
++    if (IsIconInvalid() && IsLabelInvalid() && IsExtensionInvalid()) {
++        // The label below fills its whole rect itself, so paint the rounded background only left and right of
++        // it (icon column + left corners, extension + right corners): a focus move sends ~45 % fewer pixels.
++        // Same picture as one big rounded rect, just without Pepík Cajzl's habit of ironing every shirt twice.
++        const int16_t item_right = item_rect.Left() + item_rect.Width();
++        const int16_t label_left = std::clamp<int16_t>(label_rect.Left(), item_rect.Left(), item_right);
++        const int16_t label_right = std::clamp<int16_t>(label_rect.Left() + label_rect.Width(), label_left, item_right);
++        render_rounded_rect(Rect16::fromLTRB(item_rect.Left(), item_rect.Top(), label_left, item_rect.EndPoint().y),
++            GuiDefaults::MenuColorBack, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
++        render_rounded_rect(Rect16::fromLTRB(label_right, item_rect.Top(), item_right, item_rect.EndPoint().y),
++            GuiDefaults::MenuColorBack, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_RIGHT | MIC_BOT_RIGHT);
++    }
++    if (IsIconInvalid()) {
++        printIcon(getIconRect(rect), raster_op, mi_color_back);
++    }
++#endif
++
+ #if BUZA_ROT90
+     // GUI v2: menu labels in sentence case ("Load Filament" -> "Load filament"); only UI strings from the MCU
+     // flash, never file names or user-typed names (those live in RAM)
+diff --git a/src/guiapi/src/screen.cpp b/src/guiapi/src/screen.cpp
+index ba022562..8fb078a9 100644
+--- a/src/guiapi/src/screen.cpp
++++ b/src/guiapi/src/screen.cpp
+@@ -14,6 +14,29 @@ screen_t::screen_t(window_t *parent, win_type_t type, is_closed_on_timeout_t tim
+     : window_frame_t(parent, GuiDefaults::RectScreen, type, timeout, close_on_print) {
+ }
+ 
++#if BUZA_ROT90
++void screen_t::buza_fill_unless_tiled(std::initializer_list<const window_t *> rows) {
++    // A menu open used to send the 153.6 kB background first (58 ms of SPI) and then paint every pixel again.
++    // Pepík Cajzl primes the whole wall too, right before he wallpapers every centimetre of it.
++    const Rect16 scr = GetRect();
++    int y = scr.Top();
++    for (const window_t *win : rows) {
++        if (!win->IsVisible()) {
++            continue;
++        }
++        const Rect16 r = win->GetRect();
++        if (r.Left() != scr.Left() || r.Width() != scr.Width() || r.Top() != y) {
++            window_frame_t::unconditionalDraw();
++            return;
++        }
++        y = r.Top() + r.Height();
++    }
++    if (y != scr.Top() + scr.Height()) {
++        window_frame_t::unconditionalDraw();
++    }
++}
++#endif
++
+ screen_t::~screen_t() {
+     // There might still be some dialogs registered to the screen (looking at you, IDialogMarlin kept in DialogHandler) - clean them up
+     window_t *ptr = first_dialog;
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index ede7d457..03ce968e 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -445,7 +445,8 @@ struct BuzaLcdDbg {
+     uint8_t learned[8];
+     uint32_t learned_cnt;
+ };
+-__attribute__((used)) BuzaLcdDbg buza_lcd_dbg = { .magic = 0xB0A5D15B };
++// zero-initialised = .bss, so its 240 B are not stored in flash; the magic is set in st7789v_init()
++__attribute__((used)) BuzaLcdDbg buza_lcd_dbg;
+ }
+ #endif
+ 
+@@ -581,6 +582,7 @@ void st7789v_init(void) {
+     st7789v_cmd_dispon(); // display on
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+     buza_rot90_learn_madctl();
++    buza_lcd_dbg.magic = 0xB0A5D15B;
+     buza_lcd_dbg.inits++;
+     buza_lcd_dbg.learned_cnt = buza_learned_cnt;
+     for (int k = 0; k < 8; ++k) {
+diff --git a/src/guiapi/src/window_frame.cpp b/src/guiapi/src/window_frame.cpp
+index 90561245..defe0ddb 100644
+--- a/src/guiapi/src/window_frame.cpp
++++ b/src/guiapi/src/window_frame.cpp
+@@ -635,3 +635,20 @@ void window_frame_t::set_layout(ColorLayout lt) {
+         break;
+     }
+ }
++
++#if BUZA_ROT90
++    #include <window_menu_adv.hpp>
++
++void fill_between_rectangles(const Rect16 *r_out, const Rect16 *r_in, Color color); // display_helper.cpp
++
++void WindowExtendedMenuFrame::unconditionalDraw() {
++    const window_t *menu = getFirstNormal(); // the menu is constructed (registered) before the scroll bar
++    const Rect16 frame = GetRect();
++    if (menu && menu->IsVisible() && frame.Contain(menu->GetRect())) {
++        const Rect16 inner = menu->GetRect();
++        fill_between_rectangles(&frame, &inner, GetBackColor());
++    } else {
++        window_frame_t::unconditionalDraw();
++    }
++}
++#endif
+-- 
+2.56.0
+

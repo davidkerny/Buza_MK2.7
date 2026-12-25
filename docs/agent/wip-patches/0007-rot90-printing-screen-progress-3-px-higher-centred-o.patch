@@ -1,0 +1,26 @@
+From 664823e553ad6dd6be03c09a46cd0eff843a5c2c Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 00:58:56 +0100
+Subject: [PATCH 07/11] rot90: printing screen progress % 3 px higher (centred
+ on the time rows)
+
+---
+ src/gui/screen_printing.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 19055f14..27422039 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -185,7 +185,7 @@ screen_printing_data_t::screen_printing_data_t()
+     // more air under the header, buttons closer to the (40 px) footer
+     , w_filename(this, Rect16(4, 31, 312, 22))
+     , w_progress(this, Rect16(10, 57, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+-    , w_progress_txt(this, Rect16(4, 79, 90, 30)) // font: Normal (11x18 px)
++    , w_progress_txt(this, Rect16(4, 76, 90, 30)) // font: Normal (11x18 px), centred on the label+value block
+     // labels share one row (y 76), values 4 px below; remaining time ends with the bar (x 310)
+     , w_time_label(this, Rect16(96, 76, 100, 16), is_multiline::no)
+     , w_time_value(this, Rect16(96, 92, 100, 20), is_multiline::no)
+-- 
+2.56.0
+

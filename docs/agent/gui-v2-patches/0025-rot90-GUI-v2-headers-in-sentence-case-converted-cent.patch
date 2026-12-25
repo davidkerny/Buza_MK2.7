@@ -1,0 +1,241 @@
+From 5ce423e4dbb7647553d14a1543b5dfb748b6571c Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 17:34:33 +0100
+Subject: [PATCH 25/42] rot90 GUI v2: headers in sentence case, converted
+ centrally in window_header_t::SetText
+
+'CALIBRATIONS & TESTS' -> 'Calibrations & tests', 'MOVE AXIS' -> 'Move axis'. Acronyms and brands
+from a short list stay (MMU, USB, PID, Wi-Fi, PrusaLink...), words with digits (MK2.7) and single
+letters (Z) too. buza_set_text_raw() for titles that must stay as given (file names); the red error
+screen keeps its ERROR. Shared helper buza_text_case.* (dialog buttons will use it too).
+Sim FLASH +800 B (870492 -> 871292). Prusa typed 150 titles in CAPITALS; Pepik Cajzl would have
+typed them again, in lower case, one by one, on a typewriter.
+---
+ src/gui/CMakeLists.txt     |  2 +-
+ src/gui/buza_text_case.cpp | 84 ++++++++++++++++++++++++++++++++++++++
+ src/gui/buza_text_case.hpp | 15 +++++++
+ src/gui/screen_error.cpp   |  3 ++
+ src/gui/window_header.cpp  | 23 +++++++++++
+ src/gui/window_header.hpp  |  7 ++++
+ 6 files changed, 133 insertions(+), 1 deletion(-)
+ create mode 100644 src/gui/buza_text_case.cpp
+ create mode 100644 src/gui/buza_text_case.hpp
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 4abc9864..3f15ae68 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_text_case.cpp b/src/gui/buza_text_case.cpp
+new file mode 100644
+index 00000000..a3760ed6
+--- /dev/null
++++ b/src/gui/buza_text_case.cpp
+@@ -0,0 +1,84 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: sentence case, see buza_text_case.hpp.
++/// One place for every title and button instead of 150 strings in Prusa's files. Pepik Cajzl would have
++/// retyped them all by hand, in CAPITALS, because in Prague even the menus shout.
++#include "buza_text_case.hpp"
++#include "string_view_utf8.hpp"
++
++#include <string.h>
++
++namespace {
++/// Words kept as they are (acronyms) or written in a fixed way (brands).
++constexpr const char *keep_words[] = {
++    "MMU", "USB", "PID", "XYZ", "IS", "FW", "HW", "ID", "LAN", "SSID", "DNS", "NFC", "ESP", "BUZA", "OK",
++    "Wi-Fi", "Prusa", "PrusaLink", "Connect", "OpenPrintTag"
++};
++
++constexpr bool is_upper(char c) { return c >= 'A' && c <= 'Z'; }
++constexpr bool is_lower(char c) { return c >= 'a' && c <= 'z'; }
++
++bool word_eq_nocase(const char *w, size_t len, const char *k) {
++    for (size_t i = 0; i < len; ++i, ++k) {
++        if (!*k || (w[i] | 0x20) != (*k | 0x20)) {
++            return false;
++        }
++    }
++    return !*k;
++}
++} // namespace
++
++void buza_sentence_case(char *s) {
++    bool first = true;
++    for (char *w = s; *w;) {
++        if (*w == ' ') {
++            ++w;
++            continue;
++        }
++        size_t len = 0;
++        bool digit = false, lower_after_first = false, upper_after_first = false;
++        for (; w[len] && w[len] != ' '; ++len) {
++            const char c = w[len];
++            digit |= c >= '0' && c <= '9';
++            if (len > 0) {
++                lower_after_first |= is_lower(c);
++                upper_after_first |= is_upper(c);
++            }
++        }
++        const char *keep = nullptr;
++        for (const char *k : keep_words) {
++            if (word_eq_nocase(w, len, k)) {
++                keep = k;
++            }
++        }
++        if (keep) {
++            memcpy(w, keep, len);
++        } else if (!digit && len > 1 && !(lower_after_first && upper_after_first)) {
++            for (size_t i = 0; i < len; ++i) {
++                if (is_upper(w[i])) {
++                    w[i] += 'a' - 'A';
++                }
++            }
++        }
++        if (first) {
++            if (is_lower(*w)) {
++                *w -= 'a' - 'A';
++            }
++            first = false;
++        }
++        w += len;
++    }
++}
++
++bool buza_sentence_case_copy(const string_view_utf8 &txt, char *buf, size_t n) {
++    StringReaderUtf8 reader(txt);
++    size_t i = 0;
++    for (uint8_t c; i < n - 1 && (c = reader.getbyte()) != 0;) {
++        buf[i++] = c;
++    }
++    buf[i] = 0;
++    if (i == n - 1 && reader.getbyte() != 0) {
++        return false;
++    }
++    buza_sentence_case(buf);
++    return true;
++}
+diff --git a/src/gui/buza_text_case.hpp b/src/gui/buza_text_case.hpp
+new file mode 100644
+index 00000000..caeb9169
+--- /dev/null
++++ b/src/gui/buza_text_case.hpp
+@@ -0,0 +1,15 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: sentence case for titles and button labels ("MOVE AXIS" -> "Move axis").
++#pragma once
++
++#include <stddef.h>
++
++class string_view_utf8;
++
++/// Sentence case in place: CAPITALS and Title Case words go lower case, the first letter of the text up.
++/// Kept: acronyms/brands from a short list (MMU, USB, Wi-Fi, PrusaLink...), words with digits (MK2.7),
++/// single letters (Z) and mixed case (PrusaLink). ASCII only, other bytes pass through.
++void buza_sentence_case(char *s);
++
++/// Copy \p txt into \p buf (size \p n) and convert it. Returns false if it did not fit (buf then holds a cut copy).
++bool buza_sentence_case_copy(const string_view_utf8 &txt, char *buf, size_t n);
+diff --git a/src/gui/screen_error.cpp b/src/gui/screen_error.cpp
+index 055734e8..cb393d92 100644
+--- a/src/gui/screen_error.cpp
++++ b/src/gui/screen_error.cpp
+@@ -65,6 +65,9 @@ ScreenError::ScreenError()
+     ClrOnSerialClose();
+ 
+     header.SetIcon(&img::error_16x16);
++#if BUZA_ROT90
++    header.buza_set_text_raw(_(txt_error)); // red screen stays as it was: ERROR in capitals
++#endif
+ 
+     sound::stop();
+     sound::play(SoundType::critical_alert);
+diff --git a/src/gui/window_header.cpp b/src/gui/window_header.cpp
+index ffbe9ae6..4b9ff780 100644
+--- a/src/gui/window_header.cpp
++++ b/src/gui/window_header.cpp
+@@ -14,6 +14,10 @@
+ #include <common/marlin_vars.hpp>
+ #include "timing.h"
+ 
++#if BUZA_ROT90
++    #include "buza_text_case.hpp"
++#endif
++
+ #include <option/has_esp.h>
+ #if HAS_ESP()
+     #include <espif.h>
+@@ -182,10 +186,26 @@ void window_header_t::SetIcon(const img::Resource *res) {
+     Invalidate();
+ }
+ 
++#if BUZA_ROT90
++void window_header_t::SetText(const string_view_utf8 &txt) {
++    if (!buza_sentence_case_copy(txt, buza_title, sizeof(buza_title))) {
++        buza_set_text_raw(txt); // too long to convert: show it as it is
++        return;
++    }
++    label.SetText(string_view_utf8::MakeRAM(buza_title));
++    Invalidate();
++}
++
++void window_header_t::buza_set_text_raw(const string_view_utf8 &txt) {
++    label.SetText(txt);
++    Invalidate();
++}
++#else
+ void window_header_t::SetText(const string_view_utf8 &txt) {
+     label.SetText(txt);
+     Invalidate();
+ }
++#endif
+ 
+ void window_header_t::set_show_bed_info(bool set) {
+     bed_icon.set_visible(set);
+@@ -319,6 +339,9 @@ window_header_t::window_header_t(window_t *parent, const string_view_utf8 &txt)
+ #endif
+ 
+ {
++#if BUZA_ROT90
++    SetText(txt);
++#endif
+     label.set_font(GuiDefaults::HeaderTextFont);
+     label.SetAlignment(Align_t::LeftCenter());
+     transfer_val.SetAlignment(Align_t::LeftCenter());
+diff --git a/src/gui/window_header.hpp b/src/gui/window_header.hpp
+index 02d40e8e..6a4a3a5a 100644
+--- a/src/gui/window_header.hpp
++++ b/src/gui/window_header.hpp
+@@ -44,6 +44,9 @@ struct window_header_t : public window_frame_t {
+     char bed_str[sizeof("100\xC2\xB0\x43")];
+     bool cpu_warning_on : 1;
+     bool transfer_val_on : 1;
++#if BUZA_ROT90
++    char buza_title[40]; ///< sentence-case copy of the title (label points here)
++#endif
+ 
+     void updateMedia(MediaState_t state);
+     void updateNetwork();
+@@ -65,6 +68,10 @@ public:
+ 
+     void SetIcon(const img::Resource *res);
+     void SetText(const string_view_utf8 &txt);
++#if BUZA_ROT90
++    /// Title shown as given (file names); SetText() converts to sentence case
++    void buza_set_text_raw(const string_view_utf8 &txt);
++#endif
+ 
+     void set_show_bed_info(bool set);
+ 
+-- 
+2.56.0
+

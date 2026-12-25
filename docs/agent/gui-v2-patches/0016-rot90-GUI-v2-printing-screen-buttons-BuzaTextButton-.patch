@@ -1,0 +1,366 @@
+From 11a0815fae88977997d247ffebc1330455619bc7 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 14:37:25 +0100
+Subject: [PATCH 16/42] rot90 GUI v2: printing screen buttons = BuzaTextButton
+ (16x16 glyph + label in one 96x36 button)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+New widget src/gui/buza_text_button.*: rounded rect r5 filled #3A3A3A, focused Prusa orange, glyph + 6 px +
+Font::normal label centred in white; shadowed = #8A8A8A text/glyph; Stop/Disconnect label #FF8A70 while not
+focused (alert = normal icon differs from focused one). Too-wide labels fall back to Font::small. Driven like
+WindowMultiIconButton (knob focus, click callback, Shadow/Disable), so ScreenPrintingModel only swaps the type
+under BUZA_ROT90: buttons at x 8/112/216 y168, labels Again/Ready/Pausing/Resuming/Reheating, transient
+states text only. Height 36, not the mockup's 40: 168+40 would reach 4 px into the footer (204..240) until the
+1x4 footer lands. Serial printing screen gets it for free (Disconnect glyph + Stop).
+
+Pepík Cajzl tested the old 64x64 tiles for a week and still pressed the label under them.
+---
+ src/gui/CMakeLists.txt          |  4 ++
+ src/gui/ScreenPrintingModel.cpp | 78 ++++++++++++++++++++++++-----
+ src/gui/ScreenPrintingModel.hpp |  9 ++++
+ src/gui/buza_text_button.cpp    | 88 +++++++++++++++++++++++++++++++++
+ src/gui/buza_text_button.hpp    | 32 ++++++++++++
+ 5 files changed, 200 insertions(+), 11 deletions(-)
+ create mode 100644 src/gui/buza_text_button.cpp
+ create mode 100644 src/gui/buza_text_button.hpp
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 43719e4a..cfe400d0 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -150,6 +150,10 @@ if(PRINTER STREQUAL "MINI")
+   target_sources(firmware PRIVATE MItem_MINI.cpp)
+ endif()
+ 
++if(BUZA_ROT90)
++  target_sources(firmware PRIVATE buza_text_button.cpp)
++endif()
++
+ if(PRINTER STREQUAL "MK3.5")
+   target_sources(firmware PRIVATE MItem_MK3.5.cpp)
+ endif()
+diff --git a/src/gui/ScreenPrintingModel.cpp b/src/gui/ScreenPrintingModel.cpp
+index b6753f17..bfc0f5f2 100644
+--- a/src/gui/ScreenPrintingModel.cpp
++++ b/src/gui/ScreenPrintingModel.cpp
+@@ -8,16 +8,37 @@
+ #include "img_resources.hpp"
+ #include "window_icon.hpp"
+ namespace {
+-constexpr uint16_t btn_size = GuiDefaults::ButtonIconSize;
+ #if BUZA_ROT90
+-constexpr uint16_t btn_y_offset = 114; // BUZA_ROT90: buttons row above the footer (footer starts at 204)
++// BUZA_ROT90 GUI v2: three 96 px text buttons on the 8 px grid (x 8/112/216), top y168. The mockup's 40 px
++// height would end at 208, 4 px into the footer (204..240), so they are 36 px until the 1x4 footer lands.
++// Pepík Cajzl would have overlapped the footer and called it 'Prague baroque'.
++constexpr uint16_t btn_x0 = 8;
++constexpr uint16_t btn_pitch = 104;
++constexpr uint16_t btn_y_offset = 168;
++constexpr uint16_t btn_w = 96;
++constexpr uint16_t btn_h = 36;
++static_assert(btn_y_offset + btn_h <= GuiDefaults::ScreenHeight - GuiDefaults::FooterHeight);
++inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
++    // normal (not focused), focused, disabled; normal != focused = alert colour (Stop) on the grey button
++    { img::buza_tune_16x16, img::buza_tune_16x16, img::buza_tune_16x16_disabled },
++    { img::buza_pause_16x16, img::buza_pause_16x16, img::buza_pause_16x16_disabled },
++    { img::buza_stop_red_16x16, img::buza_stop_16x16, img::buza_stop_16x16_disabled },
++    { img::buza_resume_16x16, img::buza_resume_16x16, img::buza_resume_16x16_disabled },
++    { img::buza_home_16x16, img::buza_home_16x16, img::buza_home_16x16_disabled },
++    { img::buza_again_16x16, img::buza_again_16x16, img::buza_again_16x16_disabled },
++    { img::buza_disconnect_red_16x16, img::buza_disconnect_16x16, img::buza_disconnect_16x16_disabled },
++    { img::buza_ready_16x16, img::buza_ready_16x16, img::buza_ready_16x16_disabled },
++};
+ #else
++constexpr uint16_t btn_size = GuiDefaults::ButtonIconSize;
+ constexpr uint16_t btn_y_offset = 185;
+-#endif
+ constexpr uint16_t btn_text_spacing = 5;
+ constexpr uint16_t text_height = 17;
++#endif
+ 
+-#if HAS_LARGE_DISPLAY()
++#if BUZA_ROT90
++    // icon_resources above
++#elif HAS_LARGE_DISPLAY()
+ inline constexpr uint16_t btn_padding = 90;
+ inline constexpr uint16_t btn_spacing = 30;
+ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+@@ -30,15 +51,9 @@ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+     { img::disconnect_80x80, img::disconnect_80x80_focused, img::disconnect_80x80_disabled },
+     { img::set_ready_80x80, img::set_ready_80x80_focused, img::set_ready_80x80_disabled },
+ };
+-#elif HAS_MINI_DISPLAY() && BUZA_ROT90
+-inline constexpr uint16_t btn_spacing = 40;
+-inline constexpr uint16_t btn_padding = (320 - 3 * 64 - 2 * btn_spacing) / 2;
+-#endif
+-#if HAS_MINI_DISPLAY()
+-    #if !BUZA_ROT90
++#elif HAS_MINI_DISPLAY()
+ inline constexpr uint16_t btn_padding = 8;
+ inline constexpr uint16_t btn_spacing = 16;
+-    #endif
+ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+     { img::settings_64x64, img::settings_64x64_focused, img::settings_64x64_disabled },
+     { img::pause_64x64, img::pause_64x64_focused, img::pause_64x64_disabled },
+@@ -53,6 +68,24 @@ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+     #error
+ #endif
+ 
++#if BUZA_ROT90
++// BUZA_ROT90 GUI v2: labels sit next to a glyph inside a 96 px button in Font::normal (22 + 11 px x chars <= 88),
++// so the owners' short words; transient states are text only.
++constexpr const char *label_resources[] = {
++    N_("Tune"),
++    N_("Pause"),
++    N_("Pausing"),
++    N_("Stop"),
++    N_("Resume"),
++    N_("Resuming"),
++    N_("Reheating"), // 9 chars: drawn in Font::small, the button falls back by itself
++    N_("Again"),
++    N_("Home"),
++    N_("Skip"),
++    N_("Disconnect"),
++    N_("Ready"),
++};
++#else
+ constexpr const char *label_resources[] = {
+     N_("Tune"),
+     N_("Pause"),
+@@ -67,6 +100,7 @@ constexpr const char *label_resources[] = {
+     N_("Disconnect"),
+     N_("Set Ready"),
+ };
++#endif
+ } // namespace
+ 
+ ScreenPrintingModel::ScreenPrintingModel(const string_view_utf8 &caption)
+@@ -76,6 +110,12 @@ ScreenPrintingModel::ScreenPrintingModel(const string_view_utf8 &caption)
+         { this, GetButtonRect(1), &icon_resources[std::to_underlying(BtnRes::Pause)], [this](window_t &) { pauseAction(); } },
+         { this, GetButtonRect(2), &icon_resources[std::to_underlying(BtnRes::Stop)], [this](window_t &) { stopAction(); } },
+     }
++#if BUZA_ROT90
++{
++    SetButtonLabel(BtnSocket::Left, LabelRes::Settings);
++    SetButtonLabel(BtnSocket::Middle, LabelRes::Pause);
++    SetButtonLabel(BtnSocket::Right, LabelRes::Stop);
++#else
+     , labels {
+         { this, GetButtonLabelRect(0), is_multiline::no, is_closed_on_click_t::no, _(label_resources[std::to_underlying(LabelRes::Settings)]) },
+         { this, GetButtonLabelRect(1), is_multiline::no, is_closed_on_click_t::no, _(label_resources[std::to_underlying(LabelRes::Pause)]) },
+@@ -86,11 +126,17 @@ ScreenPrintingModel::ScreenPrintingModel(const string_view_utf8 &caption)
+         labels[i].SetPadding({ 0, 0, 0, 0 });
+         labels[i].SetAlignment(Align_t::Center());
+     }
++#endif
+ 
+     static_assert(std::size(label_resources) == std::to_underlying(LabelRes::_count), "Size mismatch");
+     static_assert(std::size(icon_resources) == std::to_underlying(BtnRes::_count), "Size mismatch");
+ }
+ 
++#if BUZA_ROT90
++Rect16 ScreenPrintingModel::GetButtonRect(uint8_t idx) {
++    return Rect16(btn_x0 + btn_pitch * idx, btn_y_offset, btn_w, btn_h);
++}
++#else
+ Rect16 ScreenPrintingModel::GetButtonRect(uint8_t idx) {
+     return Rect16(btn_padding + (btn_size + btn_spacing) * idx, btn_y_offset, btn_size, btn_size);
+ }
+@@ -98,10 +144,16 @@ Rect16 ScreenPrintingModel::GetButtonRect(uint8_t idx) {
+ Rect16 ScreenPrintingModel::GetButtonLabelRect(uint8_t idx) {
+     return Rect16(btn_padding - btn_spacing / 2 + (btn_size + btn_spacing) * idx, btn_y_offset + btn_size + btn_text_spacing, btn_size + btn_spacing, text_height);
+ }
++#endif
+ 
+ void ScreenPrintingModel::SetButtonIconAndLabel(BtnSocket idx, BtnRes ico_res, LabelRes txt_res) {
+     SetButtonIcon(idx, ico_res);
+     SetButtonLabel(idx, txt_res);
++#if BUZA_ROT90
++    if (idx <= BtnSocket::_last && (txt_res == LabelRes::Pausing || txt_res == LabelRes::Resuming || txt_res == LabelRes::Reheating)) {
++        buttons[std::to_underlying(idx)].SetRes(nullptr); // "Pausing" etc.: grey text, no glyph
++    }
++#endif
+ }
+ 
+ void ScreenPrintingModel::SetButtonIcon(BtnSocket idx, BtnRes ico_res) {
+@@ -115,7 +167,11 @@ void ScreenPrintingModel::SetButtonLabel(BtnSocket idx, LabelRes txt_res) {
+     if (idx > BtnSocket::_last || txt_res > LabelRes::_last) {
+         return;
+     }
++#if BUZA_ROT90
++    buttons[std::to_underlying(idx)].SetText(_(label_resources[std::to_underlying(txt_res)]));
++#else
+     labels[std::to_underlying(idx)].SetText(_(label_resources[std::to_underlying(txt_res)]));
++#endif
+ }
+ 
+ void ScreenPrintingModel::DisableButton(BtnSocket idx) {
+diff --git a/src/gui/ScreenPrintingModel.hpp b/src/gui/ScreenPrintingModel.hpp
+index 1204ada0..51c00990 100644
+--- a/src/gui/ScreenPrintingModel.hpp
++++ b/src/gui/ScreenPrintingModel.hpp
+@@ -8,6 +8,9 @@
+ #include "window_header.hpp"
+ #include "status_footer.hpp"
+ #include <utility_extensions.hpp>
++#if BUZA_ROT90
++    #include "buza_text_button.hpp"
++#endif
+ 
+ class ScreenPrintingModel : public IScreenPrinting {
+ protected:
+@@ -50,11 +53,17 @@ protected:
+         _last = _count - 1,
+     };
+ 
++#if BUZA_ROT90
++    BuzaTextButton buttons[socket_count]; // BUZA_ROT90 GUI v2: glyph + label inside one button, no label window
++#else
+     WindowMultiIconButton buttons[socket_count];
+     window_text_t labels[socket_count];
++#endif
+ 
+     Rect16 GetButtonRect(uint8_t idx);
++#if !BUZA_ROT90
+     Rect16 GetButtonLabelRect(uint8_t idx);
++#endif
+     void SetButtonIconAndLabel(BtnSocket btn, BtnRes ico_res, LabelRes txt_res);
+     void SetButtonIcon(BtnSocket btn, BtnRes res);
+     void SetButtonLabel(BtnSocket btn, LabelRes res);
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+new file mode 100644
+index 00000000..8e9f3396
+--- /dev/null
++++ b/src/gui/buza_text_button.cpp
+@@ -0,0 +1,88 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2 text button, see buza_text_button.hpp.
++#include "buza_text_button.hpp"
++#include "display.hpp"
++#include "fonts.hpp"
++#include "guitypes.hpp"
++
++namespace {
++constexpr Color btn_fill = Color::from_raw(0x3A3A3A); // owners' darker grey (stock #4D4D4D)
++constexpr Color btn_disabled_fg = Color::from_raw(0x8A8A8A);
++constexpr Color btn_alert_fg = Color::from_raw(0xFF8A70); // COLOR_RED_ALERT vanishes on grey, lightened
++constexpr uint8_t btn_radius = 5;
++constexpr int icon_w = 16;
++constexpr int icon_gap = 6;
++} // namespace
++
++BuzaTextButton::BuzaTextButton(window_t *parent, Rect16 rc, const Pngs *res, ButtonCallback cb)
++    : window_t(parent, rc)
++    , pRes(res)
++    , text(string_view_utf8::MakeNULLSTR())
++    , callback(cb) {
++    Enable();
++}
++
++void BuzaTextButton::SetRes(const Pngs *res) {
++    if (pRes != res) {
++        pRes = res;
++        Invalidate();
++    }
++}
++
++void BuzaTextButton::SetText(const string_view_utf8 &txt) {
++    if (text.is_same_ref(txt)) {
++        return;
++    }
++    text = txt;
++    Invalidate();
++}
++
++void BuzaTextButton::unconditionalDraw() {
++    const bool shadowed = IsShadowed();
++    const bool focused = IsFocused() && !shadowed;
++    const bool alert = pRes && &pRes->normal != &pRes->focused;
++
++    const Color fill = focused ? COLOR_ORANGE : btn_fill;
++    const Color fg = shadowed ? btn_disabled_fg : (focused || !alert) ? COLOR_WHITE
++                                                                       : btn_alert_fg;
++    const img::Resource *icon = !pRes ? nullptr : shadowed ? &pRes->disabled
++        : focused                                          ? &pRes->focused
++                                                           : &pRes->normal;
++
++    const Rect16 rc = GetRect();
++    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, btn_radius, MIC_ALL_CORNERS);
++
++    // Width of glyph + gap + label; Font::normal unless it does not fit (owners' rule: 22 + 11 px x chars <= 88)
++    const int chars = text.computeNumUtf8Chars();
++    const int icon_part = icon ? icon_w + icon_gap : 0;
++    Font font = Font::normal;
++    int char_w = width(Font::normal);
++    int font_h = height(Font::normal);
++    if (icon_part + chars * char_w > rc.Width() - 8) {
++        font = Font::small;
++        char_w = width(Font::small);
++        font_h = height(Font::small);
++    }
++    const int total = icon_part + chars * char_w;
++    const int x0 = rc.Left() + (rc.Width() - total) / 2;
++
++    if (icon) {
++        display::draw_img(point_ui16(x0, rc.Top() + (rc.Height() - icon->h) / 2), *icon, fill, ropfn {});
++    }
++    if (chars > 0) {
++        const Rect16 txt_rc(x0 + icon_part, rc.Top() + (rc.Height() - font_h) / 2, chars * char_w, font_h);
++        display::draw_text(txt_rc, text, font, fill, fg);
++    }
++}
++
++void BuzaTextButton::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    switch (event) {
++    case GUI_event_t::CLICK:
++    case GUI_event_t::TOUCH_CLICK:
++        callback(*this);
++        break;
++    default:
++        window_t::windowEvent(sender, event, param);
++        break;
++    }
++}
+diff --git a/src/gui/buza_text_button.hpp b/src/gui/buza_text_button.hpp
+new file mode 100644
+index 00000000..28e5ff48
+--- /dev/null
++++ b/src/gui/buza_text_button.hpp
+@@ -0,0 +1,32 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: filled rounded button with a 16x16 glyph and a Font::normal label.
++#pragma once
++
++#include "window.hpp"
++#include "window_icon.hpp" // ButtonCallback, WindowMultiIconButton::Pngs
++#include "window_text.hpp" // string_view_utf8
++
++/// Grey (#3A3A3A) rounded rect, Prusa orange when focused; glyph + 6 px gap + label, centred.
++/// Shadowed = disabled: #8A8A8A text and glyph. A label too wide for Font::normal falls back to Font::small.
++/// Icons: normal (not focused), focused, disabled; normal != focused marks an alert button (Stop) whose
++/// label is drawn #FF8A70 when not focused. Driven exactly like WindowMultiIconButton (knob focus, click,
++/// Shadow/Disable), so ScreenPrintingModel only swaps the type. Even Pepík Cajzl can press it: one knob, one click.
++class BuzaTextButton : public window_t {
++public:
++    using Pngs = WindowMultiIconButton::Pngs;
++
++    BuzaTextButton(window_t *parent, Rect16 rc, const Pngs *res, ButtonCallback cb);
++
++    /// nullptr = text only (transient states like "Pausing")
++    void SetRes(const Pngs *res);
++    void SetText(const string_view_utf8 &txt);
++
++protected:
++    void unconditionalDraw() override;
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
++
++private:
++    const Pngs *pRes;
++    string_view_utf8 text;
++    ButtonCallback callback;
++};
+-- 
+2.56.0
+

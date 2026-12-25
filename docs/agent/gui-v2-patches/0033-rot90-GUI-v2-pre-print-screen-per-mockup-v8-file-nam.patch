@@ -1,0 +1,186 @@
+From 41238400b9d47130944c3d06df864e581d04af4f Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 18:30:46 +0100
+Subject: [PATCH 33/42] rot90 GUI v2: pre-print screen per mockup v8 (file name
+ header, 220x124 slot, info column, Back/Print)
+
+Main dialog of ScreenPrintPreview under BUZA_ROT90: header = the G-code long file name (raw, no
+sentence case), BuzaThumbSlot 220x124 at (8,32) (best QOI, else the per-file placeholder centred),
+info column x236..312: Print time label #AAAAAA + value Font::normal (seconds dropped / small font if
+too wide), Material and Used (g, else m) small; Back LEFT / Print RIGHT 148x40 at y168 through the same
+FSM radio (Print stays the default focus), 1x4 footer on this phase only. Every check after Print
+(calibration, compatibility, filament) is Prusa's FSM, untouched. The old 2x2 description grid and the
+title line are not built for this dialog any more: sim FLASH -1424 B.
+Pepik Cajzl needs a minute to find Print; it is the orange one, Pepicku, on the right, like Brno.
+---
+ src/gui/screen/screen_print_preview.cpp | 102 +++++++++++++++++++++++-
+ src/gui/screen/screen_print_preview.hpp |   7 ++
+ 2 files changed, 108 insertions(+), 1 deletion(-)
+
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index 7e9c28c9..f7600493 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -12,6 +12,10 @@
+ #include <gui/screen/print/frame_compat_checks.hpp>
+ #include <sound.hpp>
+ #include <meta_utils.hpp>
++#if BUZA_ROT90
++    #include <buza_printing_widgets.hpp>
++    #include <string.h>
++#endif
+ 
+ #if HAS_LARGE_DISPLAY()
+     #include <dialogs/resolution_480x320/radio_button_preview.hpp>
+@@ -70,6 +74,87 @@ static constexpr Rect16 buttons_rect { GuiDefaults::GetButtonRect(GuiDefaults::R
+ 
+ namespace frames {
+ 
++#if BUZA_ROT90
++/// GUI v2 pre-print screen (approved mockup v8): file name in the header (set by the screen), 220x124 thumbnail
++/// at (8,32) through BuzaThumbSlot (best QOI or the placeholder), info column x236..312 (Print time big, Material,
++/// Used small), Back LEFT / Print RIGHT 148x40 at y168 (radio sorts Back left, Print stays the default focus).
++/// Responses and every check after Print are Prusa's FSM, untouched. Pepik Cajzl reads only the Print button.
++class FrameThumbnailPreview {
++    static constexpr int16_t col_x = 236;
++    static constexpr int16_t col_w = 76;
++
++public:
++    FrameThumbnailPreview(window_frame_t *parent)
++        : thumbnail(parent, Rect16(8, 32, 220, 124))
++        , lbl_time(parent, Rect16(col_x, 32, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Print time"))
++        , val_time(parent, Rect16(col_x, 48, col_w, 22), is_multiline::no)
++        , lbl_material(parent, Rect16(col_x, 80, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Material"))
++        , val_material(parent, Rect16(col_x, 96, col_w, 16), is_multiline::no)
++        , lbl_used(parent, Rect16(col_x, 120, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Used"))
++        , val_used(parent, Rect16(col_x, 136, col_w, 16), is_multiline::no)
++        , radio(parent, Rect16(8, 168, 304, 40)) {
++
++        debug_assert(GCodeInfo::getInstance().is_loaded() && "GCodeInfo must be initialized before ScreenPrintPreview is created");
++        radio.SetBtnCount(2);
++        parent->CaptureNormalWindow(radio);
++
++        for (window_text_t *t : { &lbl_time, &lbl_material, &lbl_used, &val_material, &val_used }) {
++            t->set_font(Font::small);
++            t->SetPadding({ 0, 0, 0, 0 });
++        }
++        for (window_text_t *t : { &lbl_time, &lbl_material, &lbl_used }) {
++            t->SetTextColor(COLOR_LIGHT_GRAY);
++        }
++        val_time.SetPadding({ 0, 0, 0, 0 });
++
++        GCodeInfo &gcode = GCodeInfo::getInstance();
++        // print time "1h 23m 45s": Font::normal if it fits the column, else drop the seconds, else Font::small
++        const char *t = gcode.get_printing_time()[0] ? gcode.get_printing_time().data() : "-";
++        strlcpy(time_buf, t, sizeof(time_buf));
++        if (strlen(time_buf) * width(Font::normal) > col_w) {
++            if (char *last = strrchr(time_buf, ' '); last && strchr(time_buf, 'h')) {
++                *last = 0;
++            }
++        }
++        val_time.set_font(strlen(time_buf) * width(Font::normal) > col_w ? Font::small : Font::normal);
++        val_time.SetText(string_view_utf8::MakeRAM(time_buf));
++
++        // material and weight of the first used extruder (the MINI has one)
++        strlcpy(material_buf, "-", sizeof(material_buf));
++        strlcpy(used_buf, "-", sizeof(used_buf));
++        for (auto e : GcodeToolIndex::all()) {
++            const auto &info = gcode.get_extruder_info(e);
++            if (!info.used()) {
++                continue;
++            }
++            if (!info.filament_name.empty()) {
++                strlcpy(material_buf, info.filament_name.data(), sizeof(material_buf));
++            }
++            if (info.filament_used_g.has_value()) {
++                snprintf(used_buf, sizeof(used_buf), "%.1f g", static_cast<double>(info.filament_used_g.value()));
++            } else if (info.filament_used_mm.has_value()) {
++                snprintf(used_buf, sizeof(used_buf), "%.2f m", static_cast<double>(info.filament_used_mm.value() / 1000.0f));
++            }
++            break;
++        }
++        val_material.SetText(string_view_utf8::MakeRAM(material_buf));
++        val_used.SetText(string_view_utf8::MakeRAM(used_buf));
++    }
++
++private:
++    BuzaThumbSlot thumbnail;
++    window_text_t lbl_time;
++    window_text_t val_time;
++    window_text_t lbl_material;
++    window_text_t val_material;
++    window_text_t lbl_used;
++    window_text_t val_used;
++    RadioButtonPreview radio;
++    char time_buf[16];
++    char material_buf[12];
++    char used_buf[12];
++};
++#else
+ class FrameThumbnailPreview {
+ public:
+     FrameThumbnailPreview(window_frame_t *parent)
+@@ -96,6 +181,7 @@ private:
+     RadioButtonPreview radio;
+     GCodeInfoWithDescription gcode_description;
+ };
++#endif
+ 
+ #if HAS_E2EE_SUPPORT()
+ class FrameUntrustedIdentity : FramePrompt {
+@@ -162,7 +248,11 @@ using Frames = FrameDefinitionList<ScreenPrintPreview::FrameStorage,
+ } // namespace
+ 
+ ScreenPrintPreview::ScreenPrintPreview()
+-    : ScreenFSM(text_header_print, GuiDefaults::RectScreenNoHeader) {
++    : ScreenFSM(text_header_print, GuiDefaults::RectScreenNoHeader)
++#if BUZA_ROT90
++    , footer(this)
++#endif
++{
+     header.SetIcon(&img::print_16x16);
+     create_frame();
+ }
+@@ -173,6 +263,16 @@ ScreenPrintPreview::~ScreenPrintPreview() {
+ 
+ void ScreenPrintPreview::create_frame() {
+     Frames::create_frame(frame_storage, get_phase(), &inner_frame);
++#if BUZA_ROT90
++    // v2: the file name is the title of the main dialog (GCodeInfo keeps the string), footer only there
++    if (get_phase() == Phase::main_dialog) {
++        header.buza_set_text_raw(string_view_utf8::MakeRAM(GCodeInfo::getInstance().GetGcodeFilename()));
++        footer.Show();
++    } else {
++        header.SetText(_(text_header_print));
++        footer.Hide();
++    }
++#endif
+ #if HAS_TOOL_MAPPING()
+     if (get_phase() == Phase::tools_mapping) {
+         header.SetText(_("FILAMENT MAPPING"));
+diff --git a/src/gui/screen/screen_print_preview.hpp b/src/gui/screen/screen_print_preview.hpp
+index 2c5ecbcd..7acd9ea3 100644
+--- a/src/gui/screen/screen_print_preview.hpp
++++ b/src/gui/screen/screen_print_preview.hpp
+@@ -2,6 +2,9 @@
+ 
+ #include <screen_fsm.hpp>
+ #include <marlin_server_types/fsm/print_preview_phases.hpp>
++#if BUZA_ROT90
++    #include <status_footer.hpp>
++#endif
+ 
+ class ScreenPrintPreview final : public ScreenFSM {
+ 
+@@ -19,4 +22,8 @@ protected:
+     void destroy_frame() override;
+     void update_frame() override;
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
++
++#if BUZA_ROT90
++    StatusFooter footer; ///< v2: 1x4 footer on the main pre-print dialog (mockup v8)
++#endif
+ };
+-- 
+2.56.0
+
