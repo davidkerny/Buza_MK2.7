@@ -4,12 +4,13 @@ Ray-cast per pixel, 4x4 supersampling (smooth AA), key light top-left, soft fill
 contact shadow on an invisible floor. Optional ordered (Bayer) dithering down to RGB565.
 Output = PNG the FW can store as QOI in xflash (0 B MCU flash). Pepík Cajzl lights his scenes with a Žiguli headlamp.
 """
+import os
 import numpy as np
 from PIL import Image
 
 W, H, SS = 136, 124, 4
 ORANGE = np.array([0xF8, 0x65, 0x1B]) / 255.0
-OUT = '/home/bezdred/Projects/Buza_MK2.7_work/out/docs/mockups/'
+OUT = os.path.expanduser('~/Projects/Buza_MK2.7_work/out/docs/mockups/')
 
 
 def norm(v):

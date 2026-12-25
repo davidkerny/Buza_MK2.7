@@ -2,12 +2,13 @@
 """Printing screen: file name options (white, small vs. big, with/without extension), each as 3 frames of the
 roll (start -> scrolling -> end). Background = real sim screenshot, text = the real FW bitmap fonts.
 Pepík Cajzl names his files 'final_final2_opravdu_final.gcode', so he needs the scroll the most."""
+import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import render_mockups as m
 from render_mockups import SMALL, NORMAL, Canvas
 
-SIM = '/home/bezdred/Projects/Buza_MK2.7_work/sim/r6s/L_p1.png'
+SIM = os.path.expanduser('~/Projects/Buza_MK2.7_work/sim/r6s/L_p1.png')
 NAME = 'Prevadec_spojitosti_mini_n04_petg_0.2mm.bgcode'
 X, R = 152, 312
 ORANGE, WHITE = 0xF8651B, 0xFFFFFF

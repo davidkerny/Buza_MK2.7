@@ -5,12 +5,13 @@ Cinematic light: warm key top-left, cool-free dim fill, strong rim from behind, 
 orange floor bounce fading into black, sfumato haze (soft depth falloff + bloom), blue-noise (stochastic)
 dither to RGB565. 136x124, black background. Pepík Cajzl's B stands for 'Bohužel, Praha'.
 """
+import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 W, H, SS = 136, 124, 3
 FONT = '/usr/share/fonts/gsfonts/NimbusSans-Bold.otf'
-OUT = '/home/bezdred/Projects/Buza_MK2.7_work/out/docs/mockups/'
+OUT = os.path.expanduser('~/Projects/Buza_MK2.7_work/out/docs/mockups/')
 ORANGE = np.array([0xF8, 0x65, 0x1B]) / 255.0
 
 

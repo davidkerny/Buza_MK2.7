@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pixel-exact mockups for DESIGN_BRIEF_rot90.md (320x240, RGB565, real FW bitmap fonts).
+"""Pixel-exact GUI v2 mockups (docs/design/GUI_v2.md) (320x240, RGB565, real FW bitmap fonts).
 
 Run with fw_8.0.3/.venv/bin/python (needs PIL, numpy, qoi).
 Fonts: the firmware source PNGs (16 glyphs per row from U+0020, 4-bit coverage), drawn
@@ -14,7 +14,7 @@ import qoi
 from PIL import Image, ImageDraw
 
 W, H = 320, 240
-ROOT = Path('/home/bezdred/Projects/Buza_MK2.7_work')
+ROOT = Path.home() / 'Projects/Buza_MK2.7_work'
 FONT_DIR = ROOT / 'fw_9.2.0_rot90/src/module/gui/font_data/png'
 ICON_DIR = ROOT / 'fw_9.2.0_rot90/src/gui/res/png'
 OUT = ROOT / 'out/docs/mockups'
