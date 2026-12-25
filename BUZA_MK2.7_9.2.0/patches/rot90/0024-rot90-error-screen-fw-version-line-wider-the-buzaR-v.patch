@@ -1,7 +1,7 @@
 From 091142640f4d5985bafdf973ebf6bc4e534caefa Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 14:51:25 +0100
-Subject: [PATCH 24/26] rot90: error screen fw version line wider (the buzaR
+Subject: [PATCH 24/68] rot90: error screen fw version line wider (the buzaR
  version string was cut)
 
 ---

@@ -1,7 +1,7 @@
 From 8710f81074e04e46cffee9bb51815c74fe896df1 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 15:13:08 +0100
-Subject: [PATCH 25/26] rot90: progress screen - 'Remaining time' label on 2
+Subject: [PATCH 25/68] rot90: progress screen - 'Remaining time' label on 2
  lines, 'Print finished' in the small font (both were cut in the 74 px column)
 
 ---

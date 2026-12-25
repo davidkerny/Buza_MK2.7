@@ -1,7 +1,7 @@
 From 1b5a7a01e12d88897ed3ec7bd968b1ff21f348f3 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 14:11:47 +0100
-Subject: [PATCH 18/26] rot90: footer in the small font and 3 px lower,
+Subject: [PATCH 18/68] rot90: footer in the small font and 3 px lower,
  printing screen file name + progress bar 3 px lower
 
 ---

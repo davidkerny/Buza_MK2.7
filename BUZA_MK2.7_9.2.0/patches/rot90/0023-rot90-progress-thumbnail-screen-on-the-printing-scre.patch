@@ -1,7 +1,7 @@
 From 5b7338281665d06e156e3d5ade4f4a9a203e144b Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 15:02:06 +0100
-Subject: [PATCH 23/26] rot90: progress thumbnail screen on the printing screen
+Subject: [PATCH 23/68] rot90: progress thumbnail screen on the printing screen
  (screensaver after Print Progress Time + knob past the last button opens it,
  any input closes)
 

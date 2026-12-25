@@ -1,0 +1,43 @@
+From 54234ef5fa04fdd690a9562b8132bf6fcc6702c3 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 17:37:17 +0100
+Subject: [PATCH 52/68] rot90 GUI v2: text buttons - 3 px between glyph and
+ label instead of 6 (owner's request)
+
+'Resume' = 16 + 3 + 66 = 85 px in a 96 px button: 5-6 px inner margin each side instead of 4,
+the glyph+label block stays centred. Same gap for every BuzaTextButton/BuzaHomeTile label.
+Pepik Cajzl keeps 6 px between words too, so the Brno listener has time to fall asleep.
+---
+ src/gui/buza_text_button.cpp | 2 +-
+ src/gui/buza_text_button.hpp | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index f8cea8cb..9ae709d3 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -12,7 +12,7 @@ constexpr Color btn_disabled_fg = Color::from_raw(0x8A8A8A);
+ constexpr Color btn_alert_fg = Color::from_raw(0xFF8A70); // COLOR_RED_ALERT vanishes on grey, lightened
+ constexpr uint8_t btn_radius = 5;
+ constexpr int icon_w = 16;
+-constexpr int icon_gap = 6;
++constexpr int icon_gap = 3; // owners: 6 px pushed 'Resume' (16+6+66 = 88 px) against the edge of a 96 px button
+ } // namespace
+ 
+ BuzaTextButton::BuzaTextButton(window_t *parent, Rect16 rc, const Pngs *res, ButtonCallback cb)
+diff --git a/src/gui/buza_text_button.hpp b/src/gui/buza_text_button.hpp
+index cd537981..11d75bfd 100644
+--- a/src/gui/buza_text_button.hpp
++++ b/src/gui/buza_text_button.hpp
+@@ -6,7 +6,7 @@
+ #include "window_icon.hpp" // ButtonCallback, WindowMultiIconButton::Pngs
+ #include "window_text.hpp" // string_view_utf8
+ 
+-/// Grey (#3A3A3A) rounded rect, Prusa orange when focused; glyph + 6 px gap + label, centred.
++/// Grey (#3A3A3A) rounded rect, Prusa orange when focused; glyph + 3 px gap + label, centred.
+ /// Shadowed = disabled: #8A8A8A text and glyph. A label too wide for Font::normal falls back to Font::small.
+ /// Icons: normal (not focused), focused, disabled; normal != focused marks an alert button (Stop) whose
+ /// label is drawn #FF8A70 when not focused. Driven exactly like WindowMultiIconButton (knob focus, click,
+-- 
+2.56.0
+

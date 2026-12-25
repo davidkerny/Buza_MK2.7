@@ -1,0 +1,198 @@
+From 85d2234e631c21cf4929bf733326b9360de1869b Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 19:26:33 +0100
+Subject: [PATCH 61/68] rot90 GUI v2: cheap audit fixes (version info, cut
+ texts, grey details, focus contrast, dialog strips)
+
+- Version Info wraps at 320 px in Font::small instead of 18 chars (no stray glyph at 240 px).
+- Load filament instruction in Font::small: 'press CONTINUE' no longer cut.
+- Calibrations list: 'FSensor Calibration' (Prusa's short form) instead of 'Filament Sensor Cali'.
+- 'More details at' in #AAAAAA, the link stays white.
+- Coloured menu texts that vanished on the orange focus bar: compat-check warning/error rows
+  white, hidden filament and the filament being reordered black; snake 'done' row = disabled+focused.
+- DialogFrameRect full width: the 5 px side strips showed the footer below (stray pixels at Stop confirm).
+Sim FLASH 871236 B (-160 B vs 0c25142e). Pepik Cajzl calls it a design system when he just ran out of pixels.
+---
+ include/guiconfig/GuiDefaults.hpp                      |  6 ++++++
+ src/common/filament_gui.cpp                            |  4 ++++
+ .../compatibility_checks_common.cpp                    |  8 ++++++++
+ src/gui/screen/filament/screen_filaments_reorder.cpp   |  4 ++++
+ src/gui/screen/screen_filament_change.cpp              |  5 +++++
+ src/gui/screen_menu_selftest_snake.cpp                 | 10 ++++++++--
+ src/gui/screen_menu_version_info_mini.hpp              |  6 ++++++
+ src/gui/standard_frame/frame_qr_prompt.cpp             |  1 +
+ src/gui/version_info_ST7789V.cpp                       |  4 ++++
+ 9 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 76506824..f0c1e3c9 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -251,7 +251,13 @@ struct GuiDefaults {
+     static constexpr Rect16 MsgBoxLayoutRect = { 30, 90, 180, 120 }; // Msgbox rect for drawing icon + text
+     static constexpr Rect16 MessageTextRect = Rect16(GuiDefaults::MsgBoxLayoutRect.Left() + 48 + 15, GuiDefaults::MsgBoxLayoutRect.Top(), 117, 120); // 48px icon + 10px icon-text delimeter
+ 
++#if BUZA_ROT90
++    // full width: the 5 px side strips were never cleared, so the footer of the screen below peeked out
++    // (stray pixels left/right of the Stop confirm)
++    static constexpr Rect16 DialogFrameRect = RectScreenNoHeader;
++#else
+     static constexpr Rect16 DialogFrameRect = Rect16(RectScreenNoHeader.Left() + 5, RectScreenNoHeader.Top(), RectScreenNoHeader.Width() - 10, RectScreenNoHeader.Height());
++#endif
+     static constexpr uint16_t RadioButtonCornerRadius = 6;
+     static constexpr bool EnableDialogBigLayout = false;
+     static constexpr uint16_t QRSize = 100;
+diff --git a/src/common/filament_gui.cpp b/src/common/filament_gui.cpp
+index 585b5afc..64648244 100644
+--- a/src/common/filament_gui.cpp
++++ b/src/common/filament_gui.cpp
+@@ -4,7 +4,11 @@ using namespace buddy::compatibility_checks;
+ 
+ static constexpr IWindowMenuItem::ColorScheme hidden_filament_color_scheme {
+     .text = {
++#if BUZA_ROT90
++        .focused = COLOR_BLACK, // v2: hidden filament on the orange focus bar (grey would vanish)
++#else
+         .focused = COLOR_GRAY,
++#endif
+         .unfocused = COLOR_GRAY,
+     },
+ };
+diff --git a/src/feature/compatibility_checks/compatibility_checks_common.cpp b/src/feature/compatibility_checks/compatibility_checks_common.cpp
+index 7075718b..049cb7fb 100644
+--- a/src/feature/compatibility_checks/compatibility_checks_common.cpp
++++ b/src/feature/compatibility_checks/compatibility_checks_common.cpp
+@@ -28,13 +28,21 @@ namespace {
+ 
+     constexpr IWindowMenuItemColorScheme menu_item_scheme_needs_user_approval {
+         .text {
++#if BUZA_ROT90
++            .focused = COLOR_WHITE, // v2: orange text vanished on the orange focus bar
++#else
+             .focused = COLOR_ORANGE,
++#endif
+             .unfocused = COLOR_ORANGE,
+         },
+     };
+     constexpr IWindowMenuItemColorScheme menu_item_scheme_fatal_incompatibility {
+         .text {
++#if BUZA_ROT90
++            .focused = COLOR_WHITE, // v2: red on the orange focus bar is unreadable
++#else
+             .focused = COLOR_RED,
++#endif
+             .unfocused = COLOR_RED,
+         },
+     };
+diff --git a/src/gui/screen/filament/screen_filaments_reorder.cpp b/src/gui/screen/filament/screen_filaments_reorder.cpp
+index 8e575dd6..6ccfd06d 100644
+--- a/src/gui/screen/filament/screen_filaments_reorder.cpp
++++ b/src/gui/screen/filament/screen_filaments_reorder.cpp
+@@ -30,7 +30,11 @@ static constexpr DynamicIndexMapping<index_mapping_items> index_mapping;
+ 
+ static constexpr IWindowMenuItem::ColorScheme moved_filament_color_scheme {
+     .text = {
++#if BUZA_ROT90
++        .focused = COLOR_BLACK, // v2: the item being moved, black on the orange bar (orange would vanish)
++#else
+         .focused = COLOR_BRAND,
++#endif
+         .unfocused = COLOR_BRAND,
+     },
+ };
+diff --git a/src/gui/screen/screen_filament_change.cpp b/src/gui/screen/screen_filament_change.cpp
+index 33c66116..9b50108d 100644
+--- a/src/gui/screen/screen_filament_change.cpp
++++ b/src/gui/screen/screen_filament_change.cpp
+@@ -270,7 +270,12 @@ public:
+         title.set_font(GuiDefaults::FontBig);
+         title.SetAlignment(Align_t::Center());
+         progress_number.SetAlignment(Align_t::Center());
++#if BUZA_ROT90
++        // 320 px wide in Font::normal cut the instruction ("press CONTINU"): Font::small gives 44 chars per line
++        label.set_font(Font::small);
++#else
+         label.set_font(GuiDefaults::EnableDialogBigLayout ? Font::special : GuiDefaults::FontBig);
++#endif
+         label.SetAlignment(Align_t::CenterTop());
+         filament_type_text.SetAlignment(Align_t::Center());
+         filament_color_icon.SetRoundCorners();
+diff --git a/src/gui/screen_menu_selftest_snake.cpp b/src/gui/screen_menu_selftest_snake.cpp
+index 6ce61f77..fb7357d7 100644
+--- a/src/gui/screen_menu_selftest_snake.cpp
++++ b/src/gui/screen_menu_selftest_snake.cpp
+@@ -302,8 +302,9 @@ expands_t get_expands(Action action) {
+ }
+ 
+ constexpr IWindowMenuItem::ColorScheme not_yet_ready_scheme {
+-    .text { .focused = GuiDefaults::MenuColorBack, .unfocused = GuiDefaults::MenuColorDisabled },
+-    .back { .focused = GuiDefaults::MenuColorDisabled, .unfocused = GuiDefaults::MenuColorBack },
++    // v2 landscape: same as a disabled+focused menu row (#3A3A3A bar, #8A8A8A text); portrait values unchanged
++    .text { .focused = GuiDefaults::MenuColorDisabledFocusedText, .unfocused = GuiDefaults::MenuColorDisabled },
++    .back { .focused = GuiDefaults::MenuColorDisabledFocusedBack, .unfocused = GuiDefaults::MenuColorBack },
+     .rop {
+         .focused = ropfn {},
+         .unfocused = ropfn {},
+@@ -328,7 +329,12 @@ string_view_utf8 I_MI_STS::get_filled_menu_item_label(Action action) {
+     };
+ 
+     char name[max_label_len];
++#if BUZA_ROT90
++    // the full name is cut at 320 px ("5 Filament Sensor Cali"): Prusa's own short form, as in the footer list
++    _((action == Action::FilamentSensorCalibration) ? N_("FSensor Calibration") : get_action_label(action)).copyToRAM(name, max_label_len);
++#else
+     _(get_action_label(action)).copyToRAM(name, max_label_len);
++#endif
+     snprintf(label_buffer, max_label_len, "%d %s", (int)action_indices[std::to_underlying(action)], name);
+ 
+     return string_view_utf8::MakeRAM(label_buffer);
+diff --git a/src/gui/screen_menu_version_info_mini.hpp b/src/gui/screen_menu_version_info_mini.hpp
+index 934b0836..5b9029d3 100644
+--- a/src/gui/screen_menu_version_info_mini.hpp
++++ b/src/gui/screen_menu_version_info_mini.hpp
+@@ -15,8 +15,14 @@ class ScreenMenuVersionInfo : public screen_t {
+     static constexpr uint8_t blank_space_h = 10; // Visual bottom padding for HELP string
+     std::array<char, VERSION_INFO_STR_MAXLEN> version_info_str;
+     constexpr static const char *label = N_("VERSION INFO");
++#if BUZA_ROT90
++    // landscape: Return row 24..66, the 9 info lines below it in Font::small (10 x 14 px + 10 px pad up to the footer)
++    static constexpr size_t helper_lines = 10;
++    static constexpr Font helper_font = Font::small;
++#else
+     static constexpr size_t helper_lines = 10;
+     static constexpr Font helper_font = Font::normal;
++#endif
+ 
+     MenuInfoContainer container;
+     window_menu_t menu;
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index cb3d2f12..758846e0 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -86,6 +86,7 @@ void FrameQRPrompt::layout_contents() {
+     // BUZA_ROT90: no QR code and no "Scan me!" (user's choice); the text and the link use the full width
+     qr.Hide();
+     scan_me.Hide();
++    details.SetTextColor(COLOR_LIGHT_GRAY); // v2: secondary text, the link itself stays white
+     const int16_t ind = width(Font::small); // one character from the left
+     info.SetRect(Rect16(f.Left() + ind, f.Top() + row, f.Width() - ind, f.Height() - 3 * row)); // one row lower, less empty space under the header
+     details.SetRect(Rect16(f.Left() + ind, f.Top() + f.Height() - 2 * row, f.Width() - ind, row));
+diff --git a/src/gui/version_info_ST7789V.cpp b/src/gui/version_info_ST7789V.cpp
+index 0b84f08a..27ba4e95 100644
+--- a/src/gui/version_info_ST7789V.cpp
++++ b/src/gui/version_info_ST7789V.cpp
+@@ -40,7 +40,11 @@ ScreenMenuVersionInfo::ScreenMenuVersionInfo()
+     }
+ 
+     // TODO: Oh, this is bad. Someone really has to fix text wrapping.
++#if BUZA_ROT90
++    const int max_chars_per_line = (GuiDefaults::ScreenWidth - 2 * GuiDefaults::MenuPaddingItems.left) / width(helper_font); // 320 px, not 240
++#else
+     const int max_chars_per_line = 18;
++#endif
+     int project_version_full_len = strlen(version::project_version_full);
+ 
+     for (int i = 0; i < project_version_full_len; i += max_chars_per_line) {
+-- 
+2.56.0
+

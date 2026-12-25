@@ -14,7 +14,8 @@ The firmware is betálné, the documentation is in hantec. If you don't gómat, 
 ## Files
 
 - `BUZA_MK27_9.2.0_buza<N>-200.bbf` / `-400.bbf` – portrait
-- `BUZA_MK27_9.2.0_buzaR<N>-200.bbf` / `-400.bbf` – landscape, experimental
+- `BUZA_MK27_9.2.0_buzaR<N>-200.bbf` / `-400.bbf` – landscape
+- `BUZA_MK27_9.2.0_buzaR4b2-200_TEST.bbf` / `-400_TEST.bbf` – **test build of the new landscape GUI v2**, simulator-tested only (see below)
 - `Configuration_MINI.h`, `Configuration_MINI_adv.h` – Marlin config
 - `patches/portrait/` – everything we changed against clean Prusa v9.2.0
 - `patches/rot90/` – the landscape display, applied on top of portrait
@@ -39,6 +40,29 @@ The firmware is betálné, the documentation is in hantec. If you don't gómat, 
 - Red error screens and warning dialogs: no QR code, no "Scan me!". Nobody scans a QR code at 2 a.m. with a blob of PETG on the hotend.
 - "Heating disabled due to 30 minutes of inactivity" fits on the screen.
 - Flash is 99.9 % full. There is about as much room left as in a Kotlářská pub on a match day.
+
+### Landscape GUI v2 – test build buzaR4b2 (not tested on a printer yet)
+
+<p align="center"><a href="../images/mk27_fw_9.2.0_gui_v2.png"><img src="../images/mk27_fw_9.2.0_gui_v2.png" width="90%" alt="GUI v2 in the simulator: home, printing, pre-print, settings, file list, stop dialog"></a></p>
+
+From now on the landscape display is the default for every MK2.7; portrait builds are no longer made. The new look is
+PrusaSlicer 3.0 calm in Prusa colours: black background, white text, orange for what you picked, dark grey tiles and
+buttons, nothing blue (the MINI panel shows dark half-tones about as well as a Praguer shows manners).
+- **Home:** six big tiles with 48×48 icons.
+- **Printing:** thumbnail on the left (bigger ones centred and cropped, smaller ones centred; no thumbnail = a lit sphere,
+  box or letter B, picked by the file name), big file name without the extension (stands 4 s, then rolls), status line,
+  %, thin orange bar, Elapsed / Remaining, buttons with an icon and text.
+- **Pre-print:** big thumbnail, print time, material, filament used; Back on the left, Print on the right.
+- **File list:** 16×16 previews, a placeholder at once, the real thumbnail loads in the background.
+- **Footer:** one line – nozzle and bed always, two slots of your choice (default filament and speed).
+- **Menus and dialogs:** orange focus bar, labels in normal case, Back / No always on the left, the safe button stays the default.
+  Stop asks *"Do you really want to stop the print?"*.
+- **Faster menus:** every pixel is sent to the display once instead of up to three times (opening a menu ~224 → ~83 ms).
+- Red error screens say MK2.7 instead of MINI. Flash 95.5 % – the old 9×16 font went, two font sizes are enough.
+
+Flash it like any other bbf (bootloader shows a warning because it's not signed by Prusa → IGNORE).
+To go back, flash buzaR3; between 9.2.0 builds the settings survive. Full change list version by version:
+[`docs/meetings/ZMENY.md`](../docs/meetings/ZMENY.md) (Czech). Photo of anything that smells of Pepík Cajzl → Kerny.
 
 ### Axis length – how to stop the bed hitting the front
 The Y-axis length is the **maximum Y coordinate**, not the travel. Our slicer profile parks at `G1 X241 Y201`, so any length of 201 or more changes nothing. In Control → Move Axis step Y forward 1 mm at a time, find where the bed hits, set the length 2–3 mm less and save with **Yes** (No throws it away, like a Prague tourist throws away a Starobrno). Better still, replace the park line in the end G-code with `G27 W0`: the firmware then parks 10 mm short of the configured ends and you never touch the slicer again.

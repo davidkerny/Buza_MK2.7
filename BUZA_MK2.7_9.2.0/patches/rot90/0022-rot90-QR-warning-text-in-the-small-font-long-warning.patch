@@ -1,7 +1,7 @@
 From d05da229647e474d8b5be05fff0e42f59b931f65 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 15:02:06 +0100
-Subject: [PATCH 22/26] rot90: QR warning text in the small font (long warnings
+Subject: [PATCH 22/68] rot90: QR warning text in the small font (long warnings
  were cut in the 196 px column)
 
 ---

@@ -1,0 +1,511 @@
+From 0c25142e331be1300b386cb55f4b95eb687c3f08 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 18:43:25 +0100
+Subject: [PATCH 60/68] rot90 GUI v2: file list with 16x16 previews (T10):
+ placeholder minis at once, real QOI lazily
+
+- File rows (BuzaFileItem, same size as WindowMenuItem) get a 16x16 placeholder mini right away:
+  sphere / box / B by the same FNV-1a pick as the big placeholder (buza_fnv1a_* shared), so a file
+  shows the same object in the list, on pre-print and while printing. On the orange focus bar the
+  menu's colour-to-white rop turns the mini white. Folders keep the folder icon.
+- window_file_list_t::buza_thumb_step(), called from the file browser LOOP, reads the 16x16 QOI of ONE
+  visible, not yet known file per GUI pass (only after the list is drawn), keeps the compressed bytes
+  (<= 512 B, QOI header must say 16x16) in an 8-entry cache (buza_file_thumbs, ~4.1 kB RAM, LRU, never
+  evicts a visible file) and invalidates just that icon. Scrolling needs no abort: only visible files
+  are ever read, one per pass. Cache cleared on Load() (keys are names).
+- New xflash minis buza_nothumb_16x16 (sphere), _box_16x16, _b_16x16 (MINI_used_imgs.txt touched).
+Sim FLASH +1144 B, RAM +4.1 kB. Pepik Cajzl opens all 200 files first, then complains the list is slow.
+---
+ src/gui/CMakeLists.txt                     |   2 +-
+ src/gui/buza_file_thumbs.cpp               | 131 +++++++++++++++++++++
+ src/gui/buza_file_thumbs.hpp               |  40 +++++++
+ src/gui/buza_printing_widgets.cpp          |   4 +-
+ src/gui/buza_printing_widgets.hpp          |   4 +
+ src/gui/res/MINI_used_imgs.txt             |   3 +
+ src/gui/res/png/buza_nothumb_16x16.png     | Bin 0 -> 828 bytes
+ src/gui/res/png/buza_nothumb_b_16x16.png   | Bin 0 -> 829 bytes
+ src/gui/res/png/buza_nothumb_box_16x16.png | Bin 0 -> 703 bytes
+ src/gui/screen_filebrowser.cpp             |   3 +
+ src/gui/window_file_list.cpp               |  89 +++++++++++++-
+ src/gui/window_file_list.hpp               |   6 +
+ 12 files changed, 277 insertions(+), 5 deletions(-)
+ create mode 100644 src/gui/buza_file_thumbs.cpp
+ create mode 100644 src/gui/buza_file_thumbs.hpp
+ create mode 100644 src/gui/res/png/buza_nothumb_16x16.png
+ create mode 100644 src/gui/res/png/buza_nothumb_b_16x16.png
+ create mode 100644 src/gui/res/png/buza_nothumb_box_16x16.png
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 3f15ae68..ed6db354 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_file_thumbs.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+new file mode 100644
+index 00000000..c2db3fbe
+--- /dev/null
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -0,0 +1,131 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: file-list 16x16 thumbnail cache, see buza_file_thumbs.hpp.
++#include "buza_file_thumbs.hpp"
++#include "buza_printing_widgets.hpp"
++#include "st7789v.hpp"
++#include "string_view_utf8.hpp"
++
++#include <algorithm>
++#include <array>
++#include <cstring>
++#include <utils/abstract_byte_reader.hpp>
++
++namespace buza_file_thumbs {
++
++namespace {
++    enum class State : uint8_t { empty, loading, loaded, none };
++
++    struct Entry {
++        uint32_t key;
++        uint16_t len;
++        State state;
++        uint8_t stamp; ///< LRU, larger = touched later
++        std::array<uint8_t, max_qoi_bytes> data;
++    };
++
++    /// 8 = the menu item buffer: up to 7 visible rows plus one spare, so a visible file is never evicted (4.2 kB RAM)
++    std::array<Entry, 8> cache {};
++    uint8_t clock = 0;
++
++    Entry *find(uint32_t key) {
++        for (auto &e : cache) {
++            if (e.state != State::empty && e.key == key) {
++                return &e;
++            }
++        }
++        return nullptr;
++    }
++
++    void stamp(Entry &e) {
++        if (++clock == 0) { // wrapped: restart the order, keep it relative
++            for (auto &x : cache) {
++                x.stamp /= 2;
++            }
++            clock = 128;
++        }
++        e.stamp = clock;
++    }
++
++    class MemReader final : public AbstractByteReader {
++        const uint8_t *p;
++        size_t left;
++
++    public:
++        MemReader(const uint8_t *p, size_t n)
++            : p(p)
++            , left(n) {}
++        WritableBytes read(WritableBytes buffer) final {
++            const size_t n = std::min(buffer.size(), left);
++            memcpy(buffer.data(), p, n);
++            p += n;
++            left -= n;
++            return buffer.first(n);
++        }
++    };
++} // namespace
++
++uint32_t key_of(const string_view_utf8 &display_name) {
++    StringReaderUtf8 reader(display_name);
++    uint32_t h = buza_fnv1a_init;
++    for (uint8_t c; (c = reader.getbyte()) != 0;) {
++        h = buza_fnv1a_step(h, c);
++    }
++    return h;
++}
++
++uint32_t key_of(const char *display_name) {
++    uint32_t h = buza_fnv1a_init;
++    for (const char *p = display_name; p && *p; ++p) {
++        h = buza_fnv1a_step(h, static_cast<uint8_t>(*p));
++    }
++    return h;
++}
++
++bool touch(uint32_t key) {
++    Entry *e = find(key);
++    if (!e || e->state == State::loading) {
++        return false;
++    }
++    stamp(*e);
++    return true;
++}
++
++uint8_t *begin_store(uint32_t key) {
++    Entry *e = find(key);
++    if (!e) {
++        e = &*std::min_element(cache.begin(), cache.end(), [](const Entry &a, const Entry &b) {
++            return (a.state == State::empty ? -1 : a.stamp) < (b.state == State::empty ? -1 : b.stamp);
++        });
++    }
++    e->key = key;
++    e->state = State::loading;
++    e->len = 0;
++    stamp(*e);
++    return e->data.data();
++}
++
++void commit(uint32_t key, size_t len) {
++    if (Entry *e = find(key)) {
++        e->len = std::min(len, max_qoi_bytes);
++        e->state = len ? State::loaded : State::none;
++    }
++}
++
++bool draw(uint32_t key, Rect16 icon_rect, Color back) {
++    const Entry *e = find(key);
++    if (!e || e->state != State::loaded) {
++        return false;
++    }
++    MemReader reader(e->data.data(), e->len);
++    const Rect16 rc(icon_rect.Left() + (icon_rect.Width() - 16) / 2, icon_rect.Top() + (icon_rect.Height() - 16) / 2, 16, 16);
++    st7789v_draw_qoi_ex(rc, reader, back, ropfn {});
++    return true;
++}
++
++void clear() {
++    for (auto &e : cache) {
++        e.state = State::empty;
++    }
++}
++
++} // namespace buza_file_thumbs
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+new file mode 100644
+index 00000000..35630c79
+--- /dev/null
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -0,0 +1,40 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: 16x16 G-code previews in the file list (owners' T10).
++///
++/// Rows are drawn at once with a 16x16 placeholder mini (sphere / box / B, the same pick as the big placeholder),
++/// then window_file_list_t::buza_thumb_step() reads the real 16x16 QOI of ONE visible file per GUI loop pass into this
++/// cache and invalidates only that row's icon. A scroll simply changes which files are visible: nothing is queued, so
++/// nothing has to be aborted. The cache keeps the compressed QOI bytes (not pixels), so the icon blends correctly on
++/// the black row and on the orange focus bar. Pepik Cajzl loads all files first and then wonders why the tram left.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <display_helper.h> // Rect16, Color
++
++class string_view_utf8;
++
++namespace buza_file_thumbs {
++
++/// Bigger 16x16 QOIs are treated as "no thumbnail" (placeholder stays). Typical PrusaSlicer 16x16 QOI: 150-500 B.
++inline constexpr size_t max_qoi_bytes = 512;
++
++/// Cache key of a file = FNV-1a of its display (long) name; key % 3 = placeholder pick.
++uint32_t key_of(const string_view_utf8 &display_name);
++uint32_t key_of(const char *display_name);
++
++/// Known (loaded or known to have none)? Refreshes the entry so a visible file is never evicted.
++bool touch(uint32_t key);
++
++/// Buffer to fill for \p key (evicts the least recently touched entry); call commit() after filling it.
++uint8_t *begin_store(uint32_t key);
++/// \p len = bytes filled, 0 = the file has no usable 16x16 QOI.
++void commit(uint32_t key, size_t len);
++
++/// Draws the cached thumbnail centred in \p icon_rect; false = not loaded / none (caller draws the placeholder).
++bool draw(uint32_t key, Rect16 icon_rect, Color back);
++
++/// Empty the cache (another directory, USB removed).
++void clear();
++
++} // namespace buza_file_thumbs
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 927a0f8d..5e8649a5 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -18,9 +18,9 @@ BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
+ uint8_t buza_nothumb_pick(const char *lfn) {
+     // FNV-1a: stable per file, different files differ. Cheaper than a random generator and
+     // more predictable than Pepik Cajzl's tram, which also picks its stop at random.
+-    uint32_t h = 2166136261u;
++    uint32_t h = buza_fnv1a_init;
+     for (const char *p = lfn; p && *p; ++p) {
+-        h = (h ^ static_cast<uint8_t>(*p)) * 16777619u;
++        h = buza_fnv1a_step(h, static_cast<uint8_t>(*p));
+     }
+     return h % 3;
+ }
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index 926c92cb..c0bafc3d 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -23,6 +23,10 @@ private:
+     uint8_t placeholder; ///< which no-thumbnail picture, picked once when the screen opens (buza_nothumb_pick)
+ };
+ 
++/// FNV-1a, shared by the big placeholder pick and the file-list minis (same file -> same object everywhere)
++constexpr uint32_t buza_fnv1a_init = 2166136261u;
++constexpr uint32_t buza_fnv1a_step(uint32_t h, uint8_t c) { return (h ^ c) * 16777619u; }
++
+ /// Which of the 3 no-thumbnail pictures (0 sphere, 1 box, 2 B) a file gets: FNV-1a of its long file name % 3.
+ uint8_t buza_nothumb_pick(const char *lfn);
+ 
+diff --git a/src/gui/res/MINI_used_imgs.txt b/src/gui/res/MINI_used_imgs.txt
+index b1702738..6de5274f 100644
+--- a/src/gui/res/MINI_used_imgs.txt
++++ b/src/gui/res/MINI_used_imgs.txt
+@@ -25,6 +25,9 @@ buza_stop_red_16x16.png
+ buza_nothumb_136x124.png
+ buza_nothumb_box_136x124.png
+ buza_nothumb_b_136x124.png
++buza_nothumb_16x16.png
++buza_nothumb_box_16x16.png
++buza_nothumb_b_16x16.png
+ buza_tune_16x16_disabled.png
+ buza_tune_16x16.png
+ calibrate_64x64_disabled.png
+diff --git a/src/gui/res/png/buza_nothumb_16x16.png b/src/gui/res/png/buza_nothumb_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..da168a8086422fafe1378881105a71711f2461eb
+GIT binary patch
+literal 828
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!tonLS+`Ln`L@PWI1`4V5@r
+ze}C@G??OV8uU${bRa!YKYeht?$9%4TjsY(&X>8Gp3E8r4POP{dOZd9S%#IgZcZl5G
+zvEkprsRF)BSd>k+d3xvm`}%aLe*UDHC(rCHe^)9fZL_-A;(5*eR|ozJ98b?G|LOhw
+zQRB*rRhFXjbLaKP*MCu9*6K?x4L{vjn6~KJt}SaGm&aG;)@*q{d%Apf!4|cE5DD(j
+z*_QUYIp?<Qt9oRav2({wp6Jb+!@k-3Ux`|qDjQ$1@b^XQ<$U~i;u@u;FPvRa@PJuD
+zrfs8P-OZNw(<U#Ej*pqu`#9pH<Ig{ve?8`&EV%z%a%lsXa!Pf(*2x!Q)BGOZG&@wQ
+zE|;{qaL)SwcPi#o*Y8s@)VNpkZ12m>k1yxF(|>Y9<5h_;7x(_Zjd8mUzP&rgkMV6#
+z#7QkV8_SbTvQHkR3pZvpR{#4~5G6MK!>z?~67BAOhfV}?D3v@tshe_ZvZ(6Pt$!@4
+zTQ^oKJu2pwZ}}+gZ~OC6L-SQV$B^c&W@pYg?rx6F-yE9}#Jke)O_qC5gXz_;M^~H6
+zzmvE4lXxQP``U*W9Y2K#w~8KoBoq_x_?&gFN~-qy7gO8fA}40Jt}khbf1CTAueZ0y
+z#L4I8eLoQ^^DE6<CwZ?q=P6vAx5T8x+k1OR&Q!kWm-_>=__NEk)=Dd$JExPEn$K^w
+zg7v}2i03yq_g#q)dV51pbatz<Y1&+eTMbMLC#SSL*uQ_z#^X-}Gy*vi<}6;LU^*e=
+zXjtS#>AhViWG8TV2=YZ{*9WY9mX@x&HU8gb?K@twuV*HkHc$15IBB!p$T#n-smnWs
+zq?HC1N{3D~{&ji8*>^!)w)xg`uO}r60hI+)y#@F8U0_?u{NU!{pOdQMn-@N;Tz9v|
+z-sNJ#fj1La#pm+Jm)`4d?Ee<N=#@o0yN(lULlB$j*}yWp)F}%mC`$yfo$Rvx^?RS|
+zFF(b9EJ3Cp_Q_8adbt0qC;#*3p1bxdhZ*{a1PQ*0S34r6>R2fGGJo-*#{wn+`})4K
+pJ-<~^E4ui);42L!r%m;Yey?YKe7ZVe1p@;EgQu&X%Q~loCIBbnhbsU8
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_nothumb_b_16x16.png b/src/gui/res/png/buza_nothumb_b_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..bafc4f50acdb28e4444282dd9553718152c4a327
+GIT binary patch
+literal 829
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!toSv*}FLn`K^PTZRx9V&6G
+z{`rp>>+2iuT678>;8S_DIy3X<gcnnpbXA2C9ZEC=n^+YOUU=!jVW_Bh<sb74J%f!K
+zHW)16lHhV(;Tqbeu{Pt<7SGvBmNahJD!qH#`da&Qi5kZyRxB&8__}BR_ezEfQk)Co
+z@0a_?+Z!z3dnsB<WcLzV|I+Ve-WlhED~j8Gemd!IXZ0)d=h4DhR~wdI<r05pzH{HE
+z+CBrTr}N|NF55o)J!9Ty;U$b;8voq9e^2lBPT|RAzfVhM*Z;q8Yxn%f>i1J}|NLnD
+z`|hv!nt4+8-wwF^cfWLaOIc>&>YrIV;vSzm#P-vttMQ=>|5Ub_8hjs4dB}g4e)qlV
+z*GtX&-}N)rE`9%dS-Jx2%PmWUtnc*5x(OdFSn9mAs(W=&ca+s}w<QWf^RwUXZG11y
+zaPq?b{}I_e8%>m)=bWmk%~r4Zd`bT5r=QjjYZO$r-CcAmBc9#(z|@5G{BGGP{SFgU
+z8VuPs{cNgwbMo@XxXQi@bsIxt|D-8pFOakAD$+7p_3pnhgRuGp?}JxnSpU8>QRwK#
+zgNM&Lz5MWV{ky>E{f_%f=D4lisB}q(`G?(ZqYVO*-LIGY$S&=je=X18Q$gdIf{An2
+z=FYmdQ1jAt7sKBh>&xEmV|&>=F=yHwJw}J6lQ+nm_?6|pv1IeXSBI?D`W;DnvF_%>
+zi`^RES-xaV+0po_@0gRoZ5H$Ixw?UyrMF)DJe~QcanPpwy=q7NzNX$f*fa0n!OsUX
+z_*E6plrReYR`3<teDXxZ%)gf#>o@+p^>lyqelc0+cp00ft-49piyfKz7F~FrvHqcu
+zLUQ&&6*Y5{ilS#PRQ#-t9$cQba{c<?|DUBIXD*U$<@0*jd~wQz8Ge0L_l|ZsaY+<S
+z{ajJeUXa)~@pkykuipv^Oq{iS3Ro_1#zY;|zvX<fXUT=%Z0d{!kJ1gk$+EPIY@0K6
+zf+(ANM2pwN_vbfMnCCRsPJc7cc#E{;td%Y=o)=BN5yGa)W7fwZ>C{=s((WJ=7-Ta$
+uw5dvcXN%$ci}zy|-i%k6D43b~kMZfz=q}HhJ)#T@3=E#GelF{r5}E*+ub9*T
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_nothumb_box_16x16.png b/src/gui/res/png/buza_nothumb_box_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c2273d6c5dfd259dd8fe022220615c91ffba127b
+GIT binary patch
+literal 703
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!to+B{txLn`K!PV&w136yA?
+zU;J)o@q5!`o{#pO9g`Hyw2Z`5j<~sabn%KMc@~*n>o7IjyeUy#uv?9H*Cs`eQ*Mvc
+zL!90JEQzv`HNL#F`1!o^i-K=;m48-!Z+U<6d+Ya&mYc+Ky^nGn`1aN!qyPJ~mzyun
+zFTSvCy~NF+lN$oA{WE>L@a%W3>)*VpYWLgh-{Gz&b64$K#`{RKTW1d0u_k!W_#_~k
+z%`aZHOlxx4_o5Z%3WWkv95o)i{`<DRtpC{Tx8ui+2eU5SomjMU?HbqVr!A^eZvPCv
+z%^hC8?pwiDv5elZ2P|`hdxSoiK5_EkozAYsbF$GP^1`Ow6^~DK>Mm!#+vdj9Andp>
+zAS>-k$br)tb-qXM)cu(mUTS=1+S=+;$vLaSs^xh0Jvn)Ky^qf}$IOxki+h}01X$x<
+zeEfD;M4a93(<}Gac5dbq4xF{SbK`o{nb{lF^xcj{hIYKr)Jyz(>!?nwl+xTO|J>s%
+zEP`s=)+Yz;<xG@H5POi`lN6Z1@bGiWWPjn(Ci6C4?czOa)q4JUu^Ch`_sKZf%sw>#
+zg-hDEYg|Tdi+kFI6MsbaUR)N!ak#XD*@MCM_Hywnl?Dw5zB{ZGRX924gKWq78|NL$
+zdF6jT&o516x-c{U5reN$+=aW*l~>Qk{9~S_+^*C;nN1)&T7^lgkSj8N;>Wb6@<V?X
+zimZ$N-1L3Uvn!Tv?a9tZq&A)PUSGe<agN<&?me|f*SKE`FOgYdyhKFBNz-HJO0{F`
+zk$$~Ajf_c2Vh^{<T~1kH=ld{LW@^B%6uU2FYkN&Hrn0}cJ$p@7E&Kh6#f<Yag;KqB
+z9$Q-$xkxZA`<N*_`GSgp_J_a9Kh*r^+*x!tYl6G*r3GG2E`QDKMELzDtY_QKz`(%Z
+M>FVdQ&MBb@0A)2l%K!iX
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/screen_filebrowser.cpp b/src/gui/screen_filebrowser.cpp
+index 970f96e6..44dbae6b 100644
+--- a/src/gui/screen_filebrowser.cpp
++++ b/src/gui/screen_filebrowser.cpp
+@@ -54,6 +54,9 @@ void screen_filebrowser_data_t::windowEvent([[maybe_unused]] window_t *sender, G
+         break;
+     case GUI_event_t::LOOP: // If media is removed during preprint, the even won't come
+         checkMissingMedia(GuiMediaEventsHandler::Get());
++#if BUZA_ROT90
++        browser().buza_thumb_step(); // v2: one 16x16 preview per pass, after the rows are on screen
++#endif
+         break;
+     case GUI_event_t::CHILD_CLICK: {
+         WindowFileBrowser::event_conversion_union un;
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index bf2d504d..9b5d377c 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -17,6 +17,13 @@
+ #include "gui_invalidate.hpp"
+ #include "img_resources.hpp"
+ #include <config_store/store_instance.hpp>
++#if BUZA_ROT90
++    #include "buza_file_thumbs.hpp"
++    #include <gcode/gcode_reader_any.hpp>
++    #include <qoi_decoder.hpp>
++    #include <buddy/filename_defs.hpp>
++    #include <cstdio>
++#endif
+ #if _DEBUG
+     #include "bsod.h"
+ #endif
+@@ -64,6 +71,9 @@ bool window_file_list_t::IsPathRoot(const char *path) const {
+ }
+ 
+ void window_file_list_t::Load(WF_Sort_t sort, const char *canonical_at_cursor, const char *top_canonical) {
++#if BUZA_ROT90
++    buza_file_thumbs::clear(); // keys are file names: another directory may have the same ones
++#endif
+     ldv.ChangeDirectory(
+         canonical_path,
+         (sort == WF_SORT_BY_NAME) ? LDV::SortPolicy::BY_NAME : LDV::SortPolicy::BY_CRMOD_DATETIME,
+@@ -160,6 +170,76 @@ window_file_list_t::window_file_list_t(window_t *parent, Rect16 rc, const char *
+     strlcpy(canonical_path, root, filename_defs::path_buffer_size);
+ }
+ 
++#if BUZA_ROT90
++namespace {
++/// File row: the cached real 16x16 thumbnail if it is loaded, else the placeholder mini set as its icon (which the
++/// focus rop turns white on the orange bar). No members: it must fit the WindowMenuItem slot of the item buffer.
++class BuzaFileItem final : public WindowMenuItem {
++public:
++    using WindowMenuItem::WindowMenuItem;
++
++protected:
++    void printIcon(Rect16 icon_rect, ropfn raster_op, Color color_back) const override {
++        if (!buza_file_thumbs::draw(buza_file_thumbs::key_of(GetLabel()), icon_rect, color_back)) {
++            WindowMenuItem::printIcon(icon_rect, raster_op, color_back);
++        }
++    }
++};
++static_assert(sizeof(BuzaFileItem) == sizeof(WindowMenuItem));
++
++constexpr const img::Resource *buza_minis[] = { &img::buza_nothumb_16x16, &img::buza_nothumb_box_16x16, &img::buza_nothumb_b_16x16 };
++} // namespace
++
++bool window_file_list_t::buza_thumb_step() {
++    if (IsInvalid()) {
++        return false; // rows first (with placeholders), files afterwards
++    }
++    for (int i = 0, e = ldv.VisibleFilesCount(); i < e; ++i) {
++        const auto [name, type] = ldv.display_name_at(i);
++        if (!name || type != LDV::EntryType::FILE) {
++            continue;
++        }
++        const uint32_t key = buza_file_thumbs::key_of(name);
++        if (buza_file_thumbs::touch(key)) {
++            continue; // loaded, or known to have none
++        }
++
++        std::array<char, filename_defs::path_buffer_size> path;
++        snprintf(path.data(), path.size(), "%s/%s", canonical_path, ldv.canonical_name_at(i).first);
++        uint8_t *buf = buza_file_thumbs::begin_store(key);
++        size_t len = 0;
++        {
++            AnyGcodeFormatReader gcode { path.data() };
++            AbstractByteReader *reader = gcode.is_open() ? gcode->stream_thumbnail_start(16, 16, IGcodeReader::ImgType::QOI) : nullptr;
++            while (reader && len <= buza_file_thumbs::max_qoi_bytes) {
++                std::byte chunk[64];
++                const auto got = reader->read(chunk);
++                if (got.empty()) {
++                    break;
++                }
++                if (len + got.size() > buza_file_thumbs::max_qoi_bytes) {
++                    len = buza_file_thumbs::max_qoi_bytes + 1; // too big for the cache: keep the placeholder
++                    break;
++                }
++                memcpy(buf + len, got.data(), got.size());
++                len += got.size();
++            }
++        }
++        // trust only a QOI that says 16x16 (and fits)
++        std::span<const std::byte, qoi::Decoder::HEADER_SIZE> hdr { reinterpret_cast<const std::byte *>(buf), qoi::Decoder::HEADER_SIZE };
++        const bool ok = len > qoi::Decoder::HEADER_SIZE && len <= buza_file_thumbs::max_qoi_bytes
++            && qoi::Decoder::get_image_width(hdr) == 16 && qoi::Decoder::get_image_height(hdr) == 16;
++        buza_file_thumbs::commit(key, ok ? len : 0);
++
++        if (IWindowMenuItem *item = ok ? item_at(scroll_offset() + i) : nullptr) {
++            item->InValidateIcon();
++        }
++        return true;
++    }
++    return false;
++}
++#endif
++
+ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+     debug_assert(index_to_slot(index));
+ 
+@@ -171,10 +251,15 @@ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+     } else {
+         // This is ok - file list keeps the address of the item same & valid while the item is in the window
+         const auto label = string_view_utf8::MakeRAM(entry.first);
+-        const auto icon = (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr;
+ #if BUZA_ROT90
+-        variant.emplace<WindowMenuItem>(label, icon).buza_wide_label = true;
++        if (entry.second == LDV::EntryType::FILE) {
++            // placeholder mini = the same pick as the big placeholder (FNV-1a of the long name % 3)
++            variant.emplace<BuzaFileItem>(label, buza_minis[buza_file_thumbs::key_of(entry.first) % 3]);
++        } else {
++            variant.emplace<WindowMenuItem>(label, (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr).buza_wide_label = true;
++        }
+ #else
++        const auto icon = (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr;
+         variant.emplace<WindowMenuItem>(label, icon);
+ #endif
+     }
+diff --git a/src/gui/window_file_list.hpp b/src/gui/window_file_list.hpp
+index 44dd71ee..ffae6615 100644
+--- a/src/gui/window_file_list.hpp
++++ b/src/gui/window_file_list.hpp
+@@ -76,6 +76,12 @@ public:
+     /// @return the mount point this list is rooted at, e.g. "/usb"
+     const char *get_root() const { return root; }
+ 
++#if BUZA_ROT90
++    /// GUI v2 file previews: load the 16x16 QOI of ONE visible file that is not cached yet and redraw its icon.
++    /// Call once per GUI loop pass. @return true if a file was read (more may follow)
++    bool buza_thumb_step();
++#endif
++
+ protected:
+     void setup_item(ItemVariant &variant, int index) final;
+ 
+-- 
+2.56.0
+

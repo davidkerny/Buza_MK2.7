@@ -1,0 +1,469 @@
+From b50ec1548327d190018ac9300079931c3a656a73 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 14:12:46 +0100
+Subject: [PATCH 40/68] rot90 GUI v2: 16x16 button glyphs for the printing
+ screen text buttons
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+New generator utils/buza_make_button_icons.py draws the mockup's mk16() shapes (tune sliders, pause bars,
+resume triangle, stop square, home, again arrow, ready check, split-plug disconnect) 4x supersampled and
+LANCZOS-shrunk. Colours are baked in (white, #8A8A8A _disabled, #FF8A70 _red for Stop/Disconnect): the
+ropfn shadow only halves to #7F7F7F and the images live in xflash, so variants cost 0 B of MCU flash.
+Listed in MINI_used_imgs.txt so qoi_packer emits img::buza_*.
+
+Pepík Cajzl wanted them hand-pixelled in Prague; by the time he finished the pause icon the print was done.
+---
+ src/gui/res/MINI_used_imgs.txt                |  18 ++++
+ src/gui/res/png/buza_again_16x16.png          | Bin 0 -> 400 bytes
+ src/gui/res/png/buza_again_16x16_disabled.png | Bin 0 -> 430 bytes
+ src/gui/res/png/buza_disconnect_16x16.png     | Bin 0 -> 335 bytes
+ .../png/buza_disconnect_16x16_disabled.png    | Bin 0 -> 346 bytes
+ src/gui/res/png/buza_disconnect_red_16x16.png | Bin 0 -> 348 bytes
+ src/gui/res/png/buza_home_16x16.png           | Bin 0 -> 342 bytes
+ src/gui/res/png/buza_home_16x16_disabled.png  | Bin 0 -> 375 bytes
+ src/gui/res/png/buza_pause_16x16.png          | Bin 0 -> 223 bytes
+ src/gui/res/png/buza_pause_16x16_disabled.png | Bin 0 -> 224 bytes
+ src/gui/res/png/buza_ready_16x16.png          | Bin 0 -> 310 bytes
+ src/gui/res/png/buza_ready_16x16_disabled.png | Bin 0 -> 355 bytes
+ src/gui/res/png/buza_resume_16x16.png         | Bin 0 -> 301 bytes
+ .../res/png/buza_resume_16x16_disabled.png    | Bin 0 -> 310 bytes
+ src/gui/res/png/buza_stop_16x16.png           | Bin 0 -> 243 bytes
+ src/gui/res/png/buza_stop_16x16_disabled.png  | Bin 0 -> 251 bytes
+ src/gui/res/png/buza_stop_red_16x16.png       | Bin 0 -> 248 bytes
+ src/gui/res/png/buza_tune_16x16.png           | Bin 0 -> 429 bytes
+ src/gui/res/png/buza_tune_16x16_disabled.png  | Bin 0 -> 419 bytes
+ utils/buza_make_button_icons.py               |  81 ++++++++++++++++++
+ 20 files changed, 99 insertions(+)
+ create mode 100644 src/gui/res/png/buza_again_16x16.png
+ create mode 100644 src/gui/res/png/buza_again_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_disconnect_16x16.png
+ create mode 100644 src/gui/res/png/buza_disconnect_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_disconnect_red_16x16.png
+ create mode 100644 src/gui/res/png/buza_home_16x16.png
+ create mode 100644 src/gui/res/png/buza_home_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_pause_16x16.png
+ create mode 100644 src/gui/res/png/buza_pause_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_ready_16x16.png
+ create mode 100644 src/gui/res/png/buza_ready_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_resume_16x16.png
+ create mode 100644 src/gui/res/png/buza_resume_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_stop_16x16.png
+ create mode 100644 src/gui/res/png/buza_stop_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_stop_red_16x16.png
+ create mode 100644 src/gui/res/png/buza_tune_16x16.png
+ create mode 100644 src/gui/res/png/buza_tune_16x16_disabled.png
+ create mode 100644 utils/buza_make_button_icons.py
+
+diff --git a/src/gui/res/MINI_used_imgs.txt b/src/gui/res/MINI_used_imgs.txt
+index b7c18e0a..f0281f2d 100644
+--- a/src/gui/res/MINI_used_imgs.txt
++++ b/src/gui/res/MINI_used_imgs.txt
+@@ -4,6 +4,24 @@ arrow_right_10x16.png
+ arrow_up_12x12.png
+ arrow_up_orange_12x12.png
+ backspace_44x33.png
++buza_again_16x16_disabled.png
++buza_again_16x16.png
++buza_disconnect_16x16_disabled.png
++buza_disconnect_16x16.png
++buza_disconnect_red_16x16.png
++buza_home_16x16_disabled.png
++buza_home_16x16.png
++buza_pause_16x16_disabled.png
++buza_pause_16x16.png
++buza_ready_16x16_disabled.png
++buza_ready_16x16.png
++buza_resume_16x16_disabled.png
++buza_resume_16x16.png
++buza_stop_16x16_disabled.png
++buza_stop_16x16.png
++buza_stop_red_16x16.png
++buza_tune_16x16_disabled.png
++buza_tune_16x16.png
+ calibrate_64x64_disabled.png
+ calibrate_64x64_focused.png
+ calibrate_64x64.png
+diff --git a/src/gui/res/png/buza_again_16x16.png b/src/gui/res/png/buza_again_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..8dafd24a2bd3ce27b64c12c6f7e25b860113555a
+GIT binary patch
+literal 400
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7!#!ObLn>~SPTs5M5-8Go
+z{qMq*070$Z1yfeIDhBrW`D@rVhJWBvy633W?6N#CbD4B!3yWfx;z#3m%V(56da}cB
+zQ_=T*<?l<so!=$7U{<i#Djv^Ms;QHnsccoP^?s$!WN4)P!`VUk)A|P9+pG&rEN{#{
+zz*)d=!z_M4@$Y9QA8R}Rd^zU6pZ{xq-Q)^oX}V)kdO*B@VGX1A0l5p_C(0Uq93-dm
+ze&Ac9zB#f?d%c6SMX~7PL<z|PzL0mJ2Ns;<PGFN@R9nm~swH5+W3!_vbbGK$=n)Rx
+z)ji*A5`M3B6Q4OTn%PnQRPVYa+1<%U8B-@kc)q$B?sZ{u$&>!ulhRacX9(QCHNhl*
+zQT!wY4()Z1E$=WyADFWBB8%SM*0d>$D>RtI8g^$~kA0x|Nju@Wy(ar4&II`ipN^;l
+zNkXf2eoBANIJ9`4tKv%Km)q2y@i$H?y}EW&SNuPQiH$bTSC&2PXJBAp@O1TaS?83{
+F1OQ=&q|^Wa
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_again_16x16_disabled.png b/src/gui/res/png/buza_again_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..77e72cb1d268979dd68c984a295aabcc41c72ae4
+GIT binary patch
+literal 430
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7OFdm2Ln?0NUbfE`brfO!
+za6iv%S%8T|^wy0*8#iy*C=jT<@v>Uef4kQE4;qy?%$x+a7?d?BWQgnNtU0Q%QGmB;
+zLDNQ#ecQ8(-PHQc3uf-NE<R`b{fv*XRPPxH*<UPMG75O!8y*Z0dv#Ie7~}h+NuN07
+zk}V(X3|h&?e{%g}F24l1*FR>w-yLySeM>BBo2t#hR?XDqLiLMZFrHhSyL^c~Z$*#$
+zjuzt`lf|BG{x6fa`2D407Mso|Nr!)26LjH`l-LK!*%rN1^=i$hTCQe%-&M)H?-57Y
+z<7h6Y%dWTVWOy%TY556#Q2cz}YvLuRpMk%A8$XT{>E|kp|9<UJd0%SB?%F*o8*7)C
+zFFTXD`GZpT_Dko=INC#Ek9-s`H9e^EdG88~hUq&xn|Df!f0W9f{QvtxyVm#}J<ly#
+z+HZ7CTH3%SbMDT&0^^_7bB=KBOZGnyT`~1`#r~juk99>R`QAD3ufnjMw`S#%?_W2Y
+mx(3DkZ!|aV+q9nXKSMTWqKIn$=NbkE1_n=8KbLh*2~7aih{Bct
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_disconnect_16x16.png b/src/gui/res/png/buza_disconnect_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..04bcc83bfe9927a44575c6a542c8a5edc106e91c
+GIT binary patch
+literal 335
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7#XMacLn>}9y=?Ez>?pwc
+z;r`!F4Hh1aq@`0iniga%Rmhm_|Frz0aKw#UHzHi3HwJi1yDBFMOx`?mvg(oU2ZuJ?
+zIdl8w_j_+sLPIknB&8U4J`43-X>K;d_4j(-O)6bC$_v_x*33KR->lV{_{Kcq;H3!L
+z-Zefm&RqAbdBl1C#-U_`Z1oxZJYHuWnrQSd`q9Q4lVHANPO`B<rOErW&`{k6iA{;u
+zBV4$*Tg-TnxP6)d$MxXi?T@GNO;fh-sTG;zR{5fqfBWkb8{19quzvk*5yG-sMnCn1
+z?V+rs0QtQ;*2)L*Eq)lD5LY<W)aGeega4uC$IIHMsDJ7DvF?8<|L=*jB@bsL1@H&4
+qzuqy2W0q0xKVu)w$&a=_GB;i6qn{ESDb2vZz~JfX=d#Wzp$Pzo>yWPi
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_disconnect_16x16_disabled.png b/src/gui/res/png/buza_disconnect_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5e12250b92dd5f2b21fbd13e4e05bf6435be39c
+GIT binary patch
+literal 346
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s76+K-XLn>~~y}Z|pIZ%N0
+zf&T2?6)b-ok9cu!6l8Jb4h*<*$^5kQ4*{`lQ5lJXuR{c_rB&UID5!0mIra3SkLd{#
+z@6PNjem>{!N)stw<uy$YH5}5m@Yb*B&oSuxl`kD4wBGH`5y?+MwqMV)9X|3~FgoH$
+z&B}RIs{U#-wI)>@W|rI7_j|^gc?oeBPa8H~mZ%gsn!e_dP_*Myne4`si+&dNdFD)K
+zncaK3c*R4GYSq7K8)5=pw7y!oL;B+>6EUUx{T3Wv%{o8!wcKh=zj2W3mf^45m{rF@
+zB&{kx*d7T|3J^bAu~s^SZ_&f*gn0$Q0U7Pf!?+8$fA2VOx7<ExT2FXy@yE5ZZ}i@Y
+z;8gZ^`I*P>S0FlL`~Ejh7Z)_Y{-3uv#eUxw{>J@o!XL^t-!m{UFnGH9xvX<aXaWG7
+CAeYJj
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_disconnect_red_16x16.png b/src/gui/res/png/buza_disconnect_red_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..22505a1d2e65b57523d049821833560eb194e7ee
+GIT binary patch
+literal 348
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7l|5Y?Ln>~~y?k1aB~XCv
+z!TRc13X^xZ9O-Jk;i1yfIzd2ZZ_o1&0&<5AO=IQm-Z)Qm<7P!YK_kP<W><?YCB|s2
+z4Dq{K|LV&B^6)UZH?NZ=Pt`TV)N9wT_?~Of@+@CErPEw#-2(~Nwex<ZHyeG-J7Sh*
+z5W0H#JkgUXi$jHE?>v<A-qCw<7Uwh3eAc!?5#{fTe)O=;Ni<zCC&AF5(&WCjLDSY*
+z3BrYyLd-XgruptKJQFH%&*^K(ou?J4JeMcFcYDLSG)}H2-s$bB;x)-~;fB9TW3rBf
+zSju%h*xh{7Wr6yZM_ZRK*d)t)pZRmg>8?Ye6<N%TdCA<%cl><kerobZsls*pO1Y&c
+zO0P*2>D0LY_MqZ9=F2}%>xJ;j6@0v(JLS#s>E9SXhr8u5D}S_SU|?YIboFyt=akR{
+E0L6%yA^-pY
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_home_16x16.png b/src/gui/res/png/buza_home_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..aa89ffa04b2697031dc366665fcf2ef87f035b08
+GIT binary patch
+literal 342
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7Wj$RSLn?0dPPX-GapY;6
+z|1(l#OMrE@f5OHGnrqhRwB{Zau3$f(kevHkQ^(~4N0;`x2Tea}*SB&WDGcLjndy1Y
+z+}>xB%0?%l2j_TtYy;vP_1x~Ue(R0d?cupr%(`6Vu2+=TtXXTf{h0QqVdWC`+S3}D
+ziZ7Rlt4vaFv@!p*oV8%4X++gb<(sJ-?;|rz6*Xr+)R@5jcbegi^U17{mog`x<qW+0
+zY-)_xtrOp-mLE{uuwi=+-=bsscFgM<wti!u=e%s`R+H&pu7#98*pqXSdxNNv>I0@5
+z#<pg^6P_<C%;N1^ICEq9gQM@(_vV|_WF9wW>)Jd0!RbWzx-;cW+jx04$TeJj^KSMR
+yrW%Ip*W?e>ez0XUk2Cx5V)c}N5zp&Sil5%K>Z4NnS}O(y1_n=8KbLh*2~7a$v6id=
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_home_16x16_disabled.png b/src/gui/res/png/buza_home_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b32460588e6d9ba7be13c31795f7ff52b29a4b2a
+GIT binary patch
+literal 375
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7?L1u^Ln?0dUf%B&6DYv;
+z;r?G`?H!E1>2vKSB*h;za`i}k$=u<ua3gPe+4PXimXffp9O*6I!k_q}I+V0_RbNkA
+z*K<Ag!=ZxnGxPW5pPM-|n5W&@dmq#1i0K((tW&*DgibL3sCwdSHLKQ{4}!;kG&3&i
+zcG<;LI)UBdaQYX6gXfec?uk4YJi&j1V3MlcgY-FhbCTj&Ua3CO`k<C&)b-b5!?GTp
+z;2QrYY7=j--Zobv(O&4xZK*ep%9W;1G>jHBJIq*@xHj}(`}!T8PZlNb^scsWS>N~A
+ze-Ynhksl4eLmt!#+4bvb9u7>jP1X9qJpa(P!}i_v_7<gc8zR%y-W7<xe$97nOYAGZ
+zFtJnR>xIIWnSaWf(DlOU_P(nk5$*fEOe>W?bS&N>|HuD^s^8^;*p~XZ<vQDcY<p7r
+g@8~tA`p-NotploR*S!*AU|?YIboFyt=akR{0G<V=p8x;=
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_pause_16x16.png b/src/gui/res/png/buza_pause_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ddf7d89523095cf6ef3bdd3b7330492015b662f
+GIT binary patch
+literal 223
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7mU+53hE&{oJ9#57lOd1m
+zd}bjgsj6oQ3|wvrf^8{`Tw)8BFKT#X*IR5fUFJzuUGmG9uWwIGp6oJ#QBq~W?}MH-
+zUI(~txLg+Jn>1m{o_DHuRqm?JopY08zUM3T6JHr}_FgtDk$-$tc%I#&26yIkJB|$k
+zv!p5v52pNOer0dCI{U#<De*k94LJ{L9o`juohx0yxlhWRK{`hH0AB=i`U6qDji<61
+cCx2n%zLCNx9$-3^fq{X+)78&qol`;+0MQszDF6Tf
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_pause_16x16_disabled.png b/src/gui/res/png/buza_pause_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c31cbd16f52d88fa3533d0a5327ba1b47893f828
+GIT binary patch
+literal 224
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7mV3H5hE&{oJ82^?lOd1m
+ze0~*{>lci9S(P_%B&YP=Zhhv(CBPdT5HR6_g}QT%`-`8xi<Ym?x9)2ZFc4CBxtH;g
+zxZmO3LK~Q_T{Ah@-cXa*s9nI!w`|w(^tc0jH!_y)U1@i$TTt#+64N`;IX~SSEMk2>
+zE^40tmH$J1QrMaYN2SEG{0?kt;%D4>D6(Adz{wvrdS(w+rnAR1h*?N2KEBwT$-(}U
+do?bm;vWvl$oz4rH85kHCJYD@<);T3K0RR{bRRRD2
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_ready_16x16.png b/src/gui/res/png/buza_ready_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8eb9b8b5524ab920e48248414ac1ade59f48722
+GIT binary patch
+literal 310
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7{(8DNhE&{II@wpx#ZjPP
+z|Mg^-mLmziF%1zr7{6~QWVE)<mJUy_KQ6$zdBPdX8<7*wqzC&hJuB>{I`>uh`hCB=
+z!<TPrC~07LDqj$(;?TOi;buJZl!o#~%>uqPi~l_<$qICTbwuAXbM7v=3W@K9P3uE`
+zZF>5C>4oc@a@Xr6HC{#SO8=pAaB{}d6|AKK&%@@fl4jIxxAXhZy=(g9D@OX0E-&6C
+z`;Gal<(u`d0&lQyJt~#yUYl{srl%_;{Z;1WYv~PE&4DTAj-h&o({J$2P0O%65&dFz
+z<;>d*JJ<VuwR>P)`nBEM>3U9br};jnH_ZMAs_*T~KW&&kH~M*;!~^D9V};Yp4`f|s
+QU|?YIboFyt=akR{0JB_(hyVZp
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_ready_16x16_disabled.png b/src/gui/res/png/buza_ready_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e94d4f64441c370320a603f315949c56f6db692
+GIT binary patch
+literal 355
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7wLD!MLn>}9z3i*q5-7s{
+z;r<=TFp-U$K5|Zwig!5mX6n+py*eq0x~C_;iB!<!zSd=WYQiIC4f%$tlRlogG3Vmt
+z3eCsY)>ivJ|6laZa(lqqu+j}&8BV|0ElQm(F!3+=7~UlEAn{J3<ld$B8qW581}(gI
+zmTy~fi2p%Q#6365N3ShT3!5ZwpDYr1TrEwhtVeW85Z{Cglj|P_)E&2(rc@^Ty~VA|
+zS<rfiL;Q`md>=%%G5u+Yv^l<a;)K?@mOT$dnkx=V@G1Xf6}4%3kS;CES0LIcY;n-y
+z+v4ZGI*Y_oQ{V2b<@pwM<n#_s_YG~aC9aY2ZOX2(mn|oSJ(3G^-udrtNoQ4;W6;6W
+z6?2mnt)|wRC;s$2)AWIJvc%Ec6?Omi-RFq%<El7o`>H?T2gCJQ?jP1Jao@?nz`)??
+L>gTe~DWM4fe2tof
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_resume_16x16.png b/src/gui/res/png/buza_resume_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..3179fe9a81406ccb7a3856a3b33d08daf05fef64
+GIT binary patch
+literal 301
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7zIeJghE&|@oqRBt$xy&`
+zf4So+O-4SCC44GNVw5L}tx)(LGC^)a5OZvS+agAd2Ilr93<rJ}B`_&J=KVLxH17Pr
+z^^)hy8KyYuuADf<w<_f1_r*)ZJujXpUFopl#?&oSzN97v1|5Hz&&a_cR(-%cJ*UCk
+zT0CI)-_)f{wGY@W3XjT2MC~j3|4+N2)8+R2hMCG`UMy1G?%`*dB&LR4ut<7*>lWkt
+z1Iz)TTFwRYDyEt2^I5*2>BYMwZXfUH4$uF^4>V;nXFHULu4%Y#X8(lco0|>8{JfOX
+zSB-NV&Y#FmC_3M2*~s{Tu_XBLmbDi?&G|pCWRLm%c#(IZ5AHTyy2HT0z~JfX=d#Wz
+Gp$Py0(SC6N
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_resume_16x16_disabled.png b/src/gui/res/png/buza_resume_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..6188b54321e6bde30aaa0dbb75119f7c80eae1dc
+GIT binary patch
+literal 310
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7{(8DNhE&|@y=?2n;wZrS
+zAis`9`7rBurZ@+lJq_U>SlAYIuH1N1rRkC6o+h1)eM&Q`IgA(2ooBkTF|DL**#e1W
+z-Bs_eu70;DQ|iA<D_^v5Am2a!f-aG>S7REK_ElFL4sKAr5?LGMc!*!`W1sPs-B)-R
+zyH2zy?|H!3ZK2(sbxJTb)TCs`G4*rC$*(mV_Jtke@V0T6J9bmWLB4duvVf0`+;0}o
+zVZKm(`F^Kr-|x3qjA!lkIT>EDX_oOJv$VH+D~@=Yg#WBbUgLV@`i`To6Py<_%ucxT
+zKyTC8d+t(JHdFR;EMMRBm;d#;?vO`na#yUBJ$9GrL|-(2XMC+J%XR-$Da()l?;QNh
+Qz`(%Z>FVdQ&MBb@0FDlatN;K2
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_stop_16x16.png b/src/gui/res/png/buza_stop_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa9b7b1bc108bfaaa86ff8318d11e4caa467000d
+GIT binary patch
+literal 243
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7c6quuhE&`-JK39y$xy&0
+zK7G;g4{CaU8p?|vrhW<Oic6L#&@h+fR6H^>GE%@}*UMM&M^z>+WM<0cs94^f%JS@7
+zWQXeq#v8xxYR%-WV7$KGH%Oh+)7|&@(d48PRrji=-K$<Rmr<fIc$Gq$Dqq|qt?ace
+zKNtK?;b<+^a_UVG{MVh(*Ac?SnebLyN}5^LwqmZZ%C_C>S7fL7?Q_2sQ_?6=z-)Hl
+wUHg>z2X4M!EV_T<()lZ|3GtdPi~PV??v<lBuUf>Ffq{X+)78&qol`;+0KAJ{(f|Me
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_stop_16x16_disabled.png b/src/gui/res/png/buza_stop_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc5fc654d3030fce8cd2d9406e0397431180ff1f
+GIT binary patch
+literal 251
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s74tcsbhE&`-JK2|u$&jaY
+zzu#*a=RF<V^#`nXUWr}5aQg?ft~h5lozlq;8l`h~eR52&Qmj1rdUdy9(u2mn!juO~
+z+Y^NNJcK3-`V_L69SGVN+j^6c|G|>~O+9lPbPHyB>|x+@cyZ=jc4FnJzO521IqB*F
+zJVuY!TxfGr*H;P9cqg^xbrx^kp?cF3yrnyz9l2-maq<GsuIk$kyJMer{o&aBEU&8A
+zk>^o^u>pHn{F)l}Z@<c#Jk=g(T>LX5OWW{~+tnuXqgM=`{&GF2%fP_E;OXk;vd$@?
+F2>`luXypI^
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_stop_red_16x16.png b/src/gui/res/png/buza_stop_red_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc6db774b2f86564ae8e4ee608860f89ab520fef
+GIT binary patch
+literal 248
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7_ItWGhE&`-JK2|u$&jaY
+zf5|Hu=RF<V^#@+>D0_J+`-SeF&PCTJFnZrr5%8KTA8w~%qFbq7>8m>bn}vzP0(r@b
+zXo0(}44&6BT&B-y<lS&(Z^#tZ3Z``H?x-@RZ3jx1d|<L*GTbrm`l?Tt<g!->Z=AdS
+zz=h1t&4;A9=1Yk-9x9yqAa;e|pO*hhCxky0<qAccci!jmopq;*DS7uxVN=^vW#!wa
+zcUvhi#WYxMkdk=HUa(=m^3nV`JrSMlXGET}%3m@xFyVSIqnUw$fx*+&&t;ucLK6U#
+C?PA0L
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_tune_16x16.png b/src/gui/res/png/buza_tune_16x16.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f39815b8278ec90d5f4d541c466c8558a6ba3f7
+GIT binary patch
+literal 429
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7OFUg1Ln?0dPTrdp>L}8>
+z-*~5C+yoV~Wdh!pGjf`uG?r`<kUubAtF=FIVZUGv+r~hh){Y4x-zNE4H&0b;-T8ga
+zd8OAU)C39>X4qz5J9BUIw|jF>SuSRDe#5%JzW++nefD`wv3fiQVjp<w`5)RHUcp=H
+z=z8~i$(oe?>+1Nw8A!Z}+u;2w{yoF~#z>oZmV1oX8!F%Qen>lL<@JLlf~Bv)`oLEK
+z_lfgb?N`R<r<+JNXnru|5B-#P&i{}t)2^^1CdFJbOt%l5pR<?Aj^Xuzt1iD8Hgx@n
+zoV(iFbwmHbfaR|oS!AxvtXi$=s^55a$$Q=nBGr?&GH&nIbKa19rMJRx{VF^Cz^@<c
+zT>nn}Z1;LGTTI{ds7cwX#%gQRODh@oxWB!!{b~OFD_dPYXkOH9H-B}h-)d_`B~Q)C
+z|JxemI}_rn4!GQ6jb6LAAc*T_!5X6k)*S)gY&Xc<a|khOxqhH`%BvZ3Wgn;&#8?%n
+lr`Gapc_;t&PyA#4$2%0a)a_e)k%57M!PC{xWt~$(69CGC!Dave
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_tune_16x16_disabled.png b/src/gui/res/png/buza_tune_16x16_disabled.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..2bb6861e0b87045da945e119072066fb2b3a7885
+GIT binary patch
+literal 419
+zcmeAS@N?(olHy`uVBq!ia0y~yU=RRd4mJh`2Kmqb6B!s7vpiiKLn>~yUf!E68YsZ}
+z;r`zIWS%DZsjeG@a!t$@iE*veQK@f`S9rqjDabvW{TtibtpZ0Mbx!TQRwj0>jBR&9
+z;-`D-&Q=yg^62T5mpwZ(^QLj}=@P5bGr<>+&r2wjS#fM%bGwG;i$ZSxNq1PwcOSee
+z#XRq!sGs^nqk9ib-zC}|n(GulJMZ5Ejj8@gZQP!75|wu>{?WCpws6e@2J=GA1BxHr
+z50<}Oe|@5w?X?fKF1kO8AGIHpTX4ngjN*H#ZyS5#J8cghf3ay^-ut8#zE3^h+_${{
+zFgj_s;=G4RkBnnh2iAyRcm5={dgJanqUKVuzkY1XzH-;|l1y}k%%i79Yx_zxJ8M^2
+zOxJQ&e)coX$oZJnwN!R_t$hz_H#gdUFk<O`rlTA?Pw%S!j{fyOTYdldJldlu8MNR?
+z`L?~>?PrzVn!m1PQ=j$THLNzZ^5QN7@jVBou6b2tRlQ@@ML((gZZ%u8qiX*3-`@4z
+c{(ijH**M>9&MiwA7#J8lUHx3vIVCg!0P!BdzyJUM
+
+literal 0
+HcmV?d00001
+
+diff --git a/utils/buza_make_button_icons.py b/utils/buza_make_button_icons.py
+new file mode 100644
+index 00000000..209b1dc7
+--- /dev/null
++++ b/utils/buza_make_button_icons.py
+@@ -0,0 +1,81 @@
++#!/usr/bin/env python3
++"""BUZA_ROT90 landscape GUI v2: 16x16 glyphs for the text buttons of the printing screen.
++
++Shapes = mk16() of the owner-approved mockup (out/docs/mockups/render_mockups_v2.py), drawn 4x supersampled
++on a 64x64 canvas and shrunk with LANCZOS -> anti-aliased glyph in the alpha channel.
++The FW cannot tint a QOI at draw time (ropfn only knows swap_bw and a 50 % shadow, #7F7F7F != #8A8A8A), and every
++icon lives in the external flash anyway (0 B of MCU flash per image), so the colours are baked in:
++  buza_<name>_16x16           white glyph (normal + focused; mixed over the grey or orange button by alpha)
++  buza_<name>_16x16_disabled  #8A8A8A glyph (shadowed button)
++  buza_<name>_red_16x16       #FF8A70 glyph (Stop / Disconnect on a not focused button)
++Re-run after a shape change; output is deterministic. Pepík Cajzl draws icons the Prague way: 16x16 by hand,
++one pixel per day, and still calls the jaggies 'character'.
++Run: .venv312/bin/python utils/buza_make_button_icons.py
++"""
++from pathlib import Path
++
++from PIL import Image, ImageDraw
++
++ROOT = Path(__file__).resolve().parent.parent
++PNG = ROOT / 'src/gui/res/png'
++S = 64  # 4x supersampling of 16 px
++
++WHITE = (255, 255, 255)
++DISABLED = (0x8A, 0x8A, 0x8A)
++STOP_RED = (0xFF, 0x8A, 0x70)
++
++
++def glyph(kind):
++    im = Image.new('L', (S, S), 0)
++    d = ImageDraw.Draw(im)
++    if kind == 'pause':  # two bars
++        d.rounded_rectangle((14, 8, 26, 56), 4, 255)
++        d.rounded_rectangle((38, 8, 50, 56), 4, 255)
++    elif kind == 'stop':  # rounded square
++        d.rounded_rectangle((10, 10, 54, 54), 7, 255)
++    elif kind == 'resume':  # triangle
++        d.polygon([(16, 6), (56, 32), (16, 58)], 255)
++    elif kind == 'tune':  # three sliders
++        for k, x in enumerate((12, 32, 52)):
++            d.rounded_rectangle((x - 3, 6, x + 3, 58), 3, 255)
++            y = (40, 18, 34)[k]
++            d.ellipse((x - 9, y - 9, x + 9, y + 9), 255)
++    elif kind == 'home':  # house with a door
++        d.polygon([(32, 6), (60, 32), (52, 32), (52, 58), (12, 58), (12, 32), (4, 32)], 255)
++        d.rectangle((26, 40, 38, 58), 0)
++    elif kind == 'again':  # circular arrow
++        d.arc((8, 8, 56, 56), 40, 330, 255, 9)
++        d.polygon([(46, 2), (60, 22), (38, 24)], 255)
++    elif kind == 'ready':  # check mark
++        d.line([(8, 34), (26, 52), (58, 14)], 255, 10, joint='curve')
++    elif kind == 'disconnect':  # split plug: two halves apart + a slash
++        d.rounded_rectangle((4, 24, 24, 40), 3, 255)
++        d.rectangle((24, 29, 30, 35), 255)
++        d.rounded_rectangle((40, 24, 60, 40), 3, 255)
++        d.rectangle((34, 29, 40, 35), 255)
++        d.line([(28, 12), (36, 52)], 255, 4)
++    else:
++        raise ValueError(kind)
++    return im.resize((16, 16), Image.LANCZOS)
++
++
++def save(alpha, rgb, name):
++    out = Image.new('RGBA', (16, 16), rgb + (0,))
++    out.putalpha(alpha)
++    out.save(PNG / f'{name}.png', optimize=True)
++    return f'{name}.png'
++
++
++def main():
++    names = []
++    for kind in ('tune', 'pause', 'resume', 'stop', 'home', 'again', 'ready', 'disconnect'):
++        a = glyph(kind)
++        names.append(save(a, WHITE, f'buza_{kind}_16x16'))
++        names.append(save(a, DISABLED, f'buza_{kind}_16x16_disabled'))
++        if kind in ('stop', 'disconnect'):
++            names.append(save(a, STOP_RED, f'buza_{kind}_red_16x16'))
++    print('\n'.join(names))
++
++
++if __name__ == '__main__':
++    main()
+-- 
+2.56.0
+

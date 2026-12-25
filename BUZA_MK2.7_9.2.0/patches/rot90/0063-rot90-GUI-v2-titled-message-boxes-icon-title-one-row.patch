@@ -1,0 +1,66 @@
+From 92daf2c0144438233355790b991470851950942c Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 22:51:12 +0100
+Subject: [PATCH 63/68] rot90 GUI v2: titled message boxes - icon + title one
+ row lower and one char in, body follows [+48 B]
+
+---
+ src/guiapi/src/window_msgbox.cpp | 26 ++++++++++++++++++++++----
+ 1 file changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/src/guiapi/src/window_msgbox.cpp b/src/guiapi/src/window_msgbox.cpp
+index a1c417cf..1e03acab 100644
+--- a/src/guiapi/src/window_msgbox.cpp
++++ b/src/guiapi/src/window_msgbox.cpp
+@@ -106,19 +106,34 @@ void MsgBoxTitled::set_title_alignment(Align_t alignment) {
+     title.SetAlignment(alignment);
+ }
+ 
++#if BUZA_ROT90
++// Owner: title (icon + 'Warning') one row lower and one char in, same left edge as the body text
++static Rect16 buza_title_shift(Rect16 r, Font body_font) {
++    const font_t *f = resource_font(body_font);
++    return Rect16(r.Left() + f->w, r.Top() + f->h, r.Width() - f->w, r.Height());
++}
++#endif
++
+ Rect16 MsgBoxTitled::getTitleRect() {
++#if BUZA_ROT90
++    // Pepík Cajzl starts his letters at the very edge of the paper too
++    const auto shared_top = GetRect().Top() + 1 + resource_font(text.get_font())->h;
++    const auto chr = resource_font(text.get_font())->w;
++#else
+     const auto shared_top = GetRect().Top() + 1; /* Visual delimeter */
++    constexpr int chr = 0;
++#endif
+     const auto shared_height = Rect16::Height_t(height(TitleFont));
+     if (icon.IsIconValid()) {
+-        return Rect16(Rect16::Left_t(MsgBoxTitled::TextPadding.left + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter),
++        return Rect16(Rect16::Left_t(chr + MsgBoxTitled::TextPadding.left + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter),
+             shared_top,
+-            Rect16::Width_t(Width() - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter)),
++            Rect16::Width_t(Width() - chr - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter)),
+             shared_height);
+     } else {
+         return Rect16(
+-            Rect16::Left_t(MsgBoxTitled::TextPadding.left),
++            Rect16::Left_t(chr + MsgBoxTitled::TextPadding.left),
+             shared_top,
+-            Rect16::Width_t(Width() - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right)),
++            Rect16::Width_t(Width() - chr - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right)),
+             shared_height);
+     }
+ }
+@@ -151,6 +166,9 @@ Rect16 MsgBoxTitled::getTextRect() {
+ }
+ 
+ Rect16 MsgBoxTitled::getIconRect() {
++#if BUZA_ROT90
++    return buza_title_shift(Rect16(GetRect().Left() + MsgBoxTitled::TextPadding.left, GetRect().Top() + 3, GuiDefaults::FooterIconSize.w, GuiDefaults::FooterIconSize.h), text.get_font());
++#endif
+     return Rect16(GetRect().Left() + MsgBoxTitled::TextPadding.left, GetRect().Top() + 3 /* Visual delimeter */, GuiDefaults::FooterIconSize.w, GuiDefaults::FooterIconSize.h);
+ }
+ 
+-- 
+2.56.0
+

@@ -1,0 +1,28 @@
+From 9f23ffe9ba1fa1ccafeb1f66ee258813af20efc5 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 00:57:12 +0100
+Subject: [PATCH 32/68] rot90: printing screen time values 3 px closer to their
+ labels
+
+---
+ src/gui/screen_printing.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 69cdfdce..19055f14 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -257,8 +257,8 @@ screen_printing_data_t::screen_printing_data_t()
+     w_time_label.SetPadding({ 0, 0, 0, 0 });
+     w_etime_label.SetPadding({ 0, 0, 0, 0 });
+     w_time_value.SetAlignment(Align_t::RightTop());
+-    w_time_value.SetPadding({ 0, 4, 0, 0 });
+-    w_etime_value.SetPadding({ 0, 4, 0, 0 });
++    w_time_value.SetPadding({ 0, 1, 0, 0 }); // 1 px under the label, like the temperature under "Waiting for hotend"
++    w_etime_value.SetPadding({ 0, 1, 0, 0 });
+     #endif
+ #elif HAS_LARGE_DISPLAY()
+     // ILI_9488 specific adjustments
+-- 
+2.56.0
+

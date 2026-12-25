@@ -1,6 +1,6 @@
 # Design brief: Bůža MK2.7 rot90 UI ve stylu PrusaSlicer 3.0 (320×240, knoflík)
 
-Stav 24. 12. 2026. Návrh, nic z toho není ve firmware. Mockupy jsou pixelově přesné (320×240, RGB565, skutečné FW bitmapové fonty 7x13 a 11x18 z `src/module/gui/font_data/png`, skutečný náhled z `sim/gcode/BUZATEST.gcode`): `out/docs/mockups/` (`*_1x.png` 1:1, `*_3x.png` zvětšené NEAREST, přehled je v `contact_sheet.png`, generátor `render_mockups.py`). Referenční screenshoty PS3 jsou v `out/docs/design_refs/`.
+Stav 24. 12. 2026. Návrh, nic z toho není ve firmware. Mockupy jsou pixelově přesné (320×240, RGB565, skutečné FW bitmapové fonty 7x13 a 11x18 z `src/module/gui/font_data/png`, skutečný náhled z `sim/gcode/BUZATEST.gcode`): `out/docs/mockups/` (`*_1x.png` 1:1, `*_3x.png` zvětšené NEAREST, přehled je v `contact_sheet.png`, generátor `render_mockups.py`). Referenční screenshoty PS3 už v repu nejsou (složka design_refs smazána), URL jsou na konci.
 
 ## 1. Co je PrusaSlicer 3.0 doopravdy (ověřeno)
 

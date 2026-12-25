@@ -1,0 +1,218 @@
+From 94656d5d96765750009ee4f41ff266575bca42ab Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 17:51:18 +0100
+Subject: [PATCH 55/68] rot90 GUI v2: footer = one line of 4 items, nozzle +
+ bed fixed, slots 3-4 user (default filament, speed)
+
+Port of the footer-mockup BUZA_FOOTER=1x4 experiment (4e2196a5, a0059717, a4ea4e91) as the only
+landscape footer: BUZA_FOOTER_1X4 is defined together with BUZA_ROT90 (no switch), FooterSingleline,
+screen storage +48 B, first-layer footer without sheets. Owners' rule: slot 1 nozzle and slot 2 bed
+temperature are fixed - stored_settings_as_record() forces them (old 2x3 values sit in store slots
+0, 1) and Settings > Footer offers only items 3 and 4. Layout stays Prusa's dynamic one: a width
+change sends CHILD_CHANGED and FooterLine re-splits the whole line with even gaps.
+Footer 24 px (padding 4/6/4/2): top y216 on the 8 px grid, body 24..216 (+12 px). Printing screen
+buttons 96x40 at y168 (bottom 208, 8 px above the footer). Sim FLASH -264 B.
+Pepik Cajzl wanted the Prague metro map in the footer; we gave him two temperatures and a choice.
+---
+ CMakeLists.txt                               |  2 ++
+ include/guiconfig/GuiDefaults.hpp            |  5 ++++-
+ src/common/footer_def.hpp                    | 14 ++++++++++++--
+ src/common/footer_eeprom.cpp                 |  9 +++++++++
+ src/gui/ScreenFactory.hpp                    |  2 ++
+ src/gui/ScreenPrintingModel.cpp              |  8 ++++----
+ src/gui/footer/CMakeLists.txt                |  4 +++-
+ src/gui/footer/status_footer.hpp             |  2 +-
+ src/gui/screen_menu_footer_settings.cpp      | 10 ++++++++++
+ src/gui/wizard/selftest_frame_firstlayer.cpp |  2 +-
+ 10 files changed, 48 insertions(+), 10 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8fb7eb6e..b8f0ea29 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -42,6 +42,8 @@ add_compile_definitions(BUZA_XY_MOTOR_STEPS=${BUZA_XY_MOTOR_STEPS})
+ option(BUZA_ROT90 "Buza: rotate MINI display by 90 deg (landscape)" ON)
+ if(BUZA_ROT90)
+   add_compile_definitions(BUZA_ROT90=1)
++  # GUI v2: one footer line, 4 items (nozzle, bed fixed + 2 user slots)
++  add_compile_definitions(BUZA_FOOTER_1X4=1)
+ endif()
+ option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignores MADCTL)" OFF)
+ if(BUZA_ROT90_SWEMU)
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index ed65ce61..76506824 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -17,7 +17,10 @@ struct GuiDefaults {
+     // Footer settings
+     static constexpr size_t FooterLines = FOOTER_LINES__;
+     static constexpr size_t FooterIconTextSpace = 3; // space between icon and text of footer item in px
+-#if BUZA_ROT90
++#if BUZA_ROT90 && defined(BUZA_FOOTER_1X4)
++    static constexpr padding_ui8_t FooterPadding = { 4, 6, 4, 2 }; // GUI v2 1x4: one 24 px line, top at y216 (8 px grid), body 24..216
++    static constexpr size_t FooterLinesSpace = 2;
++#elif BUZA_ROT90
+     static constexpr padding_ui8_t FooterPadding = { 4, 2, 4, 0 }; // BUZA_ROT90: compact footer, 36 px instead of 48 -> menus show 6 rows; items down to the bottom edge
+     static constexpr size_t FooterLinesSpace = 2;
+ #else
+diff --git a/src/common/footer_def.hpp b/src/common/footer_def.hpp
+index 0f947b92..0bf95c31 100644
+--- a/src/common/footer_def.hpp
++++ b/src/common/footer_def.hpp
+@@ -25,8 +25,13 @@
+ // sadly this must be macros, it is used in preprocessor
+ #if (defined(PRINTER_TYPE) && PRINTER_IS_PRUSA_MINI()) || HAS_MOCK_DISPLAY()
+     #define FOOTER_HAS_LIVE_Z
+-    #define FOOTER_LINES__          2
+-    #define FOOTER_ITEMS_PER_LINE__ 3
++    #if defined(BUZA_FOOTER_1X4) // BUZA_ROT90 GUI v2: one line of 4 (nozzle, bed fixed + 2 user slots)
++        #define FOOTER_LINES__          1
++        #define FOOTER_ITEMS_PER_LINE__ 4
++    #else
++        #define FOOTER_LINES__          2
++        #define FOOTER_ITEMS_PER_LINE__ 3
++    #endif
+ #else
+     #define FOOTER_LINES__          1
+     #define FOOTER_ITEMS_PER_LINE__ 5
+@@ -170,6 +175,11 @@ inline constexpr Record default_items = { { Item::speed,
+     Item::filament } };
+ #endif // FOOTER_LINES__ == 2 && FOOTER_ITEMS_PER_LINE__ == 3
+ 
++#if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 4 // BUZA_FOOTER_1X4: slots 0, 1 are fixed (buza_footer_fixed_slots)
++inline constexpr Record default_items = { { Item::nozzle, Item::bed, Item::filament, Item::speed } };
++inline constexpr size_t buza_footer_fixed_slots = 2;
++#endif
++
+ #if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 5
+ inline constexpr Record default_items = { { Item::nozzle,
+     Item::bed,
+diff --git a/src/common/footer_eeprom.cpp b/src/common/footer_eeprom.cpp
+index aa5d6f8d..5ea2c5fe 100644
+--- a/src/common/footer_eeprom.cpp
++++ b/src/common/footer_eeprom.cpp
+@@ -11,7 +11,16 @@
+ namespace footer::eeprom {
+ 
+ Record stored_settings_as_record() {
++#if defined(BUZA_FOOTER_1X4)
++    // owners' rule: nozzle and bed temperature always first, whatever the store says (old 2x3 values sit in slots 0, 1)
++    Record r = config_store().footer_setting.get_all();
++    for (size_t i = 0; i < buza_footer_fixed_slots; ++i) {
++        r[i] = default_items[i];
++    }
++    return r;
++#else
+     return config_store().footer_setting.get_all();
++#endif
+ }
+ 
+ namespace {
+diff --git a/src/gui/ScreenFactory.hpp b/src/gui/ScreenFactory.hpp
+index 171d3fb3..92c12492 100644
+--- a/src/gui/ScreenFactory.hpp
++++ b/src/gui/ScreenFactory.hpp
+@@ -13,6 +13,8 @@ class ScreenFactory {
+ 
+ #if PRINTER_IS_PRUSA_XL()
+     using Storage = std::array<uint8_t, 4280>;
++#elif PRINTER_IS_PRUSA_MINI() && defined(BUZA_FOOTER_1X4)
++    using Storage = std::array<uint8_t, 3416>; // BUZA: 4 footer items per line make screen_printing 40 B bigger
+ #elif PRINTER_IS_PRUSA_MINI()
+     using Storage = std::array<uint8_t, 3368>;
+ #elif HAS_INDX()
+diff --git a/src/gui/ScreenPrintingModel.cpp b/src/gui/ScreenPrintingModel.cpp
+index bfc0f5f2..403a2996 100644
+--- a/src/gui/ScreenPrintingModel.cpp
++++ b/src/gui/ScreenPrintingModel.cpp
+@@ -9,15 +9,15 @@
+ #include "window_icon.hpp"
+ namespace {
+ #if BUZA_ROT90
+-// BUZA_ROT90 GUI v2: three 96 px text buttons on the 8 px grid (x 8/112/216), top y168. The mockup's 40 px
+-// height would end at 208, 4 px into the footer (204..240), so they are 36 px until the 1x4 footer lands.
++// BUZA_ROT90 GUI v2: three 96x40 text buttons on the 8 px grid (x 8/112/216), top y168, bottom y208 = 8 px
++// above the one-line footer (216..240). With the old 2-line footer (204..) they had to be 36 px.
+ // Pepík Cajzl would have overlapped the footer and called it 'Prague baroque'.
+ constexpr uint16_t btn_x0 = 8;
+ constexpr uint16_t btn_pitch = 104;
+ constexpr uint16_t btn_y_offset = 168;
+ constexpr uint16_t btn_w = 96;
+-constexpr uint16_t btn_h = 36;
+-static_assert(btn_y_offset + btn_h <= GuiDefaults::ScreenHeight - GuiDefaults::FooterHeight);
++constexpr uint16_t btn_h = 40;
++static_assert(btn_y_offset + btn_h + 8 <= GuiDefaults::ScreenHeight - GuiDefaults::FooterHeight);
+ inline constexpr WindowMultiIconButton::Pngs icon_resources[] = {
+     // normal (not focused), focused, disabled; normal != focused = alert colour (Stop) on the grey button
+     { img::buza_tune_16x16, img::buza_tune_16x16, img::buza_tune_16x16_disabled },
+diff --git a/src/gui/footer/CMakeLists.txt b/src/gui/footer/CMakeLists.txt
+index f38c99e9..738dfc34 100644
+--- a/src/gui/footer/CMakeLists.txt
++++ b/src/gui/footer/CMakeLists.txt
+@@ -21,7 +21,9 @@ target_sources(
+           ifooter_string_item.cpp
+   )
+ 
+-if(BOARD IN_LIST BOARDS_WITH_ILI9488)
++if(BUZA_ROT90) # BUZA_FOOTER_1X4
++  target_sources(firmware PRIVATE footer_singleline.cpp)
++elseif(BOARD IN_LIST BOARDS_WITH_ILI9488)
+   target_sources(firmware PRIVATE footer_singleline.cpp)
+ elseif(BOARD IN_LIST BOARDS_WITH_ST7789V)
+   target_sources(firmware PRIVATE footer_doubleline.cpp)
+diff --git a/src/gui/footer/status_footer.hpp b/src/gui/footer/status_footer.hpp
+index 7480d080..5fb32c16 100644
+--- a/src/gui/footer/status_footer.hpp
++++ b/src/gui/footer/status_footer.hpp
+@@ -3,7 +3,7 @@
+ #include "gui.hpp"
+ #include <guiconfig/guiconfig.h>
+ 
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && !defined(BUZA_FOOTER_1X4)
+     #include "footer_doubleline.hpp"
+ using StatusFooter = FooterDoubleLine;
+ #else
+diff --git a/src/gui/screen_menu_footer_settings.cpp b/src/gui/screen_menu_footer_settings.cpp
+index b582cbc7..e1bbf8c9 100644
+--- a/src/gui/screen_menu_footer_settings.cpp
++++ b/src/gui/screen_menu_footer_settings.cpp
+@@ -34,12 +34,22 @@ bool MI_FOOTER::on_item_selected(const OnItemSelectedArgs &args) {
+ 
+ namespace {
+ constexpr screen_menu_virtual::Configuration footer_settings_configuration {
++#if defined(BUZA_FOOTER_1X4)
++    // nozzle + bed are fixed (footer::buza_footer_fixed_slots), only the last 2 slots are offered
++    .item_count = [] -> int { return FOOTER_ITEMS_PER_LINE__ - footer::buza_footer_fixed_slots + 2; },
++    .item_constructor = [](WindowMenuVirtual::ItemVariant &variant, int index) {
++        if (index == 0) {
++            variant.emplace<MI_RETURN>();
++        } else if (index <= int(FOOTER_ITEMS_PER_LINE__ - footer::buza_footer_fixed_slots)) {
++            variant.emplace<MI_FOOTER>(index - 1 + footer::buza_footer_fixed_slots);
++#else
+     .item_count = [] -> int { return FOOTER_ITEMS_PER_LINE__ + 2; }, // + MI_RETURN + MI_FOOTER_RESET
+     .item_constructor = [](WindowMenuVirtual::ItemVariant &variant, int index) {
+         if (index == 0) {
+             variant.emplace<MI_RETURN>();
+         } else if (index <= FOOTER_ITEMS_PER_LINE__) {
+             variant.emplace<MI_FOOTER>(index - 1);
++#endif
+         } else {
+             variant.emplace<MI_FOOTER_RESET>();
+         } //
+diff --git a/src/gui/wizard/selftest_frame_firstlayer.cpp b/src/gui/wizard/selftest_frame_firstlayer.cpp
+index 2ef1f2f0..0f3c22e4 100644
+--- a/src/gui/wizard/selftest_frame_firstlayer.cpp
++++ b/src/gui/wizard/selftest_frame_firstlayer.cpp
+@@ -18,7 +18,7 @@ SelftestFrameFirstLayer::SelftestFrameFirstLayer(window_t *parent, PhasesSelftes
+           ,
+           footer::Item::live_z
+ #endif
+-#if HAS_SHEET_PROFILES()
++#if HAS_SHEET_PROFILES() && !defined(BUZA_FOOTER_1X4) // BUZA 1x4 footer: only 4 slots
+           ,
+           footer::Item::sheets
+ #endif
+-- 
+2.56.0
+

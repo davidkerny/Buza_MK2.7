@@ -1,0 +1,477 @@
+From 6bf81b04b371fb38279e9340330e6084743628cf Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 14:37:36 +0100
+Subject: [PATCH 43/68] rot90 GUI v2: printing screen layout from mockup v5
+ (thumbnail slot + info column)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Thumbnail slot 136x124 at (8,32), BuzaThumbSlot: the 220x124 preview (else the first QOI that covers the
+  slot) drawn 1:1, centred, cropped to the slot - the FW cannot scale. New st7789v_draw_qoi_clip() takes an
+  image rect and a clip rect; Prusa's st7789v_draw_qoi_ex() now calls it with clip = image (it used to restart
+  rows at the clipped left edge, wrong for images cut on the left). The G-code is opened only while drawing.
+- Info column x152..312: file name small #AAAAAA y32, status line small orange y46 (Marlin message such as
+  Waiting for hotend + temps on 2 lines, else Paused / Print finished / Print stopped, hidden otherwise),
+  percent Font::normal white right-aligned y72, bar y96 h6 orange on a 2 px #808080 track (BuzaThinProgressBar),
+  Elapsed label+value #AAAAAA y120, Remaining label #AAAAAA + value white y140 ('Ends' + wall-clock time when
+  the end time is shown as a timestamp, label shrinks so 'Today at 15:32' fits). Times stay visible with a
+  message (own row now). Progress thumbnail screen (knob past the right button) untouched.
+
+Pepík Cajzl wanted the percent in Font::big so it reads from Praha hlavní nádraží; one big number is enough.
+---
+ src/gui/CMakeLists.txt            |   2 +-
+ src/gui/buza_printing_widgets.cpp |  55 ++++++++++++++
+ src/gui/buza_printing_widgets.hpp |  28 ++++++++
+ src/gui/screen_printing.cpp       | 115 ++++++++++++++++++++++++++----
+ src/gui/screen_printing.hpp       |   9 +++
+ src/guiapi/include/st7789v.hpp    |   4 ++
+ src/guiapi/src/st7789v.cpp        |  82 +++++++++++++++++++++
+ 7 files changed, 282 insertions(+), 13 deletions(-)
+ create mode 100644 src/gui/buza_printing_widgets.cpp
+ create mode 100644 src/gui/buza_printing_widgets.hpp
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index cfe400d0..4abc9864 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+new file mode 100644
+index 00000000..09c67e35
+--- /dev/null
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -0,0 +1,55 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2 printing screen widgets, see buza_printing_widgets.hpp.
++#include "buza_printing_widgets.hpp"
++#include "display.hpp"
++#include "gcode_info.hpp"
++#include "gcode_reader_interface.hpp"
++#include "qoi_decoder.hpp"
++#include "st7789v.hpp"
++#include <gcode/gcode_reader_any.hpp>
++#include <algorithm>
++
++BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
++    : window_t(parent, rect) {
++}
++
++void BuzaThumbSlot::unconditionalDraw() {
++    const Rect16 slot = GetRect();
++    display::fill_rect(slot, GetBackColor());
++
++    AnyGcodeFormatReader gcode_reader { GCodeInfo::getInstance().GetGcodeFilepath() };
++    if (!gcode_reader.is_open()) {
++        return;
++    }
++    // exact 220x124 first (MINI preview, the usual cover of a 136x124 slot), then the first one that covers
++    AbstractByteReader *reader = gcode_reader->stream_thumbnail_start(220, 124, IGcodeReader::ImgType::QOI);
++    if (!reader) {
++        reader = gcode_reader->stream_thumbnail_start(slot.Width(), slot.Height(), IGcodeReader::ImgType::QOI, true);
++    }
++    if (!reader) {
++        return;
++    }
++
++    std::array<std::byte, qoi::Decoder::HEADER_SIZE> header;
++    if (reader->read(header).size() != header.size()) {
++        return;
++    }
++    const int16_t w = qoi::Decoder::get_image_width(header);
++    const int16_t h = qoi::Decoder::get_image_height(header);
++    const Rect16 img(slot.Left() + (slot.Width() - w) / 2, slot.Top() + (slot.Height() - h) / 2, w, h);
++    st7789v_draw_qoi_clip(img, slot, *reader, GetBackColor());
++}
++
++void BuzaThinProgressBar::unconditionalDraw() {
++    const Rect16 rc = GetRect();
++    const int16_t h = rc.Height();
++    const int16_t done = progress_in_pixels;
++    const Color screen_bg = GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK;
++
++    // the rest: black with a 2 px grey line through the middle
++    const Rect16 rest(rc.Left() + done, rc.Top(), rc.Width() - done, h);
++    display::fill_rect(rest, screen_bg);
++    display::fill_rect(Rect16(rest.Left(), rc.Top() + h / 2 - 1, rest.Width(), 2), COLOR_GRAY);
++    // done part: rounded orange, at least one bar height wide (a dot at 0 % shows where it starts)
++    display::draw_rounded_rect(Rect16(rc.Left(), rc.Top(), std::max<int16_t>(done, h), h), screen_bg, fg_color, h / 2, MIC_ALL_CORNERS);
++}
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+new file mode 100644
+index 00000000..4732449b
+--- /dev/null
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -0,0 +1,28 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: small widgets of the printing screen (thumbnail slot, thin progress bar).
++#pragma once
++
++#include "window.hpp"
++#include "window_print_progress.hpp"
++
++/// G-code thumbnail in a fixed slot, drawn 1:1 (the FW cannot scale): the smallest QOI that covers the slot
++/// (exact 220x124 first, else the first one in the file that covers it: slicers write them small to big), centred,
++/// cropped to the slot; a G-code with only smaller thumbnails leaves the slot black. The file is opened only
++/// while drawing (reader on the stack), so the screen keeps no extra RAM and nothing holds the USB file
++/// during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
++class BuzaThumbSlot : public window_t {
++public:
++    BuzaThumbSlot(window_t *parent, Rect16 rect);
++
++protected:
++    void unconditionalDraw() override;
++};
++
++/// Print progress as an orange rounded bar on a thin 2 px #808080 track (mockup v5), height = rect height.
++class BuzaThinProgressBar : public WindowPrintProgress {
++public:
++    using WindowPrintProgress::WindowPrintProgress;
++
++protected:
++    void unconditionalDraw() override;
++};
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 27422039..b343a664 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -150,6 +150,21 @@ constexpr size_t get_row(size_t idx) {
+     return row_0 + idx * row_height;
+ }
+ 
++#if BUZA_ROT90
++constexpr Rect16 buza_thumb_rect { 8, 32, 136, 124 };
++constexpr int16_t buza_col_x = 152;
++constexpr int16_t buza_col_w = 312 - buza_col_x;
++constexpr int16_t buza_elapsed_label_w = 56; // "Elapsed" 7 x 7 px + gap
++constexpr int16_t buza_remaining_label_w = 64; // "Remaining" 9 x 7 px + 1
++constexpr int16_t buza_ends_label_w = 32; // "Ends" + gap: a wall-clock end time ("Today at 15:32") needs the room
++constexpr const char *buza_txt_elapsed = N_("Elapsed");
++constexpr const char *buza_txt_remaining = N_("Remaining");
++constexpr const char *buza_txt_ends = N_("Ends");
++constexpr const char *buza_txt_paused = N_("Paused");
++constexpr const char *buza_txt_finished = N_("Print finished");
++constexpr const char *buza_txt_stopped = N_("Print stopped");
++#endif
++
+ #if HAS_MINI_DISPLAY()
+ constexpr auto etime_val_font { Font::small };
+ #elif HAS_LARGE_DISPLAY()
+@@ -181,16 +196,17 @@ screen_printing_data_t::screen_printing_data_t()
+ #if HAS_MINI_DISPLAY()
+ #if BUZA_ROT90
+     , print_progress(this)
+-    // BUZA_ROT90 landscape: name, bar, then [progress %][print time][remaining] in one row, buttons below (y 104)
+-    // more air under the header, buttons closer to the (40 px) footer
+-    , w_filename(this, Rect16(4, 31, 312, 22))
+-    , w_progress(this, Rect16(10, 57, GuiDefaults::RectScreen.Width() - 2 * 10, 12))
+-    , w_progress_txt(this, Rect16(4, 76, 90, 30)) // font: Normal (11x18 px), centred on the label+value block
+-    // labels share one row (y 76), values 4 px below; remaining time ends with the bar (x 310)
+-    , w_time_label(this, Rect16(96, 76, 100, 16), is_multiline::no)
+-    , w_time_value(this, Rect16(96, 92, 100, 20), is_multiline::no)
+-    , w_etime_label(this, Rect16(198, 76, 112, 16), is_multiline::no)
+-    , w_etime_value(this, Rect16(198, 92, 112, 20), is_multiline::yes)
++    // BUZA_ROT90 GUI v2 (mockup v5): thumbnail slot 136x124 left, info column x 152..312 on the 8 px grid:
++    // file name y32, status y48, percent y72 (right), bar y96, Elapsed y120, Remaining y140; buttons y168.
++    // Label and value rects of a row must not overlap: each window_text fills its whole rect when redrawn.
++    , w_thumb(this, buza_thumb_rect)
++    , w_filename(this, Rect16(buza_col_x, 32, buza_col_w, 13))
++    , w_progress(this, Rect16(buza_col_x, 96, buza_col_w, 6))
++    , w_progress_txt(this, Rect16(buza_col_x, 72, buza_col_w, 18)) // Font::normal, the only big thing here
++    , w_time_label(this, Rect16(buza_col_x, 120, buza_elapsed_label_w, 13), is_multiline::no)
++    , w_time_value(this, Rect16(buza_col_x + buza_elapsed_label_w, 120, buza_col_w - buza_elapsed_label_w, 13), is_multiline::no)
++    , w_etime_label(this, Rect16(buza_col_x, 140, buza_remaining_label_w, 13), is_multiline::no)
++    , w_etime_value(this, Rect16(buza_col_x + buza_remaining_label_w, 140, buza_col_w - buza_remaining_label_w, 13), is_multiline::no)
+ #else
+     , w_filename(this, Rect16(10, 33, 220, 29))
+     , w_progress(this, Rect16(10, 70, GuiDefaults::RectScreen.Width() - 2 * 10, 16))
+@@ -211,7 +227,10 @@ screen_printing_data_t::screen_printing_data_t()
+     , stop_pressed(false)
+     , waiting_for_abort(false)
+     , state__readonly__use_change_print_state(printing_state_t::INITIAL)
+-#if HAS_MINI_DISPLAY()
++#if BUZA_ROT90
++    , time_end_format(PT_t::init)
++    , message_popup(this, Rect16(buza_col_x, 46, buza_col_w, 26), is_multiline::yes) // 2 small lines: "Waiting for hotend" + temps
++#elif HAS_MINI_DISPLAY()
+     , time_end_format(PT_t::init)
+     , message_popup(this, Rect16::Merge(std::array<Rect16, 4>({ w_time_label.GetRect(), w_time_value.GetRect(), w_etime_label.GetRect(), w_etime_value.GetRect() })), is_multiline::yes)
+ #elif HAS_LARGE_DISPLAY()
+@@ -291,6 +310,30 @@ screen_printing_data_t::screen_printing_data_t()
+ #if BUZA_ROT90
+     print_progress.Pause();
+     last_e_axis_position = marlin_vars().logical_curr_pos[MARLIN_VAR_INDEX_E];
++
++    // GUI v2 palette: white = what matters (percent, remaining), #AAAAAA = labels, orange = status line.
++    // Pepík Cajzl asked for a rainbow so he finds the percent; it is the only big number, kéma.
++    w_filename.set_font(Font::small);
++    w_filename.SetTextColor(COLOR_LIGHT_GRAY);
++    w_filename.SetAlignment(Align_t::LeftTop());
++    message_popup.SetPadding({ 0, 0, 0, 0 });
++    message_popup.SetTextColor(COLOR_ORANGE);
++    w_progress_txt.set_font(Font::normal);
++    w_progress_txt.SetAlignment(Align_t::RightTop());
++    w_progress_txt.SetPadding({ 0, 0, 0, 0 });
++    for (window_text_t *w : { &w_time_label, &w_time_value, &w_etime_label, &w_etime_value }) {
++        w->set_font(Font::small);
++        w->SetPadding({ 0, 0, 0, 0 });
++        w->SetAlignment(Align_t::LeftTop());
++        w->SetTextColor(COLOR_LIGHT_GRAY);
++    }
++    w_time_value.SetAlignment(Align_t::RightTop());
++    w_etime_value.SetAlignment(Align_t::RightTop());
++    w_etime_value.SetTextColor(COLOR_WHITE); // remaining time = the one value besides % that matters
++    w_time_label.SetText(_(buza_txt_elapsed));
++    if (time_end_format != PT_t::timestamp) {
++        w_etime_label.SetText(_(buza_txt_remaining)); // also while the slicer gave no time yet (value N/A)
++    }
+ #endif
+ #if HAS_LARGE_DISPLAY()
+     print_progress.Pause();
+@@ -353,9 +396,34 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+ #endif
+ 
+ // Update status message
+-#if HAS_LARGE_DISPLAY() || BUZA_ROT90
++#if BUZA_ROT90
++        // GUI v2 status line: Marlin's message (Waiting for hotend...) or, without one, the state (Paused,
++        // Print finished, Print stopped); hidden while printing normally. Times stay visible below it.
++        if (!print_progress.IsVisible()) {
++            const auto new_msg = print_status_message().current_message();
++            const char *state_txt = p_state == printing_state_t::PAUSED ? buza_txt_paused
++                : p_state == printing_state_t::PRINTED                  ? buza_txt_finished
++                : p_state == printing_state_t::STOPPED                  ? buza_txt_stopped
++                                                                        : nullptr;
++            if (new_msg.message != current_message || state_txt != buza_state_txt) {
++                current_message = new_msg.message;
++                buza_state_txt = state_txt;
++                if (new_msg) {
++                    StringBuilder sb(message_text);
++                    PrintStatusMessageFormatterBuddy::format(sb, new_msg.message);
++                    message_popup.SetText(string_view_utf8::MakeRAM(message_text.data()));
++                } else if (state_txt) {
++                    message_popup.SetText(_(state_txt));
++                }
++                message_popup.Invalidate();
++                message_popup.set_visible(bool(new_msg) || state_txt);
++            }
++        }
++#endif
++#if HAS_LARGE_DISPLAY()
+         if (!print_progress.IsVisible())
+ #endif
++#if !BUZA_ROT90
+         {
+             const auto new_msg = print_status_message().current_message();
+             if (new_msg.message != current_message) {
+@@ -372,12 +440,17 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+                 message_popup.set_visible(bool(new_msg));
+             }
+         }
++#endif // !BUZA_ROT90
+ 
++#if !BUZA_ROT90 // BUZA_ROT90 GUI v2: status line has its own row, Elapsed/Remaining stay visible (mockup v5)
+         const bool stoppedOrPrinted = (p_state == printing_state_t::STOPPED) || (p_state == printing_state_t::PRINTED);
+         set_remaining_time_visible(!message_popup.IsVisible() && !stoppedOrPrinted);
++#endif
+ #if HAS_MINI_DISPLAY()
++    #if !BUZA_ROT90
+         // Hide time information when popup is visible [BFW-6677]
+         set_print_time_visible(!message_popup.IsVisible() && !stoppedOrPrinted);
++    #endif
+     #if BUZA_ROT90
+         if (p_state == printing_state_t::PRINTED) {
+             if (print_progress.IsVisible()) {
+@@ -610,17 +683,35 @@ size_t screen_printing_data_t::reindex_rotating_circles() {
+ void screen_printing_data_t::updateTimes() {
+ #if HAS_MINI_DISPLAY()
+     PT_t time_format = print_time.update_loop(time_end_format, &w_etime_value, &w_time_value);
++    #if BUZA_ROT90
++    w_time_value.SetTextColor(COLOR_LIGHT_GRAY); // update_loop paints it white; Elapsed is secondary info
++    #endif
+ 
+     if (time_format != time_end_format) {
+         switch (time_format) {
+         case PT_t::init: // should not happen
+             return;
++    #if BUZA_ROT90
++        case PT_t::countdown:
++        case PT_t::timestamp: {
++            // "Remaining 25 min" or "Ends Today at 15:32": the label shrinks so the longer end time fits
++            const bool countdown = time_format == PT_t::countdown;
++            const int16_t label_w = countdown ? buza_remaining_label_w : buza_ends_label_w;
++            w_etime_label.SetRect(Rect16(buza_col_x, w_etime_label.Top(), label_w, w_etime_label.Height()));
++            w_etime_value.SetRect(Rect16(buza_col_x + label_w, w_etime_value.Top(), buza_col_w - label_w, w_etime_value.Height()));
++            w_etime_label.SetText(_(countdown ? buza_txt_remaining : buza_txt_ends));
++            w_etime_label.Invalidate();
++            w_etime_value.Invalidate();
++            break;
++        }
++    #else
+         case PT_t::countdown:
+             w_etime_label.SetText(_(PrintTime::EN_STR_COUNTDOWN));
+             break;
+         case PT_t::timestamp:
+             w_etime_label.SetText(_(PrintTime::EN_STR_TIMESTAMP));
+             break;
++    #endif
+         }
+ 
+         time_end_format = time_format;
+diff --git a/src/gui/screen_printing.hpp b/src/gui/screen_printing.hpp
+index b6bb547c..73b96575 100644
+--- a/src/gui/screen_printing.hpp
++++ b/src/gui/screen_printing.hpp
+@@ -16,6 +16,9 @@
+ #include <window_progress.hpp>
+ #include "screen_printing_end_result.hpp"
+ #include <feature/print_status_message/print_status_message_guard.hpp>
++#if BUZA_ROT90
++    #include "buza_printing_widgets.hpp"
++#endif
+ 
+ enum class printing_state_t : uint8_t {
+     INITIAL,
+@@ -63,10 +66,16 @@ class screen_printing_data_t : public ScreenPrintingModel {
+     WindowProgressCircles rotating_circles;
+ #elif BUZA_ROT90
+     PrintProgress print_progress; // BUZA_ROT90: progress thumbnail screen (screensaver + knob past the last button)
++    BuzaThumbSlot w_thumb; // BUZA_ROT90 GUI v2: G-code thumbnail slot left of the info column
++    const char *buza_state_txt = nullptr; // status line text derived from the state (Paused, Print finished...)
+ #endif
+ 
+     window_roll_text_t w_filename;
++#if BUZA_ROT90
++    BuzaThinProgressBar w_progress;
++#else
+     WindowPrintProgress w_progress;
++#endif
+     WindowNumbPrintProgress w_progress_txt;
+ #if HAS_MINI_DISPLAY()
+     window_text_t w_time_label;
+diff --git a/src/guiapi/include/st7789v.hpp b/src/guiapi/include/st7789v.hpp
+index 86534d2d..fd6fe150 100644
+--- a/src/guiapi/include/st7789v.hpp
++++ b/src/guiapi/include/st7789v.hpp
+@@ -43,6 +43,10 @@ extern void st7789v_fill_rect_colorFormat565(uint16_t rect_x, uint16_t rect_y, u
+  * @param back_color background color, (back_color >> 16) & 0xff is blue, (back_color >> 8) & 0xff is green, back_color & 0xff is red
+  */
+ void st7789v_draw_qoi_ex(Rect16 rect, AbstractByteReader &reader, Color back_color, ropfn rop);
++#if BUZA_ROT90
++/// BUZA_ROT90: draw a QOI 1:1 at img_rect, but only the part inside clip (thumbnail slot crop)
++void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &reader, Color back_color, ropfn rop = {});
++#endif
+ 
+ inline void st7789v_set_backlight([[maybe_unused]] uint8_t bck) {}
+ 
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index df9d98ae..ede7d457 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -764,6 +764,86 @@ void st7789v_ctrl_set(uint8_t ctrl) {
+     st7789v_cmd(CMD_WRCTRLD, &st7789v_config.control, sizeof(st7789v_config.control));
+ }
+ 
++#if BUZA_ROT90
++// BUZA_ROT90 GUI v2: QOI drawn 1:1 at img_rect, only the part inside clip goes to the panel (thumbnail slots
++// crop a 220x124 preview to 136x124, the FW cannot scale). Prusa's variant below clips to the screen only and
++// restarts each row at the clipped left edge, so it breaks for images cut on the left; this one tracks the
++// position in image coordinates. Prusa's entry point now just calls it with clip = image (same pixels as before).
++// Pepík Cajzl crops photos with scissors on the monitor; works too, once.
++void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &reader, Color back_color, ropfn rop) {
++    debug_assert(!st7789v_buff_borrowed && "Buffer lent to someone");
++
++    point_i16_t pos = img_rect.TopLeft(); // position of the next decoded pixel, image coordinates = screen coordinates
++
++    WritableBytes i_buf { reinterpret_cast<std::byte *>(st7789v_buff), 512 }; ///< Input file buffer
++    WritableBytes i_data; ///< Span of input data read from file
++
++    std::span<uint8_t> p_buf(st7789v_buff + i_buf.size(), std::size(st7789v_buff) - i_buf.size()); ///< Output pixel buffer
++    auto o_data = p_buf.begin(); ///< Pointer to output pixel data in buffer
++
++    const int16_t image_left = img_rect.Left();
++    const int16_t image_right = img_rect.Right(); // Decoder emits full image rows regardless of clipping
++    clip = clip.Intersection(img_rect).Intersection(Rect16(0, 0, ST7789V_COLS, ST7789V_ROWS));
++    if (clip.IsEmpty()) {
++        return;
++    }
++
++    st7789v_cmd_caset(clip.Left(), clip.Right());
++    st7789v_cmd_raset(clip.Top(), clip.Bottom());
++    st7789v_cmd_ramwr(0, 0);
++
++    qoi::Decoder qoi_decoder; ///< QOI decoding statemachine
++    while (1) {
++        i_data = reader.read(i_buf);
++        if (i_data.empty()) {
++            break; // Picture ends
++        }
++
++        for (auto i_byte : i_data) {
++            qoi_decoder.push(i_byte);
++
++            while (qoi_decoder.has_pixel()) {
++                qoi::Pixel pixel = qoi_decoder.pull_pixel();
++
++                auto orig_pos = pos;
++                pos.x++;
++                if (pos.x > image_right) {
++                    pos.x = image_left;
++                    pos.y++;
++                }
++
++                if (clip.Contain(orig_pos) == false) {
++                    if (orig_pos.y > clip.Bottom()) { // Rest of the picture is clipped away
++                        st7789v_wr(p_buf.data(), o_data - p_buf.begin());
++                        st7789v_set_cs();
++                        return;
++                    }
++                    continue;
++                }
++
++                pixel = qoi::transform::apply_rop(pixel, rop);
++
++                const Color c = Color::mix(back_color, Color::from_rgb(pixel.r, pixel.g, pixel.b), pixel.a);
++                uint16_t clr565 = color_to_565(c);
++                *o_data++ = clr565;
++                *o_data++ = clr565 >> 8;
++
++                if (p_buf.end() - o_data < 3) {
++                    st7789v_wr(p_buf.data(), o_data - p_buf.begin());
++                    o_data = p_buf.begin();
++                }
++            }
++        }
++    }
++
++    st7789v_wr(p_buf.data(), o_data - p_buf.begin());
++    st7789v_set_cs();
++}
++
++void st7789v_draw_qoi_ex(Rect16 subrect, AbstractByteReader &reader, Color back_color, ropfn rop) {
++    st7789v_draw_qoi_clip(subrect, subrect, reader, back_color, rop);
++}
++#else
+ void st7789v_draw_qoi_ex(Rect16 subrect, AbstractByteReader &reader, Color back_color, ropfn rop) {
+     debug_assert(!st7789v_buff_borrowed && "Buffer lent to someone");
+ 
+@@ -862,6 +942,8 @@ void st7789v_draw_qoi_ex(Rect16 subrect, AbstractByteReader &reader, Color back_
+     st7789v_set_cs();
+ }
+ 
++#endif // BUZA_ROT90
++
+ // measured delay from low to hi in reset cycle
+ uint16_t st7789v_reset_delay = 0;
+ 
+-- 
+2.56.0
+

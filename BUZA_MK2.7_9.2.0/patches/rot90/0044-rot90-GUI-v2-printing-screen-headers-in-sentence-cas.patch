@@ -1,0 +1,93 @@
+From e8ac2d5500ffa289c592097a6e496e05ead2a5e1 Mon Sep 17 00:00:00 2001
+From: Michal <buzek@techie.com>
+Date: Thu, 24 Dec 2026 16:16:56 +0100
+Subject: [PATCH 44/68] rot90 GUI v2: printing screen headers in sentence case
+ (Printing..., Paused, Stopped, Finished, Serial printing)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Prusa's capitals (PRINTING ..., PAUSED, STOPPED, FINISHED, PAUSING ..., ABORTING ..., SERIAL PRINTING) become
+sentence case in the landscape build, like every other header of the GUI v2. Only the texts change, the
+header shows no file name on these screens (never did). Portrait keeps Prusa's strings in #else.
+
+Pepík Cajzl writes in capitals too; that is how Brno knows he is calling from Prague.
+---
+ src/gui/screen_printing.cpp        | 20 ++++++++++++++++++++
+ src/gui/screen_printing.hpp        |  4 ++++
+ src/gui/screen_printing_serial.hpp |  4 ++++
+ 3 files changed, 28 insertions(+)
+
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index b343a664..dd8dd343 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -843,6 +843,25 @@ void screen_printing_data_t::set_pause_icon_and_label() {
+     }
+ 
+     switch (GetState()) {
++#if BUZA_ROT90
++    // GUI v2: sentence case headers like the rest of the landscape UI (Prusa shouts in capitals; so does Pepík
++    // Cajzl on the šalina, and nobody reads him either)
++    case printing_state_t::PAUSING:
++        header.SetText(_("Pausing..."));
++        break;
++    case printing_state_t::PAUSED:
++        header.SetText(_("Paused"));
++        break;
++    case printing_state_t::ABORTING:
++        header.SetText(_("Aborting..."));
++        break;
++    case printing_state_t::STOPPED:
++        header.SetText(_("Stopped"));
++        break;
++    case printing_state_t::PRINTED:
++        header.SetText(_("Finished"));
++        break;
++#else
+     case printing_state_t::PAUSING:
+         header.SetText(_("PAUSING ..."));
+         break;
+@@ -858,6 +877,7 @@ void screen_printing_data_t::set_pause_icon_and_label() {
+     case printing_state_t::PRINTED:
+         header.SetText(_("FINISHED"));
+         break;
++#endif
+     default: // else printing
+         header.SetText(_(caption));
+         break;
+diff --git a/src/gui/screen_printing.hpp b/src/gui/screen_printing.hpp
+index 73b96575..cdf135f0 100644
+--- a/src/gui/screen_printing.hpp
++++ b/src/gui/screen_printing.hpp
+@@ -36,7 +36,11 @@ enum class printing_state_t : uint8_t {
+ inline constexpr size_t POPUP_MSG_DUR_MS = 5000;
+ 
+ class screen_printing_data_t : public ScreenPrintingModel {
++#if BUZA_ROT90
++    static constexpr const char *caption = N_("Printing..."); // GUI v2: sentence case header
++#else
+     static constexpr const char *caption = N_("PRINTING ...");
++#endif
+ 
+ #if HAS_LARGE_DISPLAY()
+     PrintProgress print_progress;
+diff --git a/src/gui/screen_printing_serial.hpp b/src/gui/screen_printing_serial.hpp
+index 493e2a5d..73993ad3 100644
+--- a/src/gui/screen_printing_serial.hpp
++++ b/src/gui/screen_printing_serial.hpp
+@@ -8,7 +8,11 @@
+ #include <array>
+ 
+ class screen_printing_serial_data_t : public ScreenPrintingModel {
++#if BUZA_ROT90
++    static constexpr const char *caption = N_("Serial printing"); // GUI v2: sentence case header
++#else
+     static constexpr const char *caption = N_("SERIAL PRINTING");
++#endif
+ 
+     window_icon_t octo_icon;
+ 
+-- 
+2.56.0
+

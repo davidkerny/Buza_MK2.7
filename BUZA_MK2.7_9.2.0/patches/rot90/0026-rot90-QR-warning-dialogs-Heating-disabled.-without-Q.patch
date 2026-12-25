@@ -1,7 +1,7 @@
 From 2f77b89b9bab52c8b13a0b742eb22a1c21c15dc8 Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 15:31:24 +0100
-Subject: [PATCH 26/26] rot90: QR warning dialogs (Heating disabled...) without
+Subject: [PATCH 26/68] rot90: QR warning dialogs (Heating disabled...) without
  QR code and 'Scan me!', text full width
 
 ---

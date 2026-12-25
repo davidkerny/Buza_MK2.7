@@ -26,7 +26,14 @@ buzaR3-200 tested on a real printer.
 * Landscape: Bůža boot logo, tidier printing screen, print preview by knob, no QR codes
 * Everything from 8.0.3 buza3 plus: X/Y printer size 100–600 mm (Settings → Hardware → Experimental) driving
   travel limits, homing, bed mesh, probe range, parking, selftest and first layer calibration; ROT90 splash logo
+* **New: landscape GUI v2 test build `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf`** – new home, printing, pre-print,
+  file list with thumbnails, one-line footer, faster menus. Simulator-tested only, printer test pending.
+  Landscape is the default from now on; no new portrait builds.
+
+<p align="center"><a href="images/mk27_fw_9.2.0_gui_v2.png"><img src="images/mk27_fw_9.2.0_gui_v2.png" width="80%" alt="GUI v2 in the simulator"></a></p>
+
 * [`patches/portrait/`](BUZA_MK2.7_9.2.0/patches/portrait/), [`patches/rot90/`](BUZA_MK2.7_9.2.0/patches/rot90/) – changes against clean Prusa v9.2.0
+* Change log version by version (Czech): [`docs/meetings/ZMENY.md`](docs/meetings/ZMENY.md); bootloader research: [`docs/research/bootloader/`](docs/research/bootloader/)
 * Details, build steps and after-flash checks in [`BUZA_MK2.7_9.2.0/README.md`](BUZA_MK2.7_9.2.0/README.md)
 
 ---

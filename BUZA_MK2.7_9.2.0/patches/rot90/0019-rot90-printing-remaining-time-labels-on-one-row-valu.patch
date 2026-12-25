@@ -1,7 +1,7 @@
 From e2e3a317757b6ef38f579a51c0f90afbf177f7fc Mon Sep 17 00:00:00 2001
 From: Michal <buzek@techie.com>
 Date: Tue, 22 Dec 2026 14:12:14 +0100
-Subject: [PATCH 19/26] rot90: printing/remaining time labels on one row,
+Subject: [PATCH 19/68] rot90: printing/remaining time labels on one row,
  values 3 px closer, remaining time right-aligned to the progress bar end (x
  310)
 
