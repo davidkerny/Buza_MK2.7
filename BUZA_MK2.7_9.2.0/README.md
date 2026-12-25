@@ -42,7 +42,11 @@ files stay here for history, new ones are not made. Even Pepík Cajzl can now pi
 
 What we **didn't** touch: thermal protection, heating, safety checks. Those stay exactly Prusa's. We joke about Brno, not about a hotend on fire.
 
-### Landscape GUI v2 – test build buzaR4b2 (not tested on a printer yet)
+### buzaR4 – major GUI overhaul (test build buzaR4b2, not tested on a printer yet)
+
+Not a polish, a rebuild: every screen of the landscape UI got a new layout, new buttons, new icons, a new footer and a
+faster redraw. The biggest change since we put a MINI board into an MK3 frame and called it Bůža. Pepík Cajzl calls it
+"a reskin" – the same way he calls Brno "a suburb of Vienna that got lost".
 
 <p align="center"><a href="../images/mk27_fw_9.2.0_gui_v2.png"><img src="../images/mk27_fw_9.2.0_gui_v2.png" width="90%" alt="GUI v2 in the simulator: home, printing, pre-print, settings, file list, stop dialog"></a></p>
 

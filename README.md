@@ -28,7 +28,7 @@ even for a cajzl.
 | File | What | Status |
 |---|---|---|
 | `BUZA_MK27_9.2.0_buzaR3-200/400.bbf` | landscape, current release | buzaR3-200 tested on a real printer |
-| `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf` | landscape **GUI v2** test build: new home, printing, pre-print, file list with thumbnails, one-line footer, faster menus | simulator only, printer test pending |
+| `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf` | **buzaR4 = major GUI overhaul** (test build): brand-new landscape GUI v2, new home, printing, pre-print, file list with thumbnails, one-line footer, faster menus | simulator only, printer test pending |
 | `BUZA_MK27_9.2.0_buza3-200/400.bbf` | portrait, the last one | released with buzaR3, not printer-tested |
 
 * Everything from 8.0.3 buza3 plus X/Y printer size 100–600 mm (Settings → Hardware → Experimental) driving travel limits,
@@ -38,7 +38,16 @@ even for a cajzl.
   [`patches/rot90/`](BUZA_MK2.7_9.2.0/patches/rot90/) (landscape, on top)
 * Change log version by version (Czech): [`docs/ZMENY.md`](docs/ZMENY.md); all other docs: [`docs/README.md`](docs/README.md)
 
+### buzaR4 – major GUI overhaul
+
+The whole landscape UI redrawn from scratch: six big home tiles, a printing screen with the thumbnail and a big rolling
+file name, a proper pre-print screen, thumbnails in the file list, a one-line footer, orange focus everywhere, Back always
+on the left, and menus that open about 2.5× faster. The old GUI looked like it was designed in Prague in 2015; this one
+looks like it was designed in Brno after a good night on Jakubák.
+
 <p align="center"><a href="images/mk27_fw_9.2.0_gui_v2.png"><img src="images/mk27_fw_9.2.0_gui_v2.png" width="80%" alt="GUI v2 in the simulator"></a></p>
+
+Pepík Cajzl saw the screenshots and asked where the "Scan me" QR code went. Nobody missed it, Pepík. Not even you.
 
 ---
 

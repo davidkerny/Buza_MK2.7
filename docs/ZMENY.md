@@ -73,7 +73,8 @@ Označení verzí: `9.2.0+17496.buzaR4b2-200`
 - **buza3 je poslední verze na výšku.**
 
 ### Rozhodnutí 24. 12. (po buzaR3) – platí pro buzaR4 a dál
-- **Jen displej na šířku.** Všechny MK2.7 mají displej na šířku, proto se od buzaR4 vydávají jen 2 soubory (`buzaR<N>-200/-400`);
+- **Jen displej na šířku.** Všechny MK2.7 mají displej na šířku, proto se od buzaR4 vydávají jen 2 soubory (`buzaR<N>-200/-400`)
+  – displej na výšku má už jen Pepík Cajzl, protože si tiskárnu postavil na bok;
   verze na výšku se nestaví (UI by se ladilo dvakrát). `patches/portrait` zůstává jen jako základ pod `patches/rot90`.
 - Nový vzhled **GUI v2** (klid PrusaSliceru 3.0, barvy Prusy): černé pozadí, bílé písmo, oranžová #F8651B pro výběr,
   šedé #3A3A3A dlaždice a tlačítka, žádná modrá (panel MINI neukáže tmavé polotóny). Specifikace: [`design/GUI_v2.md`](design/GUI_v2.md).
@@ -82,7 +83,12 @@ Označení verzí: `9.2.0+17496.buzaR4b2-200`
 - Typografie: jen Helvetica Neue (licencovaná, nikdy v gitu), Arial a klony zakázané, proporce písma se nemění.
 - Postup: majitel schvaluje screenshoty ze simulátoru, bbf až po schválení; testy na tiskárně (rychlost i celé UI) najednou na konci.
 
-### buzaR4b1 – testovací build, GUI v2, jen simulátor (flash 95,47 %)
+### buzaR4 – VELKÁ PŘESTAVBA GUI (major GUI overhaul)
+Ne vylepšení, ale nové GUI: každá obrazovka na šířku má nové rozložení, tlačítka, ikony, footer a rychlejší překreslování.
+Testovací buildy b1 a b2 níže, vydání buzaR4 po testu na tiskárně. Pepík Cajzl tomu říká „nový skin“, stejně jako
+říká šalině „tramvaj“ a myslí si, že je to totéž.
+
+#### buzaR4b1 – testovací build, GUI v2, jen simulátor (flash 95,47 %)
 - **Home:** 2×3 dlaždice 96×80 kreslené v kódu, ikony 48×48; nahoře jen „BUZA MK2.7“ (verze v Info → Version info).
 - **Printing:** náhled 136×124 vlevo (nejlepší QOI z G-codu; bez náhledu koule, kostka nebo B podle názvu souboru),
   název souboru bílým 11×18 bez přípony (4 s stojí, pak roluje), oranžový stav, %, tenký oranžový pruh, Elapsed / Remaining,
@@ -93,14 +99,14 @@ Označení verzí: `9.2.0+17496.buzaR4b2-200`
 - **Menu a dialogy:** oranžový pruh s bílým písmem, hlavičky i položky normálními písmeny („Load filament“), zkratky zůstávají;
   Stop se ptá „Do you really want to stop the print?“; „Sort files by“; chybové obrazovky ukazují MK2.7 místo MINI.
 
-### buzaR4b2 – testovací build, ČEKÁ NA TEST NA TISKÁRNĚ (flash 95,50 %)
+#### buzaR4b2 – testovací build, ČEKÁ NA TEST NA TISKÁRNĚ (flash 95,50 %)
 - **Rychlejší menu:** každý pixel se při otevření menu posílá jednou (dřív až 3×): 580–620 kB → 190–250 kB na displej,
   ~224 → ~83 ms při 21 MHz SPI; krok knobem 73 → 41 kB, posun seznamu 217 → 121 kB. Vzhled pixel po pixelu stejný.
 - Překreslování každých 20 ms místo 40 ms.
 - Volba `BUZA_BOOTLOADER_BIN` (vlastní bootloader v bbf) – v buildech **vypnutá**, bootloader zůstává Prusa 2.6.0.
 - Na tiskárně zkontrolovat: menu svižná, vypadají jako v R4b1, nezůstávají zbytky předchozí obrazovky.
 
-### buzaR4 – vydání po testu buzaR4b2 na tiskárně (zatím není)
+#### buzaR4 – vydání po testu buzaR4b2 na tiskárně (zatím není)
 
 ---
 
