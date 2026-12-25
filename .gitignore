@@ -1,2 +1,6 @@
 # licensed fonts, never commit
 docs/research/bootloader/work/fonts/
+*.otf
+*.ttf
+*.ttc
+__pycache__/

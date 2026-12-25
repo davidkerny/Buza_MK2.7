@@ -1,25 +1,39 @@
-# DECISIONS — one line each, dated, newest last. Link, don't copy.
+# DECISIONS – still in force, oldest first, one line each. Link, don't copy.
 
-- 2026-11 · Safety (thermal, motion limits, selftest) stays Prusa's; Kerny's selftest force-pass NOT taken — hides real faults.
-- 2026-11 · Motion limits follow MK3.5, not Kerny's faster ones. 400-step variant gets lower limits for all FW moves.
-- 2026-11 · Crash detection default OFF (MINI stallguard false-triggers on the MK3 frame).
-- 2026-11 · MK3.5 G-codes accepted as compatible on MINI (gcode_compatibility_report early return).
-- 2026-11 · "Ignore Calibration" switch (Settings → Hardware), opt-in, default off.
-- 2026-12 · Landscape (rot90) GUI approved; every change behind `#if BUZA_ROT90`, portrait stays original.
-- 2026-12 · No QR codes and no "Scan me" anywhere (warning dialogs, red screens).
-- 2026-12 · Red error screens: leave as they are until an owner says otherwise.
-- 2026-12 · Footer items may reach the bottom edge of the display.
-- 2026-12 · Base 9.2.0 (+17496); released buza3/buzaR3 (`fw-9.2.0-buza3`). Next release buza4 after the GUI polish round.
-- 2026-12-24 · Two font sizes only in rot90: Font::special → 7x13, 9x16 font dropped (−12 kB). Approved by Kerny.
-- 2026-12-24 · Home header shows only "BUZA MK2.7" (version lives in Info). Approved.
-- 2026-12-24 · Green "development" menu items go away: official Prusa builds have DEVELOPMENT_ITEMS off, ours had it on by accident (Prusa's source default is YES). Turning it off also drops a Development menu, Test Errors, metrics defaults → ~33 kB flash. Pending: owners confirm nothing they use disappears (Experimental menu must stay).
-- 2026-12-24 · Icons stay (Kerny's). Possible later: tweak the focus rectangle.
-- 2026-12-24 · Owners want the print thumbnail on the printing screen by default and an Apple-ish modern look in the spirit of PrusaSlicer 3.0. Design brief in `docs/design/`. A previous PIL mockup was rejected as ugly: design from research + real fonts, not guesswork.
-- 2026-12-24 · Language for MK2.7: English-hantec with black humour for docs, comments, commits and chat with Kerny & Michal. Other projects: ask.
-- 2026-12-24 · UI rule: Back / cancel always LEFT, go-forward (Print, Continue, Yes) RIGHT — reading direction. Every button row.
-- 2026-12-24 · Landscape GUI v2 palette: black bg, white text, #AAAAAA secondary, tiles/buttons #3A3A3A, focus Prusa orange #F8651B. No blue, no dark halftones (TN panel). Buttons = 16x16 icon + text; labels Again / Ready to fit 96 px.
-- 2026-12-24 · **Landscape (rot90) is the only MK2.7 UI from buza4 on.** No portrait builds anymore: 2 bbf per release (R-200, R-400). New GUI code needs no portrait fallback; existing `#if BUZA_ROT90` guards may stay.
-- 2026-12-24 · No-thumbnail placeholder = lit orange SPHERE on black (136x124), blue-noise (stochastic) dither (`docs/design/mockups/placeholder_sphere_stochastic.png`; file-list 16x16 = mini box `buza_nothumb_16x16.png`, generator render_placeholder.py). File list (if built): rows drawn at once with a 16x16 mini box, real 16x16 thumbnails swapped in lazily one file per GUI pass, reading aborted on scroll. No upscaled 16x16 on the pre-print screen.
-- 2026-12-24 · Printer tests (timing + whole new UI) happen together at the end; UI work does not wait for them. Use simulator timings meanwhile.
-- 2026-12-25 · Menu labels sentence case (flash UI strings only; file/user names untouched). Calibration warning default = Ignore (right), unchanged from Prusa. MINI_MMU PR #1 merged by owner.
-- 2026-12-25 · Bootloader splash: ORIGINAL Helvetica Neue Roman 16 px + BŮŽA MK2.7 Helvetica Neue Bold 26 px, glyph3 ŠALINA (docs/research/bootloader, CHOSEN_UNTESTED bin). Typography: Helvetica Neue only, never Arial/clones, proportions never touched.
+Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
+
+## Firmware (6.4.2 … 9.2.0 buza3)
+- 2026-11 · 8.0.2 · Version string `<Prusa ver>+<official MINI build no>.buza…-<200|400>`; never a `-suffix` (Prusa Connect breaks).
+- 2026-11 · 8.0.2 · Safety stays Prusa's (thermal, motion limits, selftest); Kerny's selftest force-pass and ±20 mm tolerance NOT taken.
+- 2026-11 · 8.0.2 · Motion limits follow MK3.5; the 400-step variant gets lower limits for all firmware moves.
+- 2026-11 · 8.0.2 · Crash detection default OFF (MINI stallguard false-triggers on the MK3 frame).
+- 2026-11 · 8.0.3 · "Ignore Calibration" switch (Settings → Hardware), opt-in, default off.
+- 2026-11 · 8.0.3 buza2 · MK3.5 G-codes accepted as compatible; for Prusa Connect the printer stays a MINI.
+- 2026-12 · 8.0.3 · Landscape: MADCTL 0xA0 (knob right); reset check accepts E0/F0/F8; a real panel glitch = Prusa's full reset.
+- 2026-12-22 · 9.2.0 buzaR2 · GUI changes only in landscape and visuals only (rects, colours, fonts, wording).
+- 2026-12-22 · 9.2.0 buzaR2 · No QR codes and no "Scan me" anywhere; red error screens otherwise stay Prusa's.
+
+## Landscape GUI v2 (buzaR4 on) – spec in [`../design/GUI_v2.md`](../design/GUI_v2.md)
+- 2026-12-24 · **Only landscape builds from buzaR4** (all MK2.7 have the display landscape): 2 bbf per release; portrait ended with buza3.
+- 2026-12-24 · Palette: black bg, white text, #AAAAAA secondary, #3A3A3A tiles/buttons, focus #F8651B + white, disabled #8A8A8A, Stop #FF8A70; no blue.
+- 2026-12-24 · Back / Cancel / No LEFT, forward action RIGHT, in every button row; Prusa's safe default button stays.
+- 2026-12-24 · Two fonts (11×18, 7×13), 9×16 dropped; home header only "BUZA MK2.7".
+- 2026-12-24 · Releases built with `DEVELOPMENT_ITEMS_ENABLED=NO` like Prusa's official builds; the Experimental menu stays.
+- 2026-12-24 · Thumbnails use the sizes the profiles already emit (16×16, 220×124, 240×240/200×240), drawn 1:1 and cropped; no slicer change required.
+- 2026-12-24 · No thumbnail → one of three placeholder pictures (sphere, box, B), stochastic dither, picked by file-name hash, same everywhere.
+- 2026-12-24 · Speed outranks looks; every new widget states its redraw cost; file-reading features only after a measurement.
+- 2026-12-25 · Sentence case for headers, buttons and menu labels (flash strings only; file and user names never recased).
+- 2026-12 · buzaR4b1 · Owner wordings: "Do you really want to stop the print?", "Sort files by"; calibration warning Calibrate left / Ignore right (default Ignore).
+- 2026-12 · buzaR4b1 · Printing-screen file name: Font::normal white, no extension, 4 s hold then roll; menus keep Prusa's roll timing.
+- 2026-12 · buzaR4b1 · Edited spin value stays a black chip with an orange number (edit indicator).
+
+## Bootloader (research, nothing flashed)
+- 2026-12-25 · Splash: ORIGINAL Helvetica Neue Roman 16 + BŮŽA MK2.7 Bold 26, glyph 3 ŠALINA → candidate 2.6.50 (data only).
+- 2026-12-25 · Custom bootloader only via the opt-in build option `BUZA_BOOTLOADER_BIN` (off); first hardware test only with an SWD backup + ST-Link.
+
+## Style and workflow
+- Typography: Helvetica Neue only (licensed, never in git), Arial and its clones banned, proportions never distorted.
+- Language: docs, READMEs, code comments, commits and chat in English Brno hantec (ZMENY.md in Czech); code comments and
+  commits roast Pepík Cajzl, one line next to a real explanation; no jokes in safety text.
+- The owner reviews simulator screenshots; a printer bbf only after approval; printer tests (speed + whole UI) together at the end.
+- Git: commit to `main`, no new branches; no push / release / PR merge without an explicit owner's order.

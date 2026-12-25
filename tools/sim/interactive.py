@@ -8,7 +8,7 @@ Results go to <out>/result.log, one line per token.
 import asyncio, shutil, sys, argparse, logging, time
 from pathlib import Path
 
-FW = Path('/home/bezdred/Projects/Buza_MK2.7_work/fw_8.0.2')
+FW = Path.home() / 'Projects/Buza_MK2.7_work/fw_8.0.2'
 sys.path.insert(0, str(FW / 'utils'))
 from simulator.simulator import Simulator  # noqa: E402
 from simulator.printer import MachineType  # noqa: E402

@@ -7,7 +7,7 @@ Screenshots go to out_dir/NN.png.
 import asyncio, shutil, sys, argparse, logging
 from pathlib import Path
 
-FW = Path('/home/bezdred/Projects/Buza_MK2.7_work/fw_8.0.2')
+FW = Path.home() / 'Projects/Buza_MK2.7_work/fw_8.0.2'
 sys.path.insert(0, str(FW / 'utils'))
 from simulator.simulator import Simulator  # noqa: E402
 from simulator.printer import MachineType  # noqa: E402
