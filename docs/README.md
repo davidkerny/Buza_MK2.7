@@ -8,7 +8,7 @@
 | [`ZMENY.md`](ZMENY.md) | change log version by version (6.4.2 … buzaR4b2), test status, decisions | CZ |
 | [`design/GUI_v2.md`](design/GUI_v2.md) | landscape GUI v2 as built: colours, fonts, every screen's geometry, speed rules | EN |
 | [`design/mockups/`](design/mockups/) | final-design mockups (placeholders, pre-print, file list, file name) + generator scripts | – |
-| [`research/bootloader/`](research/bootloader/README.md) | MINI bootloader 2.6.0 reverse engineering, chosen splash 2.6.50, landscape prototype 2.6.51 (untested) | EN |
+| [`research/bootloader/`](research/bootloader/README.md) | MINI bootloader 2.6.0 reverse engineering, chosen splash 2.6.50, landscape prototype 2.6.51 (both work on a real printer) | EN |
 | [`style/HANTEC.md`](style/HANTEC.md) | how we write: English hantec, vocabulary, joke bank | EN hantec |
 | [`agent/CONTEXT.md`](agent/CONTEXT.md) | for agents: current state, where things are, build, simulator, pitfalls | EN |
 | [`agent/DECISIONS.md`](agent/DECISIONS.md) | for agents: decisions still in force, by version | EN |

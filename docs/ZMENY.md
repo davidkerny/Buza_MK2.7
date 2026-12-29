@@ -104,7 +104,7 @@ Testovací buildy b1 a b2 níže, vydání buzaR4 po testu na tiskárně. Pepík
   ~224 → ~83 ms při 21 MHz SPI; krok knobem 73 → 41 kB, posun seznamu 217 → 121 kB. Vzhled pixel po pixelu stejný.
 - Překreslování každých 20 ms místo 40 ms.
 - Volba `BUZA_BOOTLOADER_BIN` (vlastní bootloader v bbf) – v buildech **vypnutá**, bootloader zůstává Prusa 2.6.0.
-- **29. 12.:** buzaR4b2-200 běží na skutečné tiskárně (bootloader Prusa 2.6.0). Verze -400 zatím jen simulátor.
+- **29. 12.:** buzaR4b2-200 běží na skutečné tiskárně, i s bootloaderem BŮŽA 2.6.50. Verze -400 zatím jen simulátor.
   Před dalšími pokusy udělaná záloha přes SWD: [`backup_buddy_swd_2026-12-29`](../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md); FW v čipu je bajt po bajtu shodný s bbf.
 - Na tiskárně zkontrolovat: menu svižná, vypadají jako v R4b1, nezůstávají zbytky předchozí obrazovky.
 
@@ -112,13 +112,16 @@ Testovací buildy b1 a b2 níže, vydání buzaR4 po testu na tiskárně. Pepík
 
 ---
 
-## Bootloader – výzkum 25. 12., nic nenahráno do tiskárny
+## Bootloader – výzkum 25. 12., 2.6.50 a 2.6.51 na tiskárně od 29. 12.
 Podrobně v [`research/bootloader/`](research/bootloader/README.md).
 - Bootloader MINI 2.6.0 celý rozebraný (311 funkcí, výpis, emulátor obrazovek). Logo = 5 obrázků 119×28 v datech.
 - Rozhodnutí: logo ORIGINAL (Helvetica Neue Roman 16 px) + **BŮŽA MK2.7** (Helvetica Neue Bold 26 px), místo „i3 MK4“ ŠALINA
   → kandidát **2.6.50** (jen data + CRC).
 - Na šířku: prototyp **2.6.51** (změna kódu, v emulátoru OK) – první test jen se zálohou přes SWD a ST-Linkem.
 - Firmware nový bootloader nainstaluje z bbf (jen vyšší verze); podpis Prusy jen varuje (IGNORE).
-- **29. 12.:** sektory 1–4 na skutečné desce = Prusa 2.6.0, ale preboot (sektor 0) se od staženého souboru liší v 213 bajtech.
+- **29. 12.: 2.6.50 funguje na skutečné tiskárně.** Nahrál se z `…_BL2.6.50-BUZA_ALPHA.bbf` běžným postupem, bez ST-Linku.
+- **29. 12.: 2.6.51 na šířku funguje na skutečné tiskárně.** Nahraný přes ST-Link jen do sektorů 1–4, zpětné čtení shodné;
+  obrazovky i chybové hlášky na šířku, FW naskočí. 2.6.52 (cesta zpět) na tiskárně zatím nebyl.
+- **29. 12.:** před tím sektory 1–4 na skutečné desce = Prusa 2.6.0, ale preboot (sektor 0) se od staženého souboru liší v 213 bajtech.
   FW ho u bootloaderu 2.x nepřepisuje, takže kontrola hashe platí jen pro sektory 1–4.
 - Otevřené: vlastní klíč pro podepisování vs. vypnutí kontroly podpisu.
