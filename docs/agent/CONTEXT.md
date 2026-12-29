@@ -4,7 +4,9 @@
 - Base **Prusa 9.2.0+17496**. Released: 9.2.0 buza3/buzaR3 (`fw-9.2.0-buza3`, buzaR3-200 printer-tested).
 - Test builds **buzaR4b1**, **buzaR4b2** (landscape GUI v2, flash 95.50 %). buzaR4b2-200 runs on a real printer since 2026-12-29,
   -400 simulator only. Next: finish the printer checklist (T08) → release **buzaR4**.
-- SWD backup of the test board: [`backup_buddy_swd_2026-12-29`](../../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md). Its preboot (sector 0) differs from the stock file.
+- Bootloader 2.6.50 (BŮŽA splash) installed from the bbf and works on the printer; landscape 2.6.51 (ST-Link, sectors 1-4)
+  works too, error screens included (both 2026-12-29). The test board now runs 2.6.51. 2.6.52 emulator only; its bbf would replace 2.6.51.
+- SWD backup of the test board (made before 2.6.50): [`backup_buddy_swd_2026-12-29`](../../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md). Its preboot (sector 0) differs from the stock file.
 - **Landscape only from buzaR4**: every MK2.7 has the display mounted landscape, so a release = 2 bbf (`buzaR<N>-200`, `-400`).
   Portrait builds ended with buza3. `patches/portrait` stays only as the base layer under `patches/rot90`.
 - GUI spec: [`../design/GUI_v2.md`](../design/GUI_v2.md). Change log (Czech): [`../ZMENY.md`](../ZMENY.md).

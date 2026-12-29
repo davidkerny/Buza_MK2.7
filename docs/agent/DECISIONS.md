@@ -27,7 +27,7 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12 · buzaR4b1 · Printing-screen file name: Font::normal white, no extension, 4 s hold then roll; menus keep Prusa's roll timing.
 - 2026-12 · buzaR4b1 · Edited spin value stays a black chip with an orange number (edit indicator).
 
-## Bootloader (research, nothing flashed)
+## Bootloader (2.6.50 and landscape 2.6.51 run on a real printer since 2026-12-29)
 - 2026-12-25 · Splash: ORIGINAL Helvetica Neue Roman 16 + BŮŽA MK2.7 Bold 26, glyph 3 ŠALINA → candidate 2.6.50 (data only).
 - 2026-12-25 · Custom bootloader only via the opt-in build option `BUZA_BOOTLOADER_BIN` (off); first hardware test only with an SWD backup + ST-Link.
 
