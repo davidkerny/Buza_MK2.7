@@ -1,7 +1,9 @@
 # buzaR4b2 ALPHA – test scenario (GUI overhaul + BŮŽA bootloader)
 
-**Status 2026-12-29:** step 1 is done and `buzaR4b2-200` runs on a real Bůža with Prusa's bootloader 2.6.0. The step 2 checklist is
-still open. The `-400` build (simulator) and the bootloaders 2.6.50 / 2.6.51 / 2.6.52 (emulator) have not been on real hardware yet.
+**Status 2026-12-29:** step 1 is done and `buzaR4b2-200` runs on a real Bůža. **Bootloader 2.6.50 (BŮŽA splash)
+installed itself from the bbf in the normal way and works. Landscape bootloader 2.6.51, flashed with an ST-Link, works too.**
+The single checks in steps 2, 3 and 5 were not reported one by one. Not on real hardware yet: the `-400` firmware (simulator) and
+the way back 2.6.52 (emulator).
 Do the steps **in order** and stop at the first thing that smells. Take a photo or a video of every new screen.
 
 Files are in the GitHub pre-release `fw-9.2.0-buzaR4b2-alpha1` (check them against `SHA256SUMS.txt`).
@@ -56,6 +58,7 @@ Flash `…buzaR4b2-200_ALPHA.bbf` like any bbf (signature warning → IGNORE). C
 ## 3. BŮŽA splash bootloader 2.6.50 (via bbf, no ST-Link needed)
 Flash `…buzaR4b2-200_BL2.6.50-BUZA_ALPHA.bbf`. After the firmware install the printer updates its bootloader (progress screen)
 and restarts by itself – **don't switch it off during that**.
+**Result 2026-12-29: ✅** flashed like any other bbf, the custom bootloader installed and works. Checklist below not reported yet.
 - [ ] Restart shows ORIGINAL (grey) + **BŮŽA MK2.7** (Helvetica Neue) instead of PRUSA MINI, bootloader version 2.6.50. Photo!
 - [ ] Put any of our bbfs on the stick and start an update from the menu: "New firmware" FLASH/SKIP works with the knob,
       the orange signature warning IGNORE/CANCEL works (try CANCEL once), "Flashing firmware… NN %" runs to the end.
@@ -78,7 +81,9 @@ $P load -t stm32f407vg -O frequency=4000000 --base-address 0x08004000 bootloader
 $P commander $T -c halt -c 'savemem 0x08004000 114685 readback.bin' -c reset
 cmp readback.bin bootloader-mini-2.6.51-LANDSCAPE-PROTOTYPE-SWD-ONLY_at_0x08004000.bin && echo OK
 ```
-Sector 0 (preboot) stays untouched. It can differ from the stock file (step 1); 2.6.51 has not been tried with a different preboot.
+Sector 0 (preboot) stays untouched. It can differ from the stock file (step 1); 2.6.51 works with such a preboot too.
+**Result 2026-12-29: ✅** written over ST-Link V3 with OpenOCD (sectors 1-4 only), read back identical, preboot and firmware unchanged.
+Owner's report: landscape, error screens, everything works, the firmware boots.
 - [ ] Splash in landscape: ORIGINAL / BŮŽA MK2.7, progress bar, "Bootloader 2.6.51", then the firmware boots as before.
 - [ ] Repeat the screens from step 3 (New firmware FLASH/SKIP, signature warning, Flashing %) – all must sit on the screen in landscape.
 - [ ] Optional: update flag without a USB stick → error screen #12602 with RESET.
