@@ -4,6 +4,7 @@
 |---|---|---|
 | [`../README.md`](../README.md) | project front page: slicer bundle, firmware overview, hardware mods | EN |
 | [`../BUZA_MK2.7_9.2.0/README.md`](../BUZA_MK2.7_9.2.0/README.md) | current firmware: files, version scheme, what changed, after-flash checks, build | EN hantec |
+| [`../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/`](../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md) | SWD backup of a real Buddy board: dumps, wiring, OpenOCD commands, preboot finding | EN hantec |
 | [`ZMENY.md`](ZMENY.md) | change log version by version (6.4.2 … buzaR4b2), test status, decisions | CZ |
 | [`design/GUI_v2.md`](design/GUI_v2.md) | landscape GUI v2 as built: colours, fonts, every screen's geometry, speed rules | EN |
 | [`design/mockups/`](design/mockups/) | final-design mockups (placeholders, pre-print, file list, file name) + generator scripts | – |

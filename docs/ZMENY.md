@@ -99,11 +99,13 @@ Testovací buildy b1 a b2 níže, vydání buzaR4 po testu na tiskárně. Pepík
 - **Menu a dialogy:** oranžový pruh s bílým písmem, hlavičky i položky normálními písmeny („Load filament“), zkratky zůstávají;
   Stop se ptá „Do you really want to stop the print?“; „Sort files by“; chybové obrazovky ukazují MK2.7 místo MINI.
 
-#### buzaR4b2 – testovací build, ČEKÁ NA TEST NA TISKÁRNĚ (flash 95,50 %)
+#### buzaR4b2 – testovací build, -200 BĚŽÍ NA TISKÁRNĚ, podrobný test ještě čeká (flash 95,50 %)
 - **Rychlejší menu:** každý pixel se při otevření menu posílá jednou (dřív až 3×): 580–620 kB → 190–250 kB na displej,
   ~224 → ~83 ms při 21 MHz SPI; krok knobem 73 → 41 kB, posun seznamu 217 → 121 kB. Vzhled pixel po pixelu stejný.
 - Překreslování každých 20 ms místo 40 ms.
 - Volba `BUZA_BOOTLOADER_BIN` (vlastní bootloader v bbf) – v buildech **vypnutá**, bootloader zůstává Prusa 2.6.0.
+- **29. 12.:** buzaR4b2-200 běží na skutečné tiskárně (bootloader Prusa 2.6.0). Verze -400 zatím jen simulátor.
+  Před dalšími pokusy udělaná záloha přes SWD: [`backup_buddy_swd_2026-12-29`](../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md); FW v čipu je bajt po bajtu shodný s bbf.
 - Na tiskárně zkontrolovat: menu svižná, vypadají jako v R4b1, nezůstávají zbytky předchozí obrazovky.
 
 #### buzaR4 – vydání po testu buzaR4b2 na tiskárně (zatím není)
@@ -117,4 +119,6 @@ Podrobně v [`research/bootloader/`](research/bootloader/README.md).
   → kandidát **2.6.50** (jen data + CRC).
 - Na šířku: prototyp **2.6.51** (změna kódu, v emulátoru OK) – první test jen se zálohou přes SWD a ST-Linkem.
 - Firmware nový bootloader nainstaluje z bbf (jen vyšší verze); podpis Prusy jen varuje (IGNORE).
+- **29. 12.:** sektory 1–4 na skutečné desce = Prusa 2.6.0, ale preboot (sektor 0) se od staženého souboru liší v 213 bajtech.
+  FW ho u bootloaderu 2.x nepřepisuje, takže kontrola hashe platí jen pro sektory 1–4.
 - Otevřené: vlastní klíč pro podepisování vs. vypnutí kontroly podpisu.
