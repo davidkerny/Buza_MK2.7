@@ -1,6 +1,6 @@
 # GUI v2 – landscape UI of the Bůža MK2.7, as built
 
-Status: **buzaR4 = the major GUI overhaul**, in 9.2.0 buzaR4b1/b2 (test builds, simulator only), release **buzaR4** after the printer test.
+Status: **buzaR4 = the major GUI overhaul**, in 9.2.0 buzaR4b1/b2 (test builds; b2-200 runs on a real printer since 2026-12-29), release **buzaR4** after the printer test.
 Pepík Cajzl's design system is one colour (beige) and one font (Arial); this document is the opposite of that.
 Source of truth: fw tree `fw_9.2.0_rot90`, branch `rot90` (`c394ac8e`); patches in
 [`BUZA_MK2.7_9.2.0/patches/rot90/`](../../BUZA_MK2.7_9.2.0/patches/rot90/) 0035–0067 (0068 = bootloader build option). Change log: [`../ZMENY.md`](../ZMENY.md) (Czech).
