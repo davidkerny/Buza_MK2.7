@@ -1,8 +1,10 @@
 # CONTEXT – current state, where things are, how to build and simulate
 
-## State (2026-12-25)
+## State (2026-12-29)
 - Base **Prusa 9.2.0+17496**. Released: 9.2.0 buza3/buzaR3 (`fw-9.2.0-buza3`, buzaR3-200 printer-tested).
-- Test builds **buzaR4b1**, **buzaR4b2** (landscape GUI v2, simulator only, flash 95.50 %). Next: printer test → release **buzaR4**.
+- Test builds **buzaR4b1**, **buzaR4b2** (landscape GUI v2, flash 95.50 %). buzaR4b2-200 runs on a real printer since 2026-12-29,
+  -400 simulator only. Next: finish the printer checklist (T08) → release **buzaR4**.
+- SWD backup of the test board: [`backup_buddy_swd_2026-12-29`](../../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md). Its preboot (sector 0) differs from the stock file.
 - **Landscape only from buzaR4**: every MK2.7 has the display mounted landscape, so a release = 2 bbf (`buzaR<N>-200`, `-400`).
   Portrait builds ended with buza3. `patches/portrait` stays only as the base layer under `patches/rot90`.
 - GUI spec: [`../design/GUI_v2.md`](../design/GUI_v2.md). Change log (Czech): [`../ZMENY.md`](../ZMENY.md).
