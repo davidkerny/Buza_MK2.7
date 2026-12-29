@@ -28,7 +28,7 @@ even for a cajzl.
 | File | What | Status |
 |---|---|---|
 | `BUZA_MK27_9.2.0_buzaR3-200/400.bbf` | landscape, current release | buzaR3-200 tested on a real printer |
-| `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf` | **buzaR4 = major GUI overhaul** (test build): brand-new landscape GUI v2, new home, printing, pre-print, file list with thumbnails, one-line footer, faster menus | simulator only, printer test pending |
+| `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf` | **buzaR4 = major GUI overhaul** (test build): brand-new landscape GUI v2, new home, printing, pre-print, file list with thumbnails, one-line footer, faster menus | buzaR4b2-200 runs on a real printer (2026-12-29), checklist still open; -400 simulator only |
 | [pre-release `fw-9.2.0-buzaR4b2-alpha1`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b2-alpha1) | **ALPHA test pack**: the same GUI build + bbfs that install the BŮŽA splash bootloader 2.6.50 or the way back (2.6.52), raw bootloaders for the ST-Link. Test scenario: [`TESTING_buzaR4b2_alpha.md`](BUZA_MK2.7_9.2.0/TESTING_buzaR4b2_alpha.md) – ST-Link backup first! |
 | `BUZA_MK27_9.2.0_buza3-200/400.bbf` | portrait, the last one | released with buzaR3, not printer-tested |
 
