@@ -104,7 +104,7 @@ Remaining risks:
 
 1. ST-Link on SWD, printer powered from its PSU. **Full 1 MB internal-flash backup, read twice, compare sha256** (`references/swd-debugging.md`,
    `flash-xflash-swd.md` of the skill). Keep the stock `bootloader.bin` (sha256 `e0ce69d2…`) and the backup next to each other.
-2. First flash **over SWD, sectors 1–4 only**: write `bin[0x4000:]` to `0x08004000` (preboot sector 0 untouched; it is identical anyway), verify, reset.
+2. First flash **over SWD, sectors 1–4 only**: write `bin[0x4000:]` to `0x08004000` (preboot sector 0 untouched; it can differ from the stock file, see `TESTING_buzaR4b2_alpha.md` step 1), verify, reset.
 3. Expect: landscape splash `ORIGINAL / BŮŽA MK2.7`, bar, `Bootloader 2.6.51`, then the app boots as before (the app sees 2.6.51 ≥ its required 2.6.0 and leaves it).
    If the screen is blank or frozen: SWD recovery (step 6).
 4. Drive the screens on the printer: (a) USB stick with a newer `.bbf` + update flag from the app → `New firmware` FLASH/SKIP with countdown, turn the knob,
