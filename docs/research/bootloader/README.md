@@ -26,7 +26,7 @@ and an ST-Link on the bench.
 | File | Glyphs 0/1/2/3 | Status |
 |---|---|---|
 | `…-2.6.50-HN_ORIGINAL-Roman16_BUZA-MK2.7-Bold26_g3-SALINA_CHOSEN_UNTESTED.bin` | ORIGINAL / BŮŽA / MK2.7 / ŠALINA (Helvetica Neue) | **CHOSEN** |
-| `…-2.6.51-LANDSCAPE_PROTOTYPE_…_UNTESTED_CODE_PATCH.bin` | the same, landscape code patch | **CHOSEN** prototype, emulator only |
+| `…-2.6.51-LANDSCAPE_PROTOTYPE_…_UNTESTED_CODE_PATCH.bin` | the same, landscape code patch | **CHOSEN** prototype, works on a real printer (2026-12-29) |
 | `…-2.6.50-HN-BUZA_MK2.7_g3-SALINA_UNTESTED.bin` | first Helvetica Neue try | superseded by the CHOSEN one |
 | `…-2.6.50-BUZA_diacritics_MK2.7_g3-SALINA/HOKNA/KEMA_UNTESTED.bin`, `…-BUZA_MK2.7_g3-…`, `…-ORIGOS_…` | Liberation Sans (Arial clone, squeezed) | **superseded, never use** (typography rules) |
 | `…-variantB_rotated_BUZA_diacritics_MK2.7_UNTESTED_NOT_RECOMMENDED.bin` | rotated glyphs, `font_t` 28×119 | **do not use**: glyph positions are code immediates, so the words land on the progress bar, ORIGINAL is clipped and the rest stays sideways (`images/mockups/variantB_*`) |

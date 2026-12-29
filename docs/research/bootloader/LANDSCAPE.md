@@ -1,6 +1,6 @@
 # Landscape bootloader for the Bůža MK2.7: prototype 2.6.51 (CODE PATCH, UNTESTED ON HARDWARE)
 
-Status: **research prototype, emulator-verified only.** Nothing was flashed, no hardware was touched, `Buza_MK2.7_work/fw_9.2.0_rot90` was not changed.
+Status: **works on a real printer since 2026-12-29** (ST-Link, sectors 1–4; screens and error messages in landscape). When this was written: emulator only, `Buza_MK2.7_work/fw_9.2.0_rot90` was not changed.
 This is the first **code** patch of the bootloader in this project. A CRC-valid bootloader that crashes cannot be healed by the preboot or the app:
 **test only with an ST-Link attached and an SWD backup taken** (section 6).
 
@@ -100,7 +100,7 @@ Remaining risks:
    Data-only retune of the band table if the owner prefers.
 5. **Version policy.** 2.6.51 > 2.6.0, so stock Prusa firmware keeps it; the app never downgrades (README §Recovery).
 
-## 6. Hardware test plan (owner; not done)
+## 6. Hardware test plan (steps 1–3 done 2026-12-29, error screens checked)
 
 1. ST-Link on SWD, printer powered from its PSU. **Full 1 MB internal-flash backup, read twice, compare sha256** (`references/swd-debugging.md`,
    `flash-xflash-swd.md` of the skill). Keep the stock `bootloader.bin` (sha256 `e0ce69d2…`) and the backup next to each other.
