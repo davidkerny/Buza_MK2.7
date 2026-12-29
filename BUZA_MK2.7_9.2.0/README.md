@@ -22,7 +22,7 @@ files stay here for history, new ones are not made. Even Pepík Cajzl can now pi
 | File | What | Tested |
 |---|---|---|
 | `BUZA_MK27_9.2.0_buzaR3-200.bbf` / `-400.bbf` | landscape, **current release** | buzaR3-200 on a real printer |
-| `BUZA_MK27_9.2.0_buzaR4b2-200_TEST.bbf` / `-400_TEST.bbf` | landscape **GUI v2** test build (see below) | simulator only |
+| `BUZA_MK27_9.2.0_buzaR4b2-200_TEST.bbf` / `-400_TEST.bbf` | landscape **GUI v2** test build (see below) | buzaR4b2-200 runs on a real printer (2026-12-29), checklist still open; -400 simulator only |
 | `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait, the last one ever | compiled, not on a printer |
 | `Configuration_MINI.h`, `Configuration_MINI_adv.h` | Marlin config | |
 | [`patches/portrait/`](patches/portrait/) | base layer: everything we changed against clean Prusa v9.2.0 (13 patches) | |
@@ -42,9 +42,9 @@ files stay here for history, new ones are not made. Even Pepík Cajzl can now pi
 
 What we **didn't** touch: thermal protection, heating, safety checks. Those stay exactly Prusa's. We joke about Brno, not about a hotend on fire.
 
-### buzaR4 – major GUI overhaul (test build buzaR4b2, not tested on a printer yet)
+### buzaR4 – major GUI overhaul (test build buzaR4b2, the -200 runs on a real printer)
 
-**Testing:** follow [`TESTING_buzaR4b2_alpha.md`](TESTING_buzaR4b2_alpha.md) (ST-Link backup → GUI → BŮŽA bootloader 2.6.50 → way back 2.6.52 → optional landscape bootloader 2.6.51). Files: GitHub pre-release `fw-9.2.0-buzaR4b2-alpha1`.
+**Testing:** follow [`TESTING_buzaR4b2_alpha.md`](TESTING_buzaR4b2_alpha.md) (ST-Link backup → GUI → BŮŽA bootloader 2.6.50 → way back 2.6.52 → optional landscape bootloader 2.6.51). Files: GitHub pre-release `fw-9.2.0-buzaR4b2-alpha1`. SWD backup of a real board: [`backup_buddy_swd_2026-12-29/`](backup_buddy_swd_2026-12-29/README.md).
 
 Not a polish, a rebuild: every screen of the landscape UI got a new layout, new buttons, new icons, a new footer and a
 faster redraw. The biggest change since we put a MINI board into an MK3 frame and called it Bůža. Pepík Cajzl calls it

@@ -1,6 +1,7 @@
 # buzaR4b2 ALPHA – test scenario (GUI overhaul + BŮŽA bootloader)
 
-Alpha = nothing here has run on a real printer yet. Firmware tested in the simulator, bootloaders in the emulator.
+**Status 2026-12-29:** step 1 is done and `buzaR4b2-200` runs on a real Bůža with Prusa's bootloader 2.6.0. The step 2 checklist is
+still open. The `-400` build (simulator) and the bootloaders 2.6.50 / 2.6.51 / 2.6.52 (emulator) have not been on real hardware yet.
 Do the steps **in order** and stop at the first thing that smells. Take a photo or a video of every new screen.
 
 Files are in the GitHub pre-release `fw-9.2.0-buzaR4b2-alpha1` (check them against `SHA256SUMS.txt`).
@@ -20,6 +21,7 @@ higher** than the one in the printer (never down). That's why the way back is 2.
 The bootloader splash is still drawn portrait (the landscape one is step 5), so on the MK2.7 it shows sideways. That's expected.
 
 ## 0. What you need
+- Wiring table and a Windows / OpenOCD way (no Python): [`backup_buddy_swd_2026-12-29/`](backup_buddy_swd_2026-12-29/README.md). An ST-Link V3 needs VTref connected.
 - ST-Link (V2 or V3) on the SWD pins of the Buddy board (SWDIO, SWCLK, GND, VTref to 3V3; NRST optional), printer on its PSU.
   SWD only works on boards with the broken appendix – every Bůža board has it broken, otherwise it would not run our firmware.
 - pyOCD: `uv venv -p 3.12 ~/stlink_venv && uv pip install --python ~/stlink_venv/bin/python pyocd && ~/stlink_venv/bin/pyocd pack install stm32f407vg`.
@@ -32,10 +34,13 @@ P=~/stlink_venv/bin/pyocd; T="-t stm32f407vg -M attach -O frequency=4000000"
 $P commander $T -c halt -c 'savemem 0x08000000 0x100000 mini_flash_1.bin' -c 'savemem 0x1FFF7800 528 mini_otp.bin' -c 'savemem 0x1FFFC000 16 mini_optbytes.bin' -c resume
 $P commander $T -c halt -c 'savemem 0x08000000 0x100000 mini_flash_2.bin' -c resume
 sha256sum mini_flash_1.bin mini_flash_2.bin      # must be equal, otherwise read again
-head -c 131069 mini_flash_1.bin | sha256sum     # stock MINI bootloader = e0ce69d2…0a0a
+tail -c +16385 mini_flash_1.bin | head -c 114685 | sha256sum     # stock bootloader 2.6.0, sectors 1-4 = 7ff816ca…96e5
 ```
+Sector 0 (preboot) is left out of the check on purpose: on a real board it differed from the stock file and the firmware does not rewrite it on a 2.x
+bootloader. The hash of the whole stock file (`e0ce69d2…0a0a`) therefore does not have to match.
 Keep the backup on a second disk. The external flash (resources) and the EEPROM (settings) are not in it – they come back from a bbf.
 ✅ two identical dumps → go on. ❌ "No available debug probes" / "IDCODE error" → udev rule, wiring, VTref; don't continue without a backup.
+**Result 2026-12-29: ✅** two identical dumps, sectors 1-4 = stock 2.6.0, see [`backup_buddy_swd_2026-12-29/`](backup_buddy_swd_2026-12-29/README.md).
 
 ## 2. New GUI (bootloader untouched)
 Flash `…buzaR4b2-200_ALPHA.bbf` like any bbf (signature warning → IGNORE). Check:
@@ -73,7 +78,7 @@ $P load -t stm32f407vg -O frequency=4000000 --base-address 0x08004000 bootloader
 $P commander $T -c halt -c 'savemem 0x08004000 114685 readback.bin' -c reset
 cmp readback.bin bootloader-mini-2.6.51-LANDSCAPE-PROTOTYPE-SWD-ONLY_at_0x08004000.bin && echo OK
 ```
-Sector 0 (preboot) stays untouched – it is identical anyway.
+Sector 0 (preboot) stays untouched. It can differ from the stock file (step 1); 2.6.51 has not been tried with a different preboot.
 - [ ] Splash in landscape: ORIGINAL / BŮŽA MK2.7, progress bar, "Bootloader 2.6.51", then the firmware boots as before.
 - [ ] Repeat the screens from step 3 (New firmware FLASH/SKIP, signature warning, Flashing %) – all must sit on the screen in landscape.
 - [ ] Optional: update flag without a USB stick → error screen #12602 with RESET.
@@ -87,6 +92,7 @@ $P load -t stm32f407vg -O frequency=4000000 --base-address 0x08000000 bootloader
 # or everything as it was before step 1 (bootloader + firmware):
 $P load -t stm32f407vg -O frequency=4000000 --base-address 0x08000000 mini_flash_1.bin
 ```
+The stock file also replaces the preboot in sector 0; only your own `mini_flash_1.bin` brings back the original one.
 Then flash a normal bbf from USB (resources in the external flash must match the firmware). Never write OTP or option bytes.
 
 ## 7. Report back
