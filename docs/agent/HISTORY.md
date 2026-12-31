@@ -222,6 +222,88 @@ Všechno změřené na holé desce přes ST-Link, fleška majitele.
 - Reakce knobu 1–34 ms, seznam 80–187 ms, Back 111–218 ms.
 - Neověřeno: stav „Ready“, text o ventilátoru, jiné flešky, Ethernet s kabelem, build `-400`, skutečný tisk, instalace bootloaderu z bbf.
 
+### buzaR4b11 (31. 12., patche 0095–0105, flash 902080 B = 98,43 %, RAM 70,79 %, CCM 99,41 %)
+
+**Editor G-kódu** (`screen_gcode_editor.*`, `buza_gcode_text.*`, `buza_gcode_commands.*`)
+- Podržet knob na složce nebo na Back → New G-code, New folder. Podržet na `.gcode` → Edit. `.bgcode` je zabalený, Edit nemá.
+- Otevře se na prvním příkazu, náhledy a poznámky ze sliceru přeskočí (hledá v prvních 256 kB). Klik = úprava řádku na klávesnici pro G-code, nejvýš 128 znaků.
+  Podržet = New line, Insert command (18 hotových, třeba „Warm up bed 10 min“), Delete, Go to start, Go to end, Save. Neuložené změny = `*` v hlavičce.
+- V RAM jsou jen změny, takže nezáleží na velikosti. Uložení píše kopii vedle a na konci ji prohodí, ukazuje procenta, klik ho zruší a původní soubor zůstane.
+- Soubor jde i zkopírovat (Move or copy → Copy here); ve stejné složce se zeptá na nový název.
+- ⚠ Ručně psaný G-code jede bez limitů ze sliceru. „Move“ potřebuje nejdřív Home.
+
+**Zadávání textu** (`dialog_text_input.*`, `window_edited_text.*`): všude stejná obrazovka, kurzor, zakázané znaky na klávesách chybí, dlouhý text se zmenší a zalomí.
+
+**Menu**
+- Všude Back. Experimental se ptá jen po změně. Resety a mazání se ptají, výchozí je bezpečná odpověď.
+- Podržet v Settings = posun Z jako v ostatních menu (dřív Experimental). Vybraný plát má ✓. Message history je i v Info.
+- Hotový tisk ukáže 100 %, i když G-code nemá M73. Cooldown v Move funguje, i když hřeje jen podložka.
+- Stejné názvy na řádku i v nadpisu, „G-code“ se píše jedním způsobem.
+- Nové texty nejsou přeložené, v jiném jazyce než angličtině zůstanou anglicky.
+
+**Experimental:** Filament sensor MINI / MK3S (obrácená logika, čte se jednou při startu), Homing sensitivity X/Y, Crash sensitivity X/Y, Crash period X/Y a jejich reset.
+Nepodařený homing se teď hlásí jako nepodařený homing, ne jako náraz.
+
+**Chyba z téhle noci, v b10 není:** otočení doleva z první klávesy dalo focus na text a klik tam lítal mezi textem a dialogem donekonečna, GUI stálo.
+Focus teď berou jen klávesy a rám nevrací klik tomu, kdo ho právě odmítl (`window_frame.cpp`).
+
+**Vyzkoušeno na desce** (tiché sestavení, fotky displeje): práce s textem 90 testů, 5153 úprav a 308 uložení s porovnáním proti počítači, 84 schválně nepovedených uložení;
+náhodné klikání v editoru asi 640 kroků (`opice.py`, seed 1, 2, 3) bez zamrznutí; kopie 9,3 MB a její zrušení; tisk ručně psaného G-kódu bez topení a motorů; senzor filamentu 9 z 9; zásobník displeje nejméně 1,9 kB volných.
+**Nevyzkoušeno:** skutečný tisk, topení z editoru, prahy a homing na celé tiskárně, skutečný senzor z MK3S, vytažená fleška v editoru, plná paměť editoru, `-400`, bootloader z tohohle bbf.
+
+**buzaR4b11, for a human:** 1. New G-code → Insert command → Save → open it again. 2. Edit an old `.gcode`, leave without saving, then with saving. 3. Copy here and cancel it.
+4. Pull the stick out while the editor is open. 5. Rename in the middle of a name with the cursor. 6. Experimental: change something and back, it must not ask. 7. Sound. 8. On a whole printer: homing, crash, a real print.
+Pepík Cajzl edited his G-code with a pen on the display. It printed exactly what he drew: nothing, 40 minutes late.
+
+### buzaR4b12 (31. 12., patche 0106–0110, flash 901544 B = 98,37 %, RAM 70,76 %)
+
+**Chyba v b11: kopírování souboru shodilo desku** („Out of heap memory“, `heap.cpp:43`). Kopie chtěla 16 kB najednou. Po startu je netknutých 18,7 kB haldy
+a Connect si při připojování vezme dalších 11 kB. `new (std::nothrow)` nepomohl: libstdc++ ho pošle do obyčejného `malloc` a ten při nedostatku skončí červenou obrazovkou.
+- `heap.cpp`: nothrow `new` jde přes `malloc_fallible`, takže opravdu vrátí null. Nikdo jiný než náš kód ho nepoužívá.
+- `buza_gcode_text.cpp`: blok nejvýš 8 kB a 12 kB musí zůstat ostatním. Kopie 9,3 MB trvá 31 s místo 27 s, během ní zbývá 18 kB.
+- Stejný postup (tisk, pak kopie), který předtím spadl, prošel. Haldu měří `halda.py`.
+
+**Obrazovky ve stylu dialogů** (`buza_titled_screen.hpp`, `buza_saving_dialog.hpp`): Saving to USB (přesýpačky, procenta vpravo, Abort), Move Z axis, Live adjust Z, Message history („No messages yet“ šedě, Back).
+**Podržet knob = osa Z** (`guimain.cpp`): netiskne se → Move Z, tiskne se → Live adjust Z v každé výšce (dřív jen do 1 mm), bublina nebo dialog → nic navíc.
+Menu pod Tune (Info, Network…) dřív podržením otevřela Move Z uprostřed tisku.
+**Drobnosti:** Sort by je jen v menu složky (podržet na Back). Footer ukazuje i Nozzle a Bed, šedě. COOLDOWN v Preheat zase velkými. Po Insert command stojí kurzor na posledním vloženém řádku.
+
+**Vyzkoušeno na desce:** všechny změněné obrazovky, Abort při kopii, podržení v Settings → Hardware, na hotovém tisku, při tisku čekacího G-kódu a v Tune; 254 náhodných kroků v editoru (seed 4); zásobník displeje nejméně 2,3 kB volných.
+**Nevyzkoušeno:** okno ukládání crash dumpu (bez procent a bez tlačítka), Live adjust Z při skutečném tisku a všechno, co chybělo u b11.
+
+### buzaR4b13 (31. 12., patche 0111–, flash 905592 B = 98,81 %, RAM 71,24 %)
+
+**Editor (T68, nápad majitele):** řádky → klik = kurzor v řádku → klik = klávesnice pod řádky. Okolní řádky zůstanou vidět, upravovaný je nejvýš čtvrtý.
+- `EditedText` = text s kurzorem bez okna; kreslí ho `WindowEditedText` (dialogy) a `BuzaEditedLine` (řádek editoru, dlouhý se posouvá po 16 znacích).
+- `DialogTextInput::exec_keys()` = jen klávesy. Zrušení nahradil Enter: rozdělí řádek. Backspace na začátku řádku ho spojí s předchozím. ✓ = hotovo.
+- Podržet: v řádcích a u kurzoru menu, na klávesnici nejdřív kurzor, podruhé menu.
+- Menu má v záhlaví „Line 12 of 38“. Do 64 kB se řádky počítají hned, dál je tam procento souboru.
+- Go to: Start, End, Line number (v nadpisu je počet řádků), First command, Next layer, Find text, Find next, 25/50/75 %. Dlouhé čtení ukáže okno s procenty a Abort.
+- Undo v menu: jeden krok, jen změna jednoho řádku, po uložení nic. `BuzaGcodeText` si nechá seznam kousků z doby před změnou (asi 400 B RAM). Guma na klávesnici je vlastní krok.
+- Hlavička „Edit: *jméno“, `*` = změněno.
+
+**Pád při New line** (našel majitel na rozpracovaném sestavení, MemManage v `_vsnprintf`): `"%.*s"` čte i text dlouhý 0 a prázdný `std::string_view` má adresu 0. b12 ji nemá.
+Texty ze `string_view` proto skládat přes `copy()`, ne přes `snprintf`. Každý pád se hlásí jako `interrupts_common.cpp:11`, skutečné místo řekne až `pad.py`.
+
+**Soubory:** Properties mají Type (G-code / Binary G-code), složky mají Properties taky (počet složek a souborů, změněno). Údaje ze sliceru jsou zase šedě (b12 je na druhém řádku měla bíle)
+a všude tmavší, `GuiDefaults::ColorSlicerData`. Dlouhý název bez údajů ze sliceru má oba řádky stejně velké (50 až 76 znaků mělo jeden malý a druhý velký).
+**Obrazovky:** Version info a Firmware update stojí na `BuzaTitledScreen` (`buza_info_screens.*`), Back je dole. Soubory Prusy pro ostatní tiskárny jsou zase původní.
+**Texty o pádu:** neposílají k Prusovi, jen varují, že v souboru může být heslo k Wi-Fi.
+**Drobnosti:** Live adjust Z má kresbu uprostřed (seděla o 30 px vlevo). Sensor info píše PINDA. Položky bubliny, které vedou do dalšího seznamu, mají vpravo šipku.
+
+**Chyba při zkoušení:** robot po nahrání nepočkal na start, klikal naslepo a trefil Factory reset → Fix Common Misconfigurations. Zapnul se senzor filamentu a High-flow. High-flow je zpátky, senzor zůstal na přání majitele zapnutý. `flash_fw.py` teď na start čeká, `nastaveni.py` porovná nastavení s výpisem pádu.
+
+**Vyzkoušeno na desce:** tichá sestavení bez ikonky Enter, po zkouškách editoru a knobu se už měnilo jen písmo v Properties: 80 náhodných zkoušek editoru proti vzoru v Pythonu (4 550 úprav, 253 uložení, 39 schválně nepovedených), 318 náhodných kroků knobu bez zamrznutí, soubor 9,3 MB, pád a dotaz na uložení výpisu, Properties názvů s 25 až 95 znaky. Majitel zkoušel editor, kopírování a přejmenování.
+**Nevyzkoušeno:** instalace z bbf včetně ikonky Enter, vytažení flešky v editoru a všechno, co chybělo u b12.
+
+### buzaR4b14 – BETA `fw-9.2.0-buzaR4b14-beta2` (31. 12., patch 0120, flash 905672 B = 98,82 %, RAM 71,24 %)
+Vydaná na pokyn majitele. Proti b13 jen dlaždice USB na úvodní obrazovce, varianta B ze studie tří vzhledů.
+- Náhled 144×118 místo 132×112, dělicí čára zůstala (y 152). Rámeček 2 px je oranžový jen při focusu, jinak černý jako obrazovka.
+- Všechny rohy 5 px: rámeček, náhled i tlačítko. Bez focusu má tlačítko zaoblené i horní rohy, stojí samo jako ostatní dlaždice.
+- Roh menšího obrázku, než je místo, se při focusu nekreslí oranžově.
+- **Vyzkoušeno na desce** (tiché sestavení bez ikonky Enter): focus na USB, Preheat, filamentu a Settings, náhled, zástupný obrázek, druhý vzhled Icons.
+- **Nevyzkoušeno:** „No USB“ v novém vzhledu a všechno, co u b13.
+
 ### Long ZMENY of buzaR4b1 to b10 and of the bootloader, as of 2026-12-31 (newest first)
 
 **buzaR4 – nové GUI, zatím beta**

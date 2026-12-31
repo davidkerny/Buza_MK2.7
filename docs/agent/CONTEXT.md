@@ -1,7 +1,7 @@
 # CONTEXT – current state, where things are, how to build and simulate
 
 ## State (2026-12-31)
-- **Beta out: `fw-9.2.0-buzaR4b10-beta1`** = buzaR4b10-200 + bootloader 2.6.51 (sixth build), on the owner's order. No `-400`. Everything from the owner for the next build is in TASKS (T50-T59).
+- **Beta out: `fw-9.2.0-buzaR4b14-beta2`** = buzaR4b14-200 + bootloader 2.6.51 (sixth build), on the owner's order (patches 0095 to 0120: G-code editor, copying, the same menus everywhere, new USB tile; flash 98.82 %, bbf `0054aa2e…5de4`). No `-400`. The one before: `fw-9.2.0-buzaR4b10-beta1`. The test board has a quiet build of it without the icon of Enter. **Never publish b11** (bbf `fc0fafd4…3dfd`): copying a file can end with "Out of heap memory".
 - Base **Prusa 9.2.0+17496**. Released: 9.2.0 buza3/buzaR3 (`fw-9.2.0-buza3`, buzaR3-200 printer-tested).
 - Test builds **buzaR4b1**, **buzaR4b2** (landscape GUI v2, flash 95.50 %). buzaR4b2-200 runs on a real printer since 2026-12-29,
   -400 simulator only. **buzaR4b3** (patches 0069-0072: background file-list thumbnails, Filament menu focus, scroll bar, four characters on the keyboard keys; flash 95.63 %):
@@ -12,7 +12,7 @@
   **buzaR4b7** (patches 0085-0089: fast start, fast pre-print, no overdraw, two-colour names, new texts, bootloader 2.6.51 packed in; flash 95.99 %): tested on the board in a build with the buzzer off, the bbf itself waits for the owner (T40, T17).
   **buzaR4b8** (patches 0090-0092: modern home screen, big picture in the external flash, file menu, one look of dialogs; flash 96.77 %) and **buzaR4b9** (patch 0093: the same bubble in Preheat; flash 96.89 %) crash at the first Rename, **do not use them**.
   **buzaR4b10** (patch 0094: the crash fixed, menu while the knob is held, lower keyboard; flash 97.01 %, bbf `5ad1a5de…a9a3`) runs on the board since 2026-12-30, loud, bootloader 2.6.51 (T23, T48).
-  Next: T50-T59, a real print, then release **buzaR4** with bootloader 2.6.51.
+  Next: T63, T64, a real print, then release **buzaR4** with bootloader 2.6.51.
 - **The test "printer" is a bare Buddy board with the display** (owner, 2026-12-29): no heaters, motors, sensors or filament. So "runs on the
   printer" in these docs means GUI, USB stick, network and bootloader; no buzaR4 build has printed anything yet, as far as we know. A loaded filament can be faked
   over the ST-Link: one byte in RAM, 0x200006E0 = 2 (PETG) in buzaR4b4, b5 and b6 (b6: done 2026-12-29; `firmware.bin` sits at 0x08020200 in the flash, not 0x08020000), gone after a restart; check the address again in other builds (`config_store_journal()::instance` + 0x168).
@@ -38,7 +38,7 @@ steps; X homes to min; X/Y printer size 100–600 mm at run time (Settings → H
 ## Where things are
 | What | Where |
 |---|---|
-| Released bbf, configs, user README, patches | `BUZA_MK2.7_<ver>/` (9.2.0: `patches/portrait` 13 + `patches/rot90` 94) |
+| Released bbf, configs, user README, patches | `BUZA_MK2.7_<ver>/` (9.2.0: `patches/portrait` 13 + `patches/rot90` 120) |
 | Source trees (not in git here) | `~/Projects/Buza_MK2.7_work/fw_9.2.0` (portrait base), `fw_9.2.0_rot90` branch `rot90` (= what we ship) |
 | Rebuild the trees from this repo | `tools/init.sh <workdir>` (upstream tag + `git am -3` portrait, then rot90) |
 | Release outputs, measurements | `~/Projects/Buza_MK2.7_work/out/` (e.g. `out/buzaR4b2/CHANGES.md`, `out/docs/SPEED_RESULTS_rot90.md`) |
@@ -63,8 +63,10 @@ python utils/build.py --preset mini --build-type release --bootloader yes --skip
 ### The test board as a robot (over the ST-Link, scripts in `C:\buza\robot`, not in this repo)
 - `deska.py do "r2 c w500 s:name"` turns, clicks and takes real pictures of the display; `odezvy.py` times the reactions, `start_cely.py` the start-up,
   `kresleni.py` / `usb_cteni.py` list every drawn rectangle / read sector with its caller. The core stands still only while a picture is taken.
-- **Quiet build** for the night: `stav.ps1` switches the buzzer pin off (`BUZA_TICHO` in `hal_msp.cpp`), `-Hlasite` = the only build to deliver. `flash_fw.py` refuses a loud one.
+- **Quiet build** for the night: `stav.ps1` switches the buzzer pin off (CMake `BUZA_QUIET`, default off), `-Hlasite` = the only build to deliver. `flash_fw.py` refuses a loud one.
 - Never take a picture while the board may restart: the injected code leaves the interrupts off and the bootloader then waits for its clock forever.
+- `opice.py` = random turns, clicks and holds in the G-code editor (same seed, same steps), `test_editor.py` = the text engine alone, run from RAM on the board; `senzor.py` = truth table of the filament sensor.
+- Take a picture before counting keys: menus and the file list remember their place. A wrong count opens somebody else's file.
 - Heating on the bare board ends in PREHEAT ERROR after 20 s, enough for a look at the printing screen.
 
 ### Build on Windows (done 2026-12-29, everything in `C:\buza`, nothing installed system-wide)

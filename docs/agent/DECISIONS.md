@@ -77,3 +77,20 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-30 · buzaR4b8 · Wording: "Filament already loaded. Load anyway?"; "G-code for another filament type."; "Print fan error": "Print fan not spinning. / Check for debris. / Inspect wiring.", the hotend fan the same way.
 - 2026-12-30 · buzaR4b8 · Cog glyph: eight teeth narrowing to the tip, a gap at the top (teeth on the axes looked like the logo of a rock band). Joystick base with one pixel off the two bottom corners. Both picked by the owner (C, E).
 - 2026-12-30 · buzaR4b9 · The same bubble in Preheat, all five items (owner's pick). It starts at x 116, so the names of the filaments stay visible. No new stored values, only `filament_order` and the visibility bits of Prusa.
+- 2026-12-31 · buzaR4b11 · The way out is called **Back** everywhere and stands first. "Return" sounded like Enter on a keyboard (owner).
+- 2026-12-31 · buzaR4b11 · A text scrolls only when it does not fit: first a smaller font, then two rows, then scrolling (owner).
+- 2026-12-31 · buzaR4b11 · Every text is typed on the same screen. Holding the knob moves the cursor, a click goes back to the keys. In the editor a hold on a line opens its menu.
+- 2026-12-31 · buzaR4b11 · The editor keeps only the changes in RAM and saves a copy next to the original, swapped at the end. So the size does not matter and a pulled stick cannot leave half a file under the old name. `.bgcode` has no Edit.
+- 2026-12-31 · buzaR4b11 · A reset or a delete always asks, with the focus on the safe answer. Leaving a screen asks only after a real change.
+- 2026-12-31 · buzaR4b11 · The filament row stays "Other" (owner), not "Show all".
+- 2026-12-31 · buzaR4b12 · **Holding the knob = the Z axis** (owner): Move Z when nothing prints, Live adjust Z during a print, at any height. Rows with their own menu (files, filaments, lines) open that, texts move the cursor.
+- 2026-12-31 · buzaR4b12 · A whole screen looks like the dialogs, too: orange title, grey line, content in the middle, a real button at the bottom. No "click to go back / cancel" texts (owner).
+- 2026-12-31 · buzaR4b12 · Sort by is only in the menu of the folder (hold on Back): it sorts the folder, not the file (owner).
+- 2026-12-31 · buzaR4b12 · COOLDOWN in Preheat stays in capitals (owner), the only exception from sentence case in menus.
+- 2026-12-31 · buzaR4b13 · Editor: lines, then the cursor, then the keyboard with the lines around (owner's idea). No wrapping, a long line moves to the side.
+- 2026-12-31 · buzaR4b13 · Undo takes back only the last change of one line, no history and no Redo (owner: "so that we don't get tangled").
+- 2026-12-31 · buzaR4b13 · A crash of this firmware is nothing for Prusa: no reports@prusa3d.com, only a warning that the file may hold the Wi-Fi password (owner).
+- 2026-12-31 · buzaR4b13 · The slicer's data in names are darker grey everywhere (owner: "visual smog"). One constant, `GuiDefaults::ColorSlicerData`.
+- 2026-12-31 · buzaR4b13 · The Z probe is called PINDA in Sensor info (owner), the MK2.7 has a SuperPINDA, no M.I.N.D.A.
+- 2026-12-31 · buzaR4b14 · USB tile on Home: the picture up to the edges, a 2 px orange frame only with the focus (owner's pick B of three). All its corners 5 px like everything else.
+- 2026-12-31 · buzaR4b12 · Big blocks of heap only with `new (std::nothrow)` and with 12 kB left for the network. Everybody else gets a redscreen when the heap is empty.
