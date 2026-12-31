@@ -1,0 +1,357 @@
+# HISTORY – the long texts, for agents
+
+The detailed change log and the README of 9.2.0 as they were on 2026-12-30, before the texts for people got short. Order here: oldest first.
+Nothing is shortened. New details about a build go to the end of part 1, the short points to [`../ZMENY.md`](../ZMENY.md) (newest on top).
+Versions 4.3.1, 5.1.2 and 6.6.0 are not here: [`../research/HODNOTY_VERZI.md`](../research/HODNOTY_VERZI.md). Pepík Cajzl waits for the film.
+
+Correction to part 2: "thermal protection stays exactly Prusa's" holds for the code, not for the limits (HODNOTY_VERZI.md, Temperatures).
+
+## Part 1: change log (Czech)
+
+Od nejstarší verze po nejnovější. U každé verze: co se změnilo, stav testu a rozhodnutí, která tehdy padla a pořád platí.
+Patche proti čistému Prusa firmwaru: `BUZA_MK2.7_<verze>/patches/` (`portrait/` = základ, `rot90/` = displej na šířku nad ním).
+
+**Od buzaR4 se pro MK2.7 staví jen verze na šířku (`buzaR…`)** – všechny MK2.7 mají displej namontovaný na šířku.
+Poslední verze na výšku (`buza…`) jsou 8.0.3 buza3 a 9.2.0 buza3.
+
+Označení verzí: `9.2.0+17496.buzaR4b2-200`
+- `9.2.0+17496` = oficiální verze Prusy a číslo buildu MINI (Prusa Connect se dívá jen na tuhle část; nikdy žádný `-suffix`),
+- `buzaR` = displej na šířku 320×240 (`buza` = na výšku, jen do buza3), číslo = naše pořadí od 1 pro každou základní verzi Prusy,
+  `b<M>` = testovací build (beta),
+- `-200` / `-400` = X/Y motory 1,8° / 0,9°.
+
+---
+
+### 6.4.2 – oprava pomalého Cancel
+- Příčina: `HOMING_FEEDRATE_INVERTED_Z` je v 6.4.2 v mm/min, v configu bylo `30 // mm/s` → Z jelo při Cancel/Stop, pauze
+  a výměně filamentu 0,5 mm/s. Teď `(20 * 60)` = 20 mm/s.
+- Rychlosti a zrychlení jako MK3.5 (max. feedrate X/Y 200, accel {1250, 1250, 400, 4000}, default accel 1250, jerk X/Y 8, Z 2).
+- 200/400krokové motory: CMake `BUZA_XY_MOTOR_STEPS` → 100 / 200 kroků/mm; X/Y kroky vždy z buildu, ne z uložené konfigurace.
+
+### 8.0.2 – nová základní verze (jen zkompilováno, netestováno)
+- Přeneseno z 6.4.2: rozměry 248×212×210, směry (X, Z obráceně), X home na min, PINDA offset, MBL 21×21, PID, kroky
+  (E 133, Z 400), Z proud 450 mA, rychlosti MK3.5, park/load pozice, load/unload pro direct drive, max. teplota 305 / 125 °C.
+- Prusa část configu přesunula do kódu (max. teplota v `tools_buddy.cpp`, rychlosti a ramming load/unload, selftest X pro home na min).
+- Rozhodnutí: verze pro Connect = oficiální číslo Prusy + build MINI (vlastní označení Connect přepne do read-only).
+- Rozhodnutí: bezpečnost (teplotní ochrany, limity pohybu, selftest) zůstává Prusy; Kernyho „selftest vždy passed“ a ±20 mm tolerance se nepřebírá.
+- Rozhodnutí: limity pohybu podle MK3.5; 400kroková verze má nižší limity pro všechny pohyby firmwaru. Crash detection výchozí vypnutá.
+- Pozor: návrat z 8.x na 6.4.2 může smazat nastavení (konfigurace se migruje jen dopředu).
+
+### 8.0.3 (Prusa v8.0.3+17111)
+- Prusa: opravy lwIP a pádu při skenu Wi-Fi.
+- Z Kernyho 6.6.0: ikony hlavního menu, oranžové logo, Experimental menu (Nastavení → Hardware: kroky/směry/proudy X Y Z E,
+  Z délka), `ALLOW_MISSING_OTP` (bez BSOD na prázdném OTP).
+- **Ignore Calibration** (Nastavení → Hardware, výchozí vypnuto): žádný průvodce kalibrací ani „Please complete Calibrations“.
+- Home screen: „BUZA MK2.7 …“ místo „PRUSA MINI …“.
+- Pozor: uložené X/Y kroky přebijí build → po flashi 400krokové verze „Reset steps“.
+- Na šířku (experimentální): problikávání vyřešeno přes ST-Link – MADCTL 0xA0 (knob vpravo) vrací F0/F8/E8, kontrola resetu
+  přijímá E0/F0/F8 jako Prusa; skutečné zaseknutí displeje = plný reset jako u Prusy. Sensor Info už neusekává názvy.
+- **buza1 / buzaR1:** schéma označení verzí, vycentrované přesýpací hodiny, širší název souboru.
+- **buza2 / buzaR2:** G-cody pro MK3.5 jdou tisknout (rozhodnutí: kompatibilní, pro Connect zůstává MINI).
+- **buza3 / buzaR3 – VYDÁNO (`fw-8.0.3-buza3`):** X-axis length / Y-axis length v Experimental menu (±20 mm od 248/212),
+  ověřeno v simulátoru (gdb). Poslední vydání 8.0.3.
+
+---
+
+### 9.2.0 (Prusa v9.2.0+17496)
+- Všech 10 Bůža + 15 rot90 commitů přeneseno (`git am -3`); Experimental a Ignore Calibration zůstávají v Nastavení → Hardware.
+- Z Prusy pro MINI: menu Printer Functions (Nastavení i Tune), rychlejší Connect a start plain G-codu před koncem stahování,
+  PrusaLink upload, Wi-Fi na nejsilnější AP, bezpečnostní opravy, pauza u vršku Z už neujede níž, Z se nebrousí o doraz,
+  bez zamrznutí displeje po startu, M92 se při homingu neresetuje. Jas displeje ne pro MINI.
+
+#### buza1 / buzaR1 – první build, netestováno
+
+#### buza2 / buzaR2 – testovací, NEVYDÁNO
+- X/Y-axis length 100–600 mm = velikost tiskárny: dojezd, homing, síť 21×21 přes celou plochu, dosah sondy, oblast tisku,
+  parkování, výpadek proudu, selftest X/Y, Move Axis, kalibrace první vrstvy (G26 se přizpůsobí, vyžaduje X ≥ 100).
+- Oprava: pohyb za 248/212 mm se dřív tiše zahodil (`position_is_reachable` brala pevnou velikost).
+- buzaR2: logo BŮŽA MK2.7 na úvodní obrazovce. Ověřeno v simulátoru (gdb, uloženo 400/300).
+
+**Porada 22. 12. – test buzaR2 na tiskárně:** 9.2.0 funguje, boot logo ✅; „délka osy Y nefunguje“ ❌ → chyba ve FW není:
+- Y-axis length je maximální **souřadnice** (ne délka pojezdu); parkování ze sliceru `G1 X241 Y201` se změní jen při délce < 201.
+- Postup: Control → Move Axis, Y po 1 mm dopředu až k nárazu, délku nastavit o 2–3 mm méně, uložit přes **Yes**.
+- Lepší: v end G-codu místo `G1 X241 Y201` dát `G27 W0` (FW parkuje 10 mm od nastavených konců). Občasný náraz = spíš nepřesné homování Y.
+- Rozhodnutí: GUI úpravy jen ve verzi na šířku a jen vzhled; pohyby, teploty a bezpečnostní kontroly zůstávají Prusy.
+- Rozhodnutí: na chybových obrazovkách a varováních žádné QR kódy ani „Scan me“; červené obrazovky jinak beze změny.
+
+#### buza3 / buzaR3 – VYDÁNO (`fw-9.2.0-buza3`), buzaR3-200 otestováno na tiskárně
+- Úkoly z porady: stavové texty a footer nejmenším písmem, Printing/Remaining time v jedné rovině, „Heating disabled…“
+  se vejde, červené obrazovky a varování bez QR, obrazovka s náhledem knobem za posledním tlačítkem, docs anglicky v hantecu.
+- Na šířku: footer 36 px, varování o řádek níž a o znak zleva, časy blíž popiskům, „Messages“ místo zkratky.
+- **buza3 je poslední verze na výšku.**
+
+#### Rozhodnutí 24. 12. (po buzaR3) – platí pro buzaR4 a dál
+- **Jen displej na šířku.** Všechny MK2.7 mají displej na šířku, proto se od buzaR4 vydávají jen 2 soubory (`buzaR<N>-200/-400`)
+  – displej na výšku má už jen Pepík Cajzl, protože si tiskárnu postavil na bok;
+  verze na výšku se nestaví (UI by se ladilo dvakrát). `patches/portrait` zůstává jen jako základ pod `patches/rot90`.
+- Nový vzhled **GUI v2** (klid PrusaSliceru 3.0, barvy Prusy): černé pozadí, bílé písmo, oranžová #F8651B pro výběr,
+  šedé #3A3A3A dlaždice a tlačítka, žádná modrá (panel MINI neukáže tmavé polotóny). Specifikace: [`design/GUI_v2.md`](../design/GUI_v2.md).
+- Back / Cancel / No vždy vlevo, akce dopředu vpravo; bezpečná výchozí volba zůstává Prusy.
+- Dvě velikosti písma (11×18 a 7×13), 9×16 vypuštěno (−12 kB). Vydání bez `DEVELOPMENT_ITEMS` jako oficiální Prusa (−32 kB, Experimental zůstává).
+- Typografie: jen Helvetica Neue (licencovaná, nikdy v gitu), Arial a klony zakázané, proporce písma se nemění.
+- Postup: majitel schvaluje screenshoty ze simulátoru, bbf až po schválení; testy na tiskárně (rychlost i celé UI) najednou na konci.
+
+#### buzaR4 – VELKÁ PŘESTAVBA GUI (major GUI overhaul)
+Ne vylepšení, ale nové GUI: každá obrazovka na šířku má nové rozložení, tlačítka, ikony, footer a rychlejší překreslování.
+Testovací buildy b1 a b2 níže, vydání buzaR4 po testu na tiskárně. Pepík Cajzl tomu říká „nový skin“, stejně jako
+říká šalině „tramvaj“ a myslí si, že je to totéž.
+
+##### buzaR4b1 – testovací build, GUI v2, jen simulátor (flash 95,47 %)
+- **Home:** 2×3 dlaždice 96×80 kreslené v kódu, ikony 48×48; nahoře jen „BUZA MK2.7“ (verze v Info → Version info).
+- **Printing:** náhled 136×124 vlevo (nejlepší QOI z G-codu; bez náhledu koule, kostka nebo B podle názvu souboru),
+  název souboru bílým 11×18 bez přípony (4 s stojí, pak roluje), oranžový stav, %, tenký oranžový pruh, Elapsed / Remaining,
+  tlačítka 96×40 ikona + text (Tune, Pause, Stop / Resume / Again, Home, Ready), po Stop zbývající čas „-“.
+- **Pre-print:** název souboru v hlavičce, náhled 220×124, Print time / Material / Used, Back vlevo, Print vpravo.
+- **Seznam souborů:** náhledy 16×16 – hned zástupný obrázek, skutečné se dočtou postupně.
+- **Footer:** jeden řádek, 4 položky: tryska a podložka napevno, dvě volitelné (výchozí filament, rychlost).
+- **Menu a dialogy:** oranžový pruh s bílým písmem, hlavičky i položky normálními písmeny („Load filament“), zkratky zůstávají;
+  Stop se ptá „Do you really want to stop the print?“; „Sort files by“; chybové obrazovky ukazují MK2.7 místo MINI.
+
+##### buzaR4b2 – testovací build, -200 BĚŽÍ NA TISKÁRNĚ, podrobný test ještě čeká (flash 95,50 %)
+- **Rychlejší menu:** každý pixel se při otevření menu posílá jednou (dřív až 3×): 580–620 kB → 190–250 kB na displej,
+  ~224 → ~83 ms při 21 MHz SPI; krok knobem 73 → 41 kB, posun seznamu 217 → 121 kB. Vzhled pixel po pixelu stejný.
+- Překreslování každých 20 ms místo 40 ms.
+- Volba `BUZA_BOOTLOADER_BIN` (vlastní bootloader v bbf) – v buildech **vypnutá**, bootloader zůstává Prusa 2.6.0.
+- **29. 12.:** buzaR4b2-200 běží na skutečné tiskárně, i s bootloaderem BŮŽA 2.6.50. Verze -400 zatím jen simulátor.
+  Před dalšími pokusy udělaná záloha přes SWD: [`backup_buddy_swd_2026-12-29`](../../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md); FW v čipu je bajt po bajtu shodný s bbf.
+- Na tiskárně zkontrolovat: menu svižná, vypadají jako v R4b1, nezůstávají zbytky předchozí obrazovky.
+
+##### buzaR4b3 – testovací build, -200 BĚŽÍ NA TISKÁRNĚ (flash 95,63 %)
+- **Náhledy v seznamu souborů se čtou na pozadí.** Dřív na každý obrázek čekal knob: změřeno přes ST-Link 23–232 ms
+  na soubor (medián 35 ms). Teď je čte pracant s nižší prioritou a při rolování zbytek zahodí.
+- **Keš na 11 náhledů**, vydrží i zavření seznamu; soubor se čte znovu, jen když se změní.
+- **Zobrazí se i větší náhledy 16×16.** Limit 512 B zahodil 54 z 72 čtení, proto většina řádků měla jen zástupný obrázek.
+- **Zmizela bílá čárka nad náhledem** – hlavička obrázku se kreslila jako pixely.
+- **Posuvník napravo** v seznamu souborů a v každým menu, co se nevejde na obrazovku (4 px, stříbrný).
+- **Menu Filament se otevře na „Change Filament“**, když je zavedený filament.
+- **Klávesnice ukazuje všechny znaky na klávese** („pqrs“, „wxyz“, „()[]“), dřív se čtvrtý uřízl. Psát šel vždycky.
+- Paměť: náhledy leží v dosud volné CCM RAM (98,94 %), hlavní RAM 70,95 %.
+- Pepík Cajzl si pro každý obrázek pořád chodí do sklepa osobně.
+- **29. 12. na tiskárně (majitel):** nahrálo se z flešky bez jediné otázky (bootloader 2.6.51, třetí sestavení). Náhledy naskakují,
+  bílá čárka je pryč, posuvník i klávesnice fungují. **Kreslení je podle něj ještě rychlejší než v b2** – to je dojem, ne měření.
+- Zbývá: změřit „po“ přes ST-Link, potvrdit Change Filament.
+
+##### buzaR4b4 – testovací build, -200 BĚŽÍ NA TISKÁRNĚ (flash 95,68 %)
+- **Náhledy prvních 6 souborů se čtou už na úvodní obrazovce**, vteřinu po jejím otevření nebo po zasunutí flešky. Nikdy při tisku.
+  Dlaždice Print mezitím ukazuje „USB“.
+- **Zástupné obrázky (koule, krychle, B) na vybraném řádku nezbělají**, chovají se jako skutečné náhledy.
+- **Zaoblené rohy náhledů** před tiskem i při tisku, stejné jako u tlačítek. Posuvník má konce zaoblené o 1 px.
+- **Obrazovka před tiskem:** „Time“ místo „Print time“, váha filamentu patří pod Material, popisek „Used“ je pryč.
+  Texty vpravo jsou níž, zhruba na střed náhledu.
+- Paměť: CCM RAM 99,41 %, hlavní RAM 70,88 %. Keš má 9 náhledů (dřív 11), místo dostal seznam souborů načtený dopředu.
+- Pepík Cajzl začne hledat brýle, až když mu přinesou jídelní lístek.
+- **29. 12. na tiskárně (majitel):** zaoblené kraje náhledů fungují, zaoblený posuvník taky, náhledy v seznamu jsou vidět hned
+  po otevření a „je to rychlý jak debil“. Dojem, ne měření.
+
+##### buzaR4b5 – testovací build, -200 BĚŽÍ NA SAMOTNÉ DESCE S DISPLEJEM (flash 95,76 %)
+- **G-code se otevře hned po kliknutí:** název, popisky a šedá tlačítka, pak údaje a oranžové Print, náhled až nakonec.
+  Dřív se čekalo na přečtení hlavičky, na naplnění tiskové paměti i na náhled, a na displeji mezitím svítilo „Please wait“.
+- Tisková paměť se plní až za otevřenou obrazovkou. Kdo zmáčkne Print dřív, než je plná, chvilku vidí šedá tlačítka a tisk pak
+  sám pokračuje. První pohyb začíná vždycky až s plnou pamětí, stejně jako u Prusy.
+- **Obrázky v hlavičce se přeskakují.** Dřív se dvakrát četly písmenko po písmenku: 611 → 99 kB u souboru se všemi náhledy
+  z profilu MINI (počítáno modelem na PC, ne změřeno na tiskárně).
+- **Knob za tlačítkem Home už neotvírá velký náhled.** Ten se ukazuje jen sám po chvíli tisku.
+- **Čekací obrazovka** ukazuje jen to, na co se čeká („Loading“, „Downloading“, „Homing“), s hodinami uprostřed. „Please wait“
+  zůstalo jen tam, kde žádný jiný text není.
+- **Seznam souborů má v hlavičce „USB“** místo „Projects“.
+- **Přípony .gcode a .bgcode se nikde neukazují** – v seznamu, před tiskem ani při tisku. Když jsou na flešce oba typy
+  se stejným jménem, vypadají v seznamu stejně.
+- Pepík Cajzl si přípony čte nahlas, aby věděl, že drží správnou flešku.
+- **29. 12. na desce (majitel):** obrazovka před tiskem je hned, v hlavičce je „USB“, menu Filament se otevře na „Change Filament“.
+  Rozbít se mu to nepovedlo. Náhled mu pořád přišel pomalý → b6.
+
+##### buzaR4b6 – testovací build, -200 BĚŽÍ NA SAMOTNÉ DESCE S DISPLEJEM, test ještě čeká (flash 95,85 %)
+- **Velký náhled se čte úsporněji:** hlavička se projde jednou místo dvakrát, fleška dostává jeden požadavek na 1024 B místo dvou
+  po 512 B, text obrázku se dekóduje po kusech. O kolik je to rychlejší, zatím nikdo nezměřil.
+- **„Loading...“ v rámečku**, než náhled přijde. Když data vypadnou v půlce, zbytek rámečku zčerná.
+- **Knob při tisku roluje názvem souboru:** doprava za posledním tlačítkem, doleva před prvním. Za 2 s se název vrátí na začátek.
+- **Spořič při tisku až po 3 minutách** (dřív 30 s, nastavení v Settings → User Interface; uložená hodnota zůstává). Otočení
+  knobem ho odloží. Po dotištění už se neukáže.
+- **Úvodní obrazovka:** dlaždice „USB“ místo „Print“; „Filament“ se jmenuje podle zavedeného filamentu (PETG).
+- „So far“ místo „Elapsed“. Ikonky na tlačítkách jsou 5 px od textu (dřív 3), domeček o 1 px výš.
+- Dialog zavádění: volný řádek mezi procenty a „Push the filament into…“.
+- Pepík Cajzl točil knobem tak dlouho, až přečetl název příštího tisku.
+- **29. 12.:** nahrál se z flešky, firmware v čipu je bajt po bajtu shodný se sestavením (přečteno přes ST-Link).
+- Zbývá: majitelovo potvrzení a build -400. Všechny buzaR4 zatím běžely jen na samotné desce s displejem, takže před vydáním je potřeba
+  skutečný tisk na celé tiskárně.
+
+##### buzaR4 – vydání po testu na tiskárně (zatím není), v bbf bude bootloader 2.6.51
+
+---
+
+### Bootloader – výzkum 25. 12., 2.6.50 a 2.6.51 na tiskárně od 29. 12.
+Podrobně v [`research/bootloader/`](../research/bootloader/README.md).
+- Bootloader MINI 2.6.0 celý rozebraný (311 funkcí, výpis, emulátor obrazovek). Logo = 5 obrázků 119×28 v datech.
+- Rozhodnutí: logo ORIGINAL (Helvetica Neue Roman 16 px) + **BŮŽA MK2.7** (Helvetica Neue Bold 26 px), místo „i3 MK4“ ŠALINA
+  → kandidát **2.6.50** (jen data + CRC).
+- Na šířku: prototyp **2.6.51** (změna kódu, v emulátoru OK) – první test jen se zálohou přes SWD a ST-Linkem.
+- Firmware nový bootloader nainstaluje z bbf (jen vyšší verze); podpis Prusy jen varuje (IGNORE).
+- **29. 12.: 2.6.50 funguje na skutečné tiskárně.** Nahrál se z `…_BL2.6.50-BUZA_ALPHA.bbf` běžným postupem, bez ST-Linku.
+- **29. 12.: 2.6.51 na šířku funguje na skutečné tiskárně.** Nahraný přes ST-Link jen do sektorů 1–4, zpětné čtení shodné;
+  obrazovky i chybové hlášky na šířku, FW naskočí. 2.6.52 byl jen záloha (původní bootloader s jiným číslem), netestuje se.
+- **29. 12.:** před tím sektory 1–4 na skutečné desce = Prusa 2.6.0, ale preboot (sektor 0) se od staženého souboru liší v 213 bajtech.
+  FW ho u bootloaderu 2.x nepřepisuje, takže kontrola hashe platí jen pro sektory 1–4.
+- **29. 12.: druhé sestavení 2.6.51 – logo a pruh přesně tam, kde je kreslí firmware**, takže po startu nic neposkočí. V emulátoru
+  32/32 kontrol OK, liší se jen odstíny. **V desce od 29. 12.** (ST-Link, sektory 1–4, zpětné čtení
+  shodné) a majitel potvrdil, že logo i pruh při předání firmwaru sedí. Kdo už má první 2.6.51, dostane ho jen přes ST-Link (stejné číslo).
+- **Do příštího vydání:** bootloader 2.6.51 (třetí sestavení) už nehlásí `Firmware signature verification failed!` u každého našeho bbf.
+  Rozhodnutí majitele: kontrola podpisu pryč, žádný vlastní klíč. Každý nepoškozený bbf se nahraje bez ptaní, i cizí;
+  varování na poškozený soubor (SHA-256) zůstává. Emulátor 36/36. V tiskárně od 29. 12. 2026 (ST-Link);
+  **buzaR4b3 se s ním nahrál z flešky bez otázky**. Poškozený soubor na tiskárně zatím nikdo nezkusil.
+- **29. 12.: čtvrté sestavení 2.6.51 – okraje.** Tlačítka už neleží na spodní hraně (8 px volných) a text nezačíná úplně nahoře
+  (chyby 8 px, obrazovka FLASH / SKIP 16 px). Emulátor 36/36. V tiskárně od 29. 12. večer
+  (ST-Link, zpětné čtení shodné, firmware naskočil), na displeji ještě nepotvrzeno.
+- **29. 12.: páté sestavení 2.6.51 – celá šířka a celý název bbf** místo `BUZA_M...`; hlášky 12606, 12607 a 12614 už nekončí v půlce.
+  V desce od 29. 12. večer (ST-Link, zpětné čtení shodné), majitel: píše přes celou obrazovku.
+  Při nahrávání buzaR4b6 z flešky ukázal celý název souboru (majitel).
+
+### Bootloader, šesté sestavení 2.6.51 (30. 12., i na desce)
+
+Mezery mezi hláškou, verzí a názvem souboru: [`LANDSCAPE.md`](../research/bootloader/LANDSCAPE.md) §13.
+
+### buzaR4b7 (30. 12., patche 0085–0089, flash 879720 B = 95,99 %, RAM 70,89 %, CCM 99,41 %)
+Všechno změřené na holé desce přes ST-Link, fleška majitele.
+- **Start.** b6: displej ožil po 7,4 s, úvodní obrazovka 13,5 s od zapnutí. Brzdily: čekání 5 ms na každý bajt EEPROM ST25DV64K, PHY Ethernetu bez kabelu a 3 s čekání
+  na terminál. b7: displej 0,9 s, obrazovka 5,0 s (z toho bootloader 2,4 s). Čekání na terminál je 1 s.
+- **Pre-print.** Před otevřením se četla celá hlavička souboru kvůli CRC (~370 ms), složka se prohledávala 8× po 14 sektorech a každá hlavička bloku brala 3–4 sektory.
+  Teď: prefetch bez požadavku soubor jen zavře, FatFs hledá od místa posledního nálezu (`FF_USE_DIR_HINT`), menší čtecí buffer. Hotovo i s náhledem za 300–320 ms (b6 ~1300).
+- **Kreslení.** Rám maže jen místo, které jeho děti nechají volné (`flags.paints_whole_rect`, `window_frame_t::fill_around_children()`); nahradilo to tři výjimky.
+  Pozor: rám s vlastním `unconditionalDraw()`, který nekreslí pozadí, musí příznak shodit (`WindowScale` v Live adjust Z, bez toho prosvítalo menu).
+- „Loading...“ v náhledu až po 300 ms čekání.
+- **Obrázky.** `QoiGenerator.cmake` nesledoval PNG, takže posunutý domeček z b6 v bbf nebyl. Teď závisí na všech PNG. Posun 1 px dělá kód, domeček má původní obrázek.
+- Reakce knobu 1–34 ms, seznam 80–187 ms, Back 111–218 ms.
+- Neověřeno: stav „Ready“, text o ventilátoru, jiné flešky, Ethernet s kabelem, build `-400`, skutečný tisk, instalace bootloaderu z bbf.
+
+## Part 2: README of 9.2.0
+
+Prusa MK3 frame + Prusa MINI Buddy board = **Bůža MK2.7**. Built on Prusa-Firmware-Buddy **v9.2.0** (MINI build 17496).
+The firmware is betálné, the documentation is in hantec. If you don't gómat, the glossary is at the bottom.
+
+### Landscape only from buzaR4
+
+Every MK2.7 has the display mounted landscape (lying on its side, knob on the right). So from **buzaR4** on we build only
+the landscape firmware: two files per release, `-200` and `-400`. Portrait builds (`buza<N>`) ended with **buza3**; the
+files stay here for history, new ones are not made. Even Pepík Cajzl can now pick the right file on the first try. Second.
+
+### Version scheme
+
+`9.2.0+17496.buzaR<N>[b<M>]-<200|400>`, e.g. `9.2.0+17496.buzaR4b2-200`
+- `9.2.0+17496` = the official Prusa version and MINI build number. Prusa Connect looks at this part, so we leave it alone, like the Prýgl in August.
+- `buzaR` = landscape (320×240). `buza` without the R = portrait, **buza3 and older only**.
+- `<N>` = our release counter; `b<M>` = test build (beta) before release N, file name ends with `_TEST`
+- `-200` / `-400` = X/Y motors 1.8° / 0.9°
+
+### Files
+
+| File | What | Tested |
+|---|---|---|
+| `BUZA_MK27_9.2.0_buzaR3-200.bbf` / `-400.bbf` | landscape, **current release** | buzaR3-200 on a real printer |
+| `BUZA_MK27_9.2.0_buzaR4b2-200_TEST.bbf` / `-400_TEST.bbf` | landscape **GUI v2** test build (see below) | buzaR4b2-200 runs on a real printer (2026-12-29), checklist still open; -400 simulator only |
+| `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait, the last one ever | compiled, not on a printer |
+| `Configuration_MINI.h`, `Configuration_MINI_adv.h` | Marlin config | |
+| [`patches/portrait/`](../../BUZA_MK2.7_9.2.0/patches/portrait/) | base layer: everything we changed against clean Prusa v9.2.0 (13 patches) | |
+| [`patches/rot90/`](../../BUZA_MK2.7_9.2.0/patches/rot90/) | landscape display and GUI v2, applied on top of portrait (75 patches) | |
+
+### What's different from Prusa (aneb co jsme tam nadrbli)
+
+- MK3 frame motion: X/Y/Z/E steps, directions and currents for the MK3 mechanics; motion limits follow the MK3.5, not a šalina driver late for his shift.
+- 400-step variant gets lower limits for **all** firmware moves (XY 150 mm/s, accel 1000, probe/homing/park slower). 0.9° motors lose torque at speed.
+- Crash detection is **off** by default: the MINI stallguard tuning on an MK3 frame throws false crashes.
+- Experimental menu (Settings → Hardware → Experimental, from Kerny's 6.6.0): steps, directions, currents for X Y Z E, Z length, **X/Y axis length**.
+- **X/Y axis length = printer size** (100–600 mm): travel limits, homing, bed mesh, probe range, print area, parking, power panic, selftest and first layer calibration all follow it.
+- **Ignore Calibration** switch (Settings → Hardware, off by default): no calibration wizard and no "Please complete Calibrations" nagging. The selftest still runs from the menu if you feel like some hokna.
+- MK3.5/MK3.5S G-codes are accepted as compatible. For Prusa Connect the printer stays a MINI. In the slicer add the MINI thumbnails `16x16, 220x124, 240x240` QOI, otherwise the printer shows you as much preview as a Praguer sees zoncna.
+- No BSOD on a blank OTP (boards without a serial number), from Kerny.
+- Bůža boot logo, header **BUZA MK2.7**, no QR code and no "Scan me!" anywhere. Red error screens say MK2.7 instead of MINI, otherwise they stay Prusa's.
+
+What we **didn't** touch: thermal protection, heating, safety checks. Those stay exactly Prusa's. We joke about Brno, not about a hotend on fire.
+
+#### buzaR4 – major GUI overhaul (test builds buzaR4b2 to b5, the -200 runs on a real printer up to b4)
+
+**Testing:** follow [`TESTING_buzaR4b2_alpha.md`](../../BUZA_MK2.7_9.2.0/TESTING_buzaR4b2_alpha.md) (ST-Link backup → GUI → BŮŽA bootloader 2.6.50 → way back 2.6.52 → optional landscape bootloader 2.6.51). Files: GitHub pre-release `fw-9.2.0-buzaR4b2-alpha1`. SWD backup of a real board: [`backup_buddy_swd_2026-12-29/`](../../BUZA_MK2.7_9.2.0/backup_buddy_swd_2026-12-29/README.md).
+
+Not a polish, a rebuild: every screen of the landscape UI got a new layout, new buttons, new icons, a new footer and a
+faster redraw. The biggest change since we put a MINI board into an MK3 frame and called it Bůža. Pepík Cajzl calls it
+"a reskin" – the same way he calls Brno "a suburb of Vienna that got lost".
+
+<p align="center"><a href="../../images/mk27_fw_9.2.0_gui_v2.png"><img src="../../images/mk27_fw_9.2.0_gui_v2.png" width="90%" alt="GUI v2 in the simulator: home, printing, pre-print, settings, file list, stop dialog"></a></p>
+
+PrusaSlicer 3.0 calm in Prusa colours: black background, white text, orange for what you picked, dark grey tiles and
+buttons, nothing blue (the MINI panel shows dark half-tones about as well as a Praguer shows manners).
+- **Home:** six big tiles with 48×48 icons.
+- **Printing:** thumbnail on the left (no thumbnail = a lit sphere, box or letter B, picked by the file name), big file name
+  without the extension (stands 4 s, then rolls), status line, %, thin orange bar, Elapsed / Remaining, buttons with an icon and text.
+  The big preview screen comes by itself after a while, like a screensaver.
+- **Pre-print:** opens right after the click, the thumbnail when it's read. Time, material with its weight; Back on the left, Print on the right.
+- **File list:** 16×16 previews, a placeholder at once, the real thumbnail loads in the background, so the knob never waits for it
+  (it used to: 23–232 ms per file). Loaded pictures stay in memory. The first six are read on the home screen already. Scroll bar on the right.
+- **Footer:** one line – nozzle and bed always, two slots of your choice (default filament and speed).
+- **Menus and dialogs:** orange focus bar, labels in sentence case, Back / No always on the left, the safe button stays the default.
+  Stop asks *"Do you really want to stop the print?"*.
+- **Faster menus:** every pixel goes to the display once instead of up to three times (opening a menu ~224 → ~83 ms).
+  The owner after the first evening with b3: drawing is even faster than before. Pepík Cajzl still waits for his menu, but that's the pub's fault.
+- Flash 95.7 % (buzaR3: 99.96 %): the 9×16 font went, two font sizes are enough.
+
+Flash it like any other bbf (Prusa's bootloader warns that it's not signed by Prusa → IGNORE; the Bůža bootloader 2.6.51 packed into buzaR4 doesn't ask). To go back, flash buzaR3;
+between 9.2.0 builds the settings survive. Full change list version by version (Czech): [`docs/ZMENY.md`](../ZMENY.md).
+GUI spec for the curious: [`docs/design/GUI_v2.md`](../design/GUI_v2.md). Photo of anything that smells of Pepík Cajzl → Kerny.
+
+#### Axis length – how to stop the bed hitting the front
+The Y-axis length is the **maximum Y coordinate**, not the travel. Our slicer profile parks at `G1 X241 Y201`, so any length
+of 201 or more changes nothing. In Control → Move Axis step Y forward 1 mm at a time, find where the bed hits, set the
+length 2–3 mm less and save with **Yes** (No throws it away). Better: replace the park line in the end G-code with
+`G27 W0`; the firmware then parks 10 mm short of the configured ends and you never touch the slicer again.
+
+### New in Prusa 9.2.0 that matters on a MINI
+
+- New **Printer Functions** menu (Settings and Tune): Crash Detection, Autoload, G-Code Checks and the other toggles moved here.
+- Faster Prusa Connect transfers; plain G-code from Connect starts printing before the download finishes.
+- PrusaLink uploads survive bad Wi-Fi; Wi-Fi picks the strongest access point. The Wi-Fi module is updated on the first start, give it a minute.
+- Security fixes for Wi-Fi, Connect and USB drives.
+- A pause or filament change near the top of Z no longer resumes lower. Z no longer grinds into its end before homing. The 2-second screen freeze after boot is gone. `M92` steps are no longer reset by homing.
+- Save Logs To File creates a new file each time. Display dimming: not for the MINI, buy a lamp.
+
+### After flashing
+
+1. 400-step: Experimental → **Reset steps**, then check that a 100 mm move is really 100 mm. Measure it, don't guess it like a tram timetable.
+2. Set the **X/Y axis length** to the real travel of YOUR printer, rather 1–2 mm shorter.
+3. Check Printer Functions → **Crash Detection** is off. A value stored by older firmware wins over our default.
+4. Going back to 6.x may wipe the settings. The config only migrates forward, like a Brno guy who once moved to Prague.
+
+### Build it yourself
+
+```
+git clone --depth 1 --branch v9.2.0 https://github.com/prusa3d/Prusa-Firmware-Buddy.git && cd Prusa-Firmware-Buddy
+git am ../patches/portrait/*.patch ../patches/rot90/*.patch     # paths relative to this folder
+python utils/build.py --preset mini --build-type release --bootloader yes \
+  --version-suffix=+17496.buzaR4-200 --version-suffix-short=+17496 \
+  -DBUZA_XY_MOTOR_STEPS:STRING=200 -DDEVELOPMENT_ITEMS_ENABLED:BOOL=NO     # or 400
+```
+
+`DEVELOPMENT_ITEMS_ENABLED=NO` is how Prusa builds its releases too (buzaR4 on; without it the flash is full).
+About 6 minutes on 8 cores: one škopek, if you're a professional. `tools/init.sh` in the repo root does the clone and `git am` for you.
+
+### Disclaimer
+
+Compiled, tested in the simulator, and buzaR3-200 runs on a real Bůža (stakeholder-approved: "maká to"). The other variants
+are the same code with different motor steps. If it breaks, you get to keep both pieces. Warranty is the same as for a bike
+left unlocked in the štatl.
+
+### Hantec for cajzli
+
+For cajzli, who need subtitles in their own country. Dry definition first, the honest one after.
+
+| Word | What |
+|---|---|
+| cajzl | a Praguer; that's you, or close enough |
+| šohaj | a lad (Moravian); anyone who still reads READMEs |
+| šalina | tram; a sweaty tin can full of other people's armpits, on rails |
+| štatl | Brno city centre; everywhere else is a clerical error |
+| Prýgl | the Brno reservoir; green soup you fall into and climb out of with a new skin disease |
+| hokna | work; the thing that happens between two beers if you are careless |
+| škopek | beer, glass included; the unit of time, truth and bladder damage |
+| betálné | great, excellent; said of goulash, a firmware build, or clean results from the clap clinic |
+| gómat | to get it, understand; if you don't, read it again, you muppet |
+| zoncna | the sun; a thing developers have heard rumours about |
+| aneb co jsme tam nadrbli | "or what we crammed in there"; the honest name of every changelog |
+| maká to | "it works"; the highest praise a Brno stakeholder hands out, once per decade |

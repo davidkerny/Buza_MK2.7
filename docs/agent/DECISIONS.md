@@ -26,15 +26,52 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12 · buzaR4b1 · Owner wordings: "Do you really want to stop the print?", "Sort files by"; calibration warning Calibrate left / Ignore right (default Ignore).
 - 2026-12 · buzaR4b1 · Printing-screen file name: Font::normal white, no extension, 4 s hold then roll; menus keep Prusa's roll timing.
 - 2026-12 · buzaR4b1 · Edited spin value stays a black chip with an orange number (edit indicator).
+- 2026-12-29 · buzaR4b4 · File icons (real thumbnails and placeholders) never turn white on the focused row. Thumbnails have the corners of the buttons (r 5), the scroll bar r 1.
+- 2026-12-29 · buzaR4b4 · Pre-print column: `Time` / value, `Material` / type / weight, no "Used"; about centred on the thumbnail (y 50-146).
+- 2026-12-29 · buzaR4b5 · The pre-print screen opens right after the click and the thumbnail comes last. For that it no longer waits for the print buffer; the buffer is still full before the first move. The only change of Prusa's print start so far.
+- 2026-12-29 · buzaR4b5 · File names never show .gcode / .bgcode. The file list is titled "USB". Waiting screens say only what the printer does (Loading, Homing…); "Please wait" is for a wait without any text.
+- 2026-12-29 · buzaR4b6 · Printing screen: the knob past the last / before the first button scrolls the file name (nothing hidden opens). The screensaver comes after 180 s, a turn of the knob postpones it, and it never comes after the print.
+- 2026-12-29 · buzaR4b6 · Home tile `USB`, not Print; the filament tile carries the name of the loaded filament. `So far`, not Elapsed. 5 px between glyph and label on every button.
+- 2026-12-29 · buzaR4b6 · Reading the stick faster must not cost safety: no new heap buffer, no bigger USB request than before, a failed read ends the picture and never blocks.
+- 2026-12-30 · buzaR4b7 · Preheat never heats by itself (T20 as first written would have): the menu opens with the focus on the loaded filament, else on the first one.
+- 2026-12-30 · buzaR4b7 · Stop dialog "Stop the print?". File names: name white, slicer data grey, only with at least two known pieces at the end. Back = the triangle of Print mirrored. Firmware Update links to the MK2.7 releases, never to Prusa MINI.
+- 2026-12-30 · buzaR4b7 · A cold printer opens Home on Preheat, a warm one on USB.
+- 2026-12-30 · buzaR4b8 · Two home screens, Classic (six tiles) and Modern (picture of the first file in the USB tile), switched in Settings → User interface. The owner decides later whether both stay.
+- 2026-12-30 · buzaR4b8 · Modern home: gap 8, one radius for everything = 5 (the owner found 12 and 8 too big and wants the same as the rest); positions from his own picture; no stick = grey picture, no orange. Glyphs white with one orange part, all white on the focus.
+- 2026-12-30 · buzaR4b8 · The big picture of the first file lives in the external flash (`/system/buza_thumb.qoi`), not in RAM (27 000 pixels do not fit). Written only when another file becomes the first one.
+- 2026-12-30 · buzaR4b8 · One picture for Back / Return everywhere (`folder_up_16x16`, the triangle). "Device Hash In QR" is gone, its stored value is only kept as deprecated.
+- 2026-12-30 · buzaR4b8 · Speed that matters is home and menus of an idle printer. Start-up and folders with hundreds of files are secondary, never at the cost of anything else.
+- 2026-12-30 · buzaR4b10 · Row menu: Return is the first item (like every other menu), it opens while the knob is still held. Orange header with rounded top corners while a file is being moved. File menu says Properties (as Windows does), Preheat keeps Info. Both bubbles are equally wide, so the menu says "Sort by", the settings keep "Sort files by".
+- 2026-12-30 · buzaR4b10 · A long file name stands 4 s at its beginning before it rolls: the important part is the beginning.
+- 2026-12-30 · buzaR4b10 · Keyboard: keys 30 px high like the buttons of dialogs, smaller icons; it covered 60 % of the display for no reason.
+- 2026-12-30 · buzaR4b10 · Home screens are called **Icons** and **Preview tile**, not Classic / Modern. The picture on Home is a centred crop and never leaves its tile.
+- 2026-12-31 · next build · **"Back" everywhere, no "Return"** (owner): "Return" sounds like the Enter key, in a text editor nobody would know if it leaves or adds a line. Buttons say Back already.
+- 2026-12-31 · next build · Preheat: "Show all" becomes "Other".
+- 2026-12-31 · next build · A text rolls only when it does not fit. In Properties a long name takes two lines rather than roll.
+- 2026-12-31 · next build · Cursor in a text: hold the knob on the keyboard = the knob moves the cursor, a click = back to the keys. In the text editor a hold in the cursor mode opens the menu (New line, moving over lines…). The editor itself comes after the small fixes.
+- 2026-12-31 · buzaR4b10 · Preview tile stays the default home screen (it is since b8).
 
 ## Bootloader (2.6.50 and landscape 2.6.51 run on a real printer since 2026-12-29)
 - 2026-12-25 · Splash: ORIGINAL Helvetica Neue Roman 16 + BŮŽA MK2.7 Bold 26, glyph 3 ŠALINA → candidate 2.6.50 (data only).
 - 2026-12-25 · Custom bootloader only via the opt-in build option `BUZA_BOOTLOADER_BIN` (off); first hardware test only with an SWD backup + ST-Link.
+- 2026-12-29 · **The final buzaR4 bbf packs the landscape bootloader 2.6.51** (`BUZA_BOOTLOADER_BIN` on for that build). 2.6.52 (stock bootloader, other number) stays only in the alpha release as a fallback.
+- 2026-12-29 · Bootloader: no warning about the missing Prusa signature, no own key. Any undamaged bbf flashes without a question; the damaged-file (SHA-256) warning and the appendix check stay.
+- 2026-12-29 · Bootloader: text and buttons keep at least 8 px from the screen edges, the new-firmware text 16 px.
+
+- 2026-12-30 · Bootloader builds may be written to the test board without asking each time (owner). Backup, ST-Link and reading back stay.
 
 ## Style and workflow
+- 2026-12-30 · **Texts for people are short and structured, newest on top, history at the bottom** (owner): root README, README of the version, `docs/README.md`, ZMENY.md, TESTING, release notes. Safety warnings stay visible. Only texts for agents may be long (`docs/agent`, `docs/research`); details that leave a short text go to [`HISTORY.md`](HISTORY.md).
+- 2026-12-29 · **Milestone "vibecoded": the firmware code is written by AI since 9.2.0** (owner). 4.3.1–6.6.0 are written by hand. Look for AI mistakes from 9.2.0 on.
+  Pepík Cajzl asked who wrote this code. Nobody put a hand up, only the PC fan spun faster.
 - Typography: Helvetica Neue only (licensed, never in git), Arial and its clones banned, proportions never distorted.
 - Language: docs, READMEs, code comments, commits and chat in English Brno hantec (ZMENY.md in Czech); code comments and
   commits roast Pepík Cajzl, one line next to a real explanation; no jokes in safety text.
 - The owner reviews simulator screenshots; a printer bbf only after approval; printer tests (speed + whole UI) together at the end.
 - Git: commit to `main`, no new branches; no push / release / PR merge without an explicit owner's order.
-- 2026-12-25 · next after buzaR4b2 · Big-thumbnail screensaver stays (auto, after inactivity), but the knob no longer opens it: that invisible knob position broke the rule that every control is visible. Knob past the end buttons scrolls the file name instead (T18).
+- 2026-12-25, done in buzaR4b5 · Big-thumbnail screensaver stays (auto, after inactivity), but the knob no longer opens it: that invisible knob position broke the rule that every control is visible. The owner on 2026-12-29: turning past the edge must not open anything; scrolling the file name there is wanted.
+- 2026-12-30 · buzaR4b8 · One look of dialogs, the owner's pick: orange title, grey line, text below; buttons stay 30 px high (40 px tried in a drawing, refused). No icon beside the title.
+- 2026-12-30 · buzaR4b8 · File menu = a bubble over the list with an arrow to the file (variant A2), opened by holding the knob. The list does not move. The ending of a file cannot be renamed. Delete asks "Delete file?" / "Delete folder?", with the focus on Back.
+- 2026-12-30 · buzaR4b8 · Wording: "Filament already loaded. Load anyway?"; "G-code for another filament type."; "Print fan error": "Print fan not spinning. / Check for debris. / Inspect wiring.", the hotend fan the same way.
+- 2026-12-30 · buzaR4b8 · Cog glyph: eight teeth narrowing to the tip, a gap at the top (teeth on the axes looked like the logo of a rock band). Joystick base with one pixel off the two bottom corners. Both picked by the owner (C, E).
+- 2026-12-30 · buzaR4b9 · The same bubble in Preheat, all five items (owner's pick). It starts at x 116, so the names of the filaments stay visible. No new stored values, only `filament_order` and the visibility bits of Prusa.
