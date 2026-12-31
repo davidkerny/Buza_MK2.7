@@ -62,6 +62,7 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-30 · Bootloader builds may be written to the test board without asking each time (owner). Backup, ST-Link and reading back stay.
 
 ## Style and workflow
+- 2026-12-31 · **Release and docs for people: only what is new, how to install it, what to watch out for, known bugs** (owner: no pile of AI slop). One place per fact, details go to HISTORY.md. The joke at the end stays.
 - 2026-12-30 · **Texts for people are short and structured, newest on top, history at the bottom** (owner): root README, README of the version, `docs/README.md`, ZMENY.md, TESTING, release notes. Safety warnings stay visible. Only texts for agents may be long (`docs/agent`, `docs/research`); details that leave a short text go to [`HISTORY.md`](HISTORY.md).
 - 2026-12-29 · **Milestone "vibecoded": the firmware code is written by AI since 9.2.0** (owner). 4.3.1–6.6.0 are written by hand. Look for AI mistakes from 9.2.0 on.
   Pepík Cajzl asked who wrote this code. Nobody put a hand up, only the PC fan spun faster.
