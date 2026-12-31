@@ -1,0 +1,484 @@
+From 1d436a67edd3e8fdc7fd5c28a12bc88fb7bbc46c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 03:10:11 +0100
+Subject: [PATCH] buza: Remove leftovers, define BUZA_ROT90 and the grey once
+
+BUZA_ROT90 comes always from CMake, so eight headers don't need their own
+fallback. The option BUZA_QUIET builds a firmware for the test board that
+can't beep. The display driver loses its debug counters (260 B of RAM).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt                                |  9 ++-
+ include/guiconfig/GuiDefaults.hpp             |  6 +-
+ src/common/gcode/gcode_reader_interface.hpp   |  4 --
+ src/common/utils/color.cpp                    |  4 --
+ src/device/stm32f4/CMakeLists.txt             |  5 ++
+ src/device/stm32f4/hal_msp.cpp                |  5 ++
+ src/gui/buza_text_button.cpp                  |  4 +-
+ src/gui/buza_text_case.cpp                    |  8 +--
+ src/gui/dialogs/dialog_text_input_layout.hpp  |  4 --
+ src/gui/dialogs/i_radio_button.cpp            |  2 +-
+ src/gui/screen_home.cpp                       |  7 +-
+ src/gui/screen_home.hpp                       |  2 +-
+ src/gui/standard_frame/frame_wait.hpp         |  4 --
+ src/gui/window_file_list.cpp                  |  1 -
+ src/guiapi/include/i_window_menu_item.hpp     |  3 -
+ src/guiapi/include/st7789v.hpp                |  4 --
+ src/guiapi/include/text_roll.hpp              |  4 --
+ src/guiapi/src/st7789v.cpp                    | 72 +------------------
+ .../config_store/store_c_api.cpp              | 10 +--
+ 19 files changed, 32 insertions(+), 126 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ee671dc..82ee076 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -38,10 +38,12 @@ if(NOT BUZA_XY_MOTOR_STEPS MATCHES "^(200|400)$")
+   message(FATAL_ERROR "BUZA_XY_MOTOR_STEPS must be 200 or 400")
+ endif()
+ add_compile_definitions(BUZA_XY_MOTOR_STEPS=${BUZA_XY_MOTOR_STEPS})
+-# BUZA experimental: landscape 320x240 GUI (display rotated by 90 deg)
+-option(BUZA_ROT90 "Buza: rotate MINI display by 90 deg (landscape)" ON)
++# BUZA MK2.7: landscape 320x240 GUI, the display of the MINI turned by 90 deg
++if(PRINTER STREQUAL "MINI")
++  option(BUZA_ROT90 "Buza: rotate MINI display by 90 deg (landscape)" ON)
++endif()
++add_compile_definitions(BUZA_ROT90=$<BOOL:${BUZA_ROT90}>)
+ if(BUZA_ROT90)
+-  add_compile_definitions(BUZA_ROT90=1)
+   # GUI v2: one footer line, 4 items (nozzle, bed fixed + 2 user slots)
+   add_compile_definitions(BUZA_FOOTER_1X4=1)
+ endif()
+@@ -53,6 +55,7 @@ option(BUZA_DRAW_TIMING "Buza TEST builds: show redraw time (last/max ms) in the
+ if(BUZA_DRAW_TIMING)
+   add_compile_definitions(BUZA_DRAW_TIMING=1)
+ endif()
++option(BUZA_QUIET "Buza TEST builds: the buzzer is disconnected, for testing at night" OFF)
+ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+ if(BUZA_SIM_SKIP_INIT)
+   add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 99cb033..db02eac 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -9,9 +9,6 @@
+ #include "window_types.hpp"
+ #include <optional>
+ #include <guiconfig/guiconfig.h>
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+ 
+ struct GuiDefaults {
+     // Footer settings
+@@ -135,11 +132,12 @@ struct GuiDefaults {
+     // Menu color settings
+     static constexpr Color MenuColorBack = ColorBack;
+ #if BUZA_ROT90
++    static constexpr Color ColorButtonBack = Color::from_raw(0x3A3A3A); ///< grey of the buttons, keys and tiles
+     // landscape GUI v2: focused row = Prusa orange bar with white text and white values
+     static constexpr Color MenuColorFocusedBack = COLOR_ORANGE;
+     static constexpr Color MenuColorFocusedText = COLOR_WHITE;
+     static constexpr Color MenuColorFocusedValue = COLOR_WHITE;
+-    static constexpr Color MenuColorDisabledFocusedBack = Color::from_raw(0x3A3A3A);
++    static constexpr Color MenuColorDisabledFocusedBack = ColorButtonBack;
+     static constexpr Color MenuColorDisabledFocusedText = Color::from_raw(0x8A8A8A);
+ #else
+     static constexpr Color MenuColorFocusedBack = COLOR_WHITE;
+diff --git a/src/common/gcode/gcode_reader_interface.hpp b/src/common/gcode/gcode_reader_interface.hpp
+index a776460..16428b5 100644
+--- a/src/common/gcode/gcode_reader_interface.hpp
++++ b/src/common/gcode/gcode_reader_interface.hpp
+@@ -19,10 +19,6 @@
+     #include <e2ee/e2ee.hpp>
+ #endif
+ 
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+-
+ class IGcodeReader {
+ public:
+     enum class Continuations : uint8_t {
+diff --git a/src/common/utils/color.cpp b/src/common/utils/color.cpp
+index b45fd03..6f1444d 100644
+--- a/src/common/utils/color.cpp
++++ b/src/common/utils/color.cpp
+@@ -5,10 +5,6 @@
+ 
+ #include <str_utils.hpp>
+ 
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+-
+ struct ColorPreset {
+     std::string_view name;
+     Color color;
+diff --git a/src/device/stm32f4/CMakeLists.txt b/src/device/stm32f4/CMakeLists.txt
+index 8e55440..d147ba3 100644
+--- a/src/device/stm32f4/CMakeLists.txt
++++ b/src/device/stm32f4/CMakeLists.txt
+@@ -4,6 +4,11 @@ target_sources(
+   firmware PRIVATE core_init.cpp hal_msp.cpp interrupts_common.cpp interrupts_helper.cpp
+                    peripherals.cpp peripherals_uart.cpp
+   )
++if(BUZA_QUIET)
++  set_source_files_properties(
++    hal_msp.cpp TARGET_DIRECTORY firmware PROPERTIES COMPILE_DEFINITIONS BUZA_QUIET=1
++    )
++endif()
+ 
+ if(BOARD STREQUAL "BUDDY")
+   target_sources(firmware PRIVATE interrupts_BUDDY.cpp)
+diff --git a/src/device/stm32f4/hal_msp.cpp b/src/device/stm32f4/hal_msp.cpp
+index 68fa675..c87bb1b 100644
+--- a/src/device/stm32f4/hal_msp.cpp
++++ b/src/device/stm32f4/hal_msp.cpp
+@@ -920,8 +920,13 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim) {
+          * PA0-WKUP     ------> TIM2_CH1
+          */
+         GPIO_InitStruct.Pin = BUZZER_Pin;
++#if BUZA_QUIET
++        GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
++        GPIO_InitStruct.Pull = GPIO_PULLDOWN;
++#else
+         GPIO_InitStruct.Mode = GPIO_MODE_AF_PP;
+         GPIO_InitStruct.Pull = GPIO_NOPULL;
++#endif
+         GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+         GPIO_InitStruct.Alternate = GPIO_AF1_TIM2;
+         HAL_GPIO_Init(BUZZER_GPIO_Port, &GPIO_InitStruct);
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index 6101358..8d0c087 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -8,8 +8,8 @@
+ #include <algorithm>
+ 
+ namespace {
+-constexpr Color btn_fill = Color::from_raw(0x3A3A3A); // owners' darker grey (stock #4D4D4D)
+-constexpr Color btn_disabled_fg = Color::from_raw(0x8A8A8A);
++constexpr Color btn_fill = GuiDefaults::ColorButtonBack;
++constexpr Color btn_disabled_fg = GuiDefaults::MenuColorDisabledFocusedText;
+ constexpr Color btn_alert_fg = Color::from_raw(0xFF8A70); // COLOR_RED_ALERT vanishes on grey, lightened
+ } // namespace
+ 
+diff --git a/src/gui/buza_text_case.cpp b/src/gui/buza_text_case.cpp
+index c0d0289..8197d9b 100644
+--- a/src/gui/buza_text_case.cpp
++++ b/src/gui/buza_text_case.cpp
+@@ -80,13 +80,7 @@ bool buza_sentence_case_copy_raw(const string_view_utf8 &txt, char *buf, size_t
+ }
+ 
+ bool buza_sentence_case_copy(const string_view_utf8 &txt, char *buf, size_t n) {
+-    StringReaderUtf8 reader(txt);
+-    size_t i = 0;
+-    for (uint8_t c; i < n - 1 && (c = reader.getbyte()) != 0;) {
+-        buf[i++] = c;
+-    }
+-    buf[i] = 0;
+-    if (i == n - 1 && reader.getbyte() != 0) {
++    if (!buza_sentence_case_copy_raw(txt, buf, n)) {
+         return false;
+     }
+     buza_sentence_case(buf);
+diff --git a/src/gui/dialogs/dialog_text_input_layout.hpp b/src/gui/dialogs/dialog_text_input_layout.hpp
+index 5d3de46..7d32f7b 100644
+--- a/src/gui/dialogs/dialog_text_input_layout.hpp
++++ b/src/gui/dialogs/dialog_text_input_layout.hpp
+@@ -2,10 +2,6 @@
+ 
+ #include <guiconfig/guiconfig.h>
+ 
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+-
+ namespace dialog_text_input {
+ 
+ // BUZA_ROT90: landscape MINI (320x240) uses the landscape 6x3 keyboard; 4x5 rows were too low for the icons
+diff --git a/src/gui/dialogs/i_radio_button.cpp b/src/gui/dialogs/i_radio_button.cpp
+index 1dee11c..bb77757 100644
+--- a/src/gui/dialogs/i_radio_button.cpp
++++ b/src/gui/dialogs/i_radio_button.cpp
+@@ -315,7 +315,7 @@ static void button_draw(Rect16 rc_btn, Color back_color, Color parent_color, con
+ #if BUZA_ROT90
+     // v2: rounded #3A3A3A button, focused = the radio's colour (Prusa orange; white on the orange error box)
+     // with white (black on white) text, label in sentence case. Pepik Cajzl still presses the grey one.
+-    const Color button_cl = is_selected ? back_color : Color::from_raw(0x3A3A3A);
++    const Color button_cl = is_selected ? back_color : GuiDefaults::ColorButtonBack;
+     const Color text_cl = (is_selected && back_color == COLOR_WHITE) ? COLOR_BLACK : COLOR_WHITE;
+     display::draw_rounded_rect(rc_btn, parent_color, button_cl, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
+     rc_btn += Rect16::Left_t(5);
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index fe27362..9d5c710 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -154,8 +154,6 @@ constexpr BuzaTile buza_modern_tiles[] = { // layout B: USB with the picture of
+ constexpr size_t first_unlabelled_tile = 3; ///< Control, Settings, Info on the modern screen
+ static_assert(buza_modern_tiles[0].rect.Bottom() < GuiDefaults::ScreenHeight - GuiDefaults::FooterHeight);
+ static_assert(BuzaHomeTile::picture_rect(buza_modern_tiles[0].rect).Bottom() == buza_modern_tiles[2].rect.Bottom());
+-
+-constexpr Rect16 logoRect = Rect16(0, 0, 0, 0);
+ #elif HAS_MINI_DISPLAY()
+ constexpr size_t buttonsXSpacing = 15;
+ constexpr size_t buttonTextWidth = 80;
+@@ -275,7 +273,7 @@ screen_home_data_t::screen_home_data_t()
+     , usbInserted(marlin_vars().media_inserted)
+     , header(this)
+     , footer(this)
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && !BUZA_ROT90
+     , logo(this, logoRect, &img::prusa_mini_logo_153x40)
+ #endif
+ #if BUZA_ROT90
+@@ -303,9 +301,6 @@ screen_home_data_t::screen_home_data_t()
+     // clang-format on
+ 
+     EnableLongHoldScreenAction();
+-#if HAS_MINI_DISPLAY() && BUZA_ROT90
+-    logo.Hide();
+-#endif
+     window_frame_t::ClrMenuTimeoutClose();
+     window_frame_t::ClrOnSerialClose(); // don't close on Serial print
+ 
+diff --git a/src/gui/screen_home.hpp b/src/gui/screen_home.hpp
+index 50a3e2c..8e7701b 100644
+--- a/src/gui/screen_home.hpp
++++ b/src/gui/screen_home.hpp
+@@ -48,7 +48,7 @@ private:
+     window_header_t header;
+     StatusFooter footer;
+ 
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && !BUZA_ROT90
+     window_icon_t logo;
+ #endif
+ #if BUZA_ROT90
+diff --git a/src/gui/standard_frame/frame_wait.hpp b/src/gui/standard_frame/frame_wait.hpp
+index cf21ce6..2507075 100644
+--- a/src/gui/standard_frame/frame_wait.hpp
++++ b/src/gui/standard_frame/frame_wait.hpp
+@@ -5,10 +5,6 @@
+ #include <window_text.hpp>
+ #include <window_icon.hpp>
+ 
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+-
+ /**
+  * Standard layout frame.
+  * Contains:
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 36a3725..e2e79bc 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -238,7 +238,6 @@ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+             variant.emplace<BuzaFileItem>(entry.first);
+         } else {
+             auto &item = variant.emplace<WindowMenuItem>(label, (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr);
+-            item.buza_wide_label = true;
+             item.buza_late_roll = true;
+         }
+ #else
+diff --git a/src/guiapi/include/i_window_menu_item.hpp b/src/guiapi/include/i_window_menu_item.hpp
+index e617709..866b995 100644
+--- a/src/guiapi/include/i_window_menu_item.hpp
++++ b/src/guiapi/include/i_window_menu_item.hpp
+@@ -6,9 +6,6 @@
+ 
+ #include <guiconfig/GuiDefaults.hpp>
+ 
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+ #include <algorithm>
+ #include <array>
+ #include "display_helper.h"
+diff --git a/src/guiapi/include/st7789v.hpp b/src/guiapi/include/st7789v.hpp
+index f3dd07d..17a7146 100644
+--- a/src/guiapi/include/st7789v.hpp
++++ b/src/guiapi/include/st7789v.hpp
+@@ -8,9 +8,6 @@
+ #include <stdio.h>
+ 
+ // BUZA_ROT90: landscape 320x240 (display rotated by 90 deg via MADCTL MV)
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+ enum {
+ #if BUZA_ROT90
+     ST7789V_COLS = 320,
+@@ -97,6 +94,5 @@ void st7789v_draw_from_buffer(uint16_t x, uint16_t y, uint16_t w, uint16_t h);
+ extern void st7789v_spi_tx_complete(void);
+ extern bool st7789v_is_reset_required();
+ #if BUZA_ROT90
+-extern void st7789v_soft_reinit(void);
+ #endif
+ extern void st7789v_reset(void);
+diff --git a/src/guiapi/include/text_roll.hpp b/src/guiapi/include/text_roll.hpp
+index a707e94..109fb73 100644
+--- a/src/guiapi/include/text_roll.hpp
++++ b/src/guiapi/include/text_roll.hpp
+@@ -3,10 +3,6 @@
+ 
+ #include "display_helper.h"
+ 
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+-
+ enum class invalidate_t { no,
+     yes };
+ 
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index 0d7acdc..0e97082 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -429,27 +429,6 @@ void st7789v_cmd_ramrd(uint8_t *pdata, uint16_t size) {
+     st7789v_rd(pdata, size);
+ }
+ 
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+-// BUZA_ROT90 diagnostics, read over SWD (symbol buza_lcd_dbg). Only counters, no behaviour change.
+-extern "C" {
+-struct BuzaLcdDbg {
+-    uint32_t magic; // 0xB0A5D15B
+-    uint32_t checks; // st7789v_is_reset_required calls
+-    uint32_t flagged; // checks that returned true (-> soft reinit + redraw)
+-    uint32_t inits; // st7789v_init calls (hardware reset)
+-    uint32_t ring_idx;
+-    uint8_t ring[64]; // last MADCTL readbacks (pdata[1])
+-    uint8_t ring_raw0[64]; // pdata[0] for the same reads
+-    uint32_t flag_tick[16]; // ticks of the last flagged checks
+-    uint8_t flag_val[16];
+-    uint8_t learned[8];
+-    uint32_t learned_cnt;
+-};
+-// zero-initialised = .bss, so its 240 B are not stored in flash; the magic is set in st7789v_init()
+-__attribute__((used)) BuzaLcdDbg buza_lcd_dbg;
+-}
+-#endif
+-
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+ // BUZA_ROT90: the MADCTL readback is unreliable (shifted by a few bits, 1s shifted in - Prusa's accepted values
+ // 0xE0/0xF0/0xF8 are 0xC0 shifted by 1/2/3). The original check knew only 0xC0, so the rotated display was
+@@ -490,18 +469,6 @@ bool buza_known_good(uint8_t v) {
+ }
+ } // namespace
+ 
+-static bool buza_rot90_madctl_changed(uint8_t v) {
+-    #if BUZA_ROT90_NO_RESET_CHECK
+-    // test build: never re-initialise the display (to find out if the flashing comes from this check)
+-    (void)v;
+-    return false;
+-    #endif
+-    if (buza_known_good(v)) {
+-        return false;
+-    }
+-    return true;
+-}
+-
+ static void buza_rot90_learn_madctl() {
+     buza_learned_cnt = 0;
+     for (int k = 0; k < 8; ++k) {
+@@ -516,41 +483,14 @@ static void buza_rot90_learn_madctl() {
+ }
+ #endif
+ 
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+-/// BUZA_ROT90: "soft" re-init used by the periodic display check instead of a hardware reset.
+-/// Re-sends wake-up + orientation + pixel format + display-on. On a healthy panel this changes nothing
+-/// (no white flash), on a panel that lost its settings (ESD/glitch) it brings it back; the screen is redrawn after.
+-void st7789v_soft_reinit(void) {
+-    st7789v_cmd_slpout();
+-    st7789v_delay_ms(5);
+-    st7789v_cmd_madctl(ST7789V_DEF_MADCTL);
+-    st7789v_cmd_colmod(ST7789V_DEF_COLMOD);
+-    st7789v_cmd_dispon();
+-}
+-#endif
+-
+ bool st7789v_is_reset_required() {
+     uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
+     st7789v_cmd_rd(CMD_MADCTLRD, pdata);
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+-    {
+-        const uint32_t i = buza_lcd_dbg.ring_idx++ % 64;
+-        buza_lcd_dbg.ring[i] = pdata[1];
+-        buza_lcd_dbg.ring_raw0[i] = pdata[0];
+-        buza_lcd_dbg.checks++;
+-        const bool changed = buza_rot90_madctl_changed(pdata[1]);
+-        if (changed) {
+-            const uint32_t k = buza_lcd_dbg.flagged++ % 16;
+-            buza_lcd_dbg.flag_tick[k] = HAL_GetTick();
+-            buza_lcd_dbg.flag_val[k] = pdata[1];
+-        }
+-        return changed;
+-    }
++    return !buza_known_good(pdata[1]);
++#else
++    return pdata[1] != 0xE0 && pdata[1] != 0xF0 && pdata[1] != 0xF8;
+ #endif
+-    if ((pdata[1] != 0xE0 && pdata[1] != 0xF0 && pdata[1] != 0xF8)) {
+-        return true;
+-    }
+-    return false;
+ }
+ 
+ void st7789v_init_ctl_pins(void) {
+@@ -582,12 +522,6 @@ void st7789v_init(void) {
+     st7789v_cmd_dispon(); // display on
+ #if BUZA_ROT90 && !BUZA_ROT90_SWEMU
+     buza_rot90_learn_madctl();
+-    buza_lcd_dbg.magic = 0xB0A5D15B;
+-    buza_lcd_dbg.inits++;
+-    buza_lcd_dbg.learned_cnt = buza_learned_cnt;
+-    for (int k = 0; k < 8; ++k) {
+-        buza_lcd_dbg.learned[k] = buza_learned[k];
+-    }
+ #endif
+     st7789v_delay_ms(10); // 10ms wait
+ }
+diff --git a/src/persistent_stores/store_instances/config_store/store_c_api.cpp b/src/persistent_stores/store_instances/config_store/store_c_api.cpp
+index ab4b765..04d3879 100644
+--- a/src/persistent_stores/store_instances/config_store/store_c_api.cpp
++++ b/src/persistent_stores/store_instances/config_store/store_c_api.cpp
+@@ -24,26 +24,26 @@ extern "C" float get_z_max_pos_mm() {
+ 
+ #ifdef BUZA_XY_AXIS_LEN
+ namespace {
+-bool buza_xy_len_valid(float len, [[maybe_unused]] float def) {
++bool buza_xy_len_valid(float len) {
+     return len >= BUZA_XY_LEN_MIN && len <= BUZA_XY_LEN_MAX;
+ }
+ } // namespace
+ 
+ extern "C" float get_x_max_pos_mm() {
+     const float r = config_store().buza_axis_x_max_pos_mm.get();
+-    return buza_xy_len_valid(r, X_MAX_POS) ? r : float(X_MAX_POS);
++    return buza_xy_len_valid(r) ? r : float(X_MAX_POS);
+ }
+ extern "C" float get_y_max_pos_mm() {
+     const float r = config_store().buza_axis_y_max_pos_mm.get();
+-    return buza_xy_len_valid(r, Y_MAX_POS) ? r : float(Y_MAX_POS);
++    return buza_xy_len_valid(r) ? r : float(Y_MAX_POS);
+ }
+ extern "C" void set_x_max_pos_mm(float max_pos) {
+-    if (buza_xy_len_valid(max_pos, X_MAX_POS)) {
++    if (buza_xy_len_valid(max_pos)) {
+         config_store().buza_axis_x_max_pos_mm.set(max_pos);
+     }
+ }
+ extern "C" void set_y_max_pos_mm(float max_pos) {
+-    if (buza_xy_len_valid(max_pos, Y_MAX_POS)) {
++    if (buza_xy_len_valid(max_pos)) {
+         config_store().buza_axis_y_max_pos_mm.set(max_pos);
+     }
+ }
+-- 
+2.56.1.windows.1
+

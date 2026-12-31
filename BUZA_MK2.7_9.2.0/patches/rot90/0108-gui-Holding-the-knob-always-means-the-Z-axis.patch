@@ -1,0 +1,137 @@
+From 9615ea44883af6d393f45caefa77b6c381a6c2fc Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 07:24:42 +0100
+Subject: [PATCH] gui: Holding the knob always means the Z axis
+
+Move Z when nothing prints, Live adjust Z during a print, in all menus.
+A hold in the menus below Tune opened Move Z in the middle of a print.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/guimain.cpp              | 10 +++++++++-
+ src/gui/screen_menu.hpp          |  3 +++
+ src/gui/screen_menu_hardware.cpp | 13 -------------
+ src/gui/screen_menu_hardware.hpp |  3 ---
+ src/gui/screen_printing.cpp      |  8 ++++++--
+ 5 files changed, 18 insertions(+), 19 deletions(-)
+
+diff --git a/src/gui/guimain.cpp b/src/gui/guimain.cpp
+index 2f85eb6..2556b8d 100644
+--- a/src/gui/guimain.cpp
++++ b/src/gui/guimain.cpp
+@@ -9,6 +9,7 @@
+ #include <screen_error.hpp>
+ #include "screen_home.hpp"
+ #include "screen_move_z.hpp"
++#include "dialogs/liveadjust_z.hpp"
+ #include "ScreenFactory.hpp"
+ #include "ScreenHandler.hpp"
+ #include "ScreenShot.hpp"
+@@ -225,7 +226,14 @@ void gui_run(void) {
+     gui_init();
+ 
+     gui::knob::RegisterHeldLeftAction(TakeAScreenshot);
+-    gui::knob::RegisterLongPressScreenAction([]() { Screens::Access()->Open(ScreenFactory::Screen<ScreenMoveZ>); });
++    gui::knob::RegisterLongPressScreenAction([] {
++        // Always the Z axis. A hold in Prusa's menus moved it also in the middle of a print, that would ruin it.
++        if (!marlin_client::is_printing()) {
++            open_move_z_screen();
++        } else if (marlin_vars().print_state == marlin_server::State::Printing) {
++            open_live_adjust_z_screen();
++        }
++    });
+ 
+     const bool present_initial_screens = init_screens();
+ 
+diff --git a/src/gui/screen_menu.hpp b/src/gui/screen_menu.hpp
+index 93a5c70..21d95e1 100644
+--- a/src/gui/screen_menu.hpp
++++ b/src/gui/screen_menu.hpp
+@@ -32,6 +32,9 @@ protected:
+         // Do NOT work with i_menu here, it is not yet constructed!
+         header.SetText(label);
+         footer.set_visible(show_footer == EFooter::On);
++#if BUZA_ROT90
++        EnableLongHoldScreenAction(); // the same in all menus
++#endif
+     }
+ 
+ protected:
+diff --git a/src/gui/screen_menu_hardware.cpp b/src/gui/screen_menu_hardware.cpp
+index 7245f9e..b64b16d 100644
+--- a/src/gui/screen_menu_hardware.cpp
++++ b/src/gui/screen_menu_hardware.cpp
+@@ -1,8 +1,6 @@
+ /// @file
+ #include "screen_menu_hardware.hpp"
+ 
+-#include "screen_menu_experimental_settings.hpp"
+-#include "ScreenHandler.hpp"
+ #include <img_resources.hpp>
+ #include <lang/i18n.h>
+ 
+@@ -11,14 +9,3 @@ ScreenMenuHardware::ScreenMenuHardware()
+         _("HARDWARE"),
+         &img::settings_16x16,
+     } {}
+-
+-void ScreenMenuHardware::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+-
+-    switch (event) {
+-    case GUI_event_t::HELD_RELEASED:
+-        Screens::Access()->Open(ScreenFactory::Screen<ScreenMenuExperimentalSettings>);
+-        return;
+-    default:
+-        ScreenMenu::windowEvent(sender, event, param);
+-    }
+-}
+diff --git a/src/gui/screen_menu_hardware.hpp b/src/gui/screen_menu_hardware.hpp
+index 4f1cf32..aaf9a37 100644
+--- a/src/gui/screen_menu_hardware.hpp
++++ b/src/gui/screen_menu_hardware.hpp
+@@ -89,7 +89,4 @@ using ScreenMenuHardwareBase = BasicScreenMenu<
+ class ScreenMenuHardware final : public ScreenMenuHardwareBase {
+ public:
+     ScreenMenuHardware();
+-
+-private:
+-    virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ };
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index d4a4c1b..dd1e501 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -247,8 +247,12 @@ screen_printing_data_t::screen_printing_data_t()
+     , message_popup(this, Rect16(30, get_row(0), 250, 70), is_multiline::yes) // Rect for printing messages from marlin.
+ #endif // USE_<display>
+ {
++#if BUZA_ROT90
++    EnableLongHoldScreenAction();
++#else
+     // we will handle HELD_RELEASED event in this window
+     DisableLongHoldScreenAction();
++#endif
+ 
+     // Hide popup, only show it when we have a message to show
+     message_popup.set_visible(false);
+@@ -511,6 +515,7 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+         break;
+     }
+ 
++#if !BUZA_ROT90
+     case GUI_event_t::HELD_RELEASED:
+         if (marlin_vars().logical_curr_pos[2 /* Z Axis */] <= 1.0f && p_state == printing_state_t::PRINTING) {
+             open_live_adjust_z_screen();
+@@ -518,8 +523,7 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+             open_move_z_screen();
+         }
+         break;
+-
+-#if BUZA_ROT90
++#else
+     case GUI_event_t::KNOB: {
+         print_progress.restart_timeout();
+ 
+-- 
+2.56.1.windows.1
+

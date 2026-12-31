@@ -1,0 +1,2174 @@
+From 821561484e620884b2bf4f9c58f78aa416c589fa Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 03:10:12 +0100
+Subject: [PATCH] files: Edit, create and copy G-codes on the printer
+
+The editor keeps only the changes in RAM, so the size of the file does not
+matter. A save writes a copy next to the original and swaps them at the end,
+a click cancels it. A file can be copied, also within one folder.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/print_utils.cpp                    |   6 +
+ src/gui/CMakeLists.txt                        |   2 +-
+ src/gui/buza_gcode_commands.cpp               |  96 ++++
+ src/gui/buza_gcode_commands.hpp               |   7 +
+ src/gui/buza_gcode_text.cpp                   | 328 +++++++++++++
+ src/gui/buza_gcode_text.hpp                   | 108 +++++
+ src/gui/buza_item_menu.cpp                    |  29 +-
+ src/gui/buza_item_menu.hpp                    |  16 +-
+ src/gui/buza_saving_dialog.hpp                |  58 +++
+ src/gui/dialogs/buza_item_dialog.cpp          | 129 +++++
+ src/gui/dialogs/buza_item_dialog.hpp          |  10 +
+ src/gui/dialogs/dialog_text_input.cpp         |  17 +-
+ src/gui/dialogs/dialog_text_input.hpp         |  13 +-
+ .../dialog_text_input_layout_xlcd.in.cpp      |  33 ++
+ src/gui/screen/initial/screen_crash_dump.cpp  |  22 +-
+ src/gui/screen_gcode_editor.cpp               | 447 ++++++++++++++++++
+ src/gui/screen_gcode_editor.hpp               |  96 ++++
+ src/gui/window_filebrowser.cpp                | 256 +++++-----
+ src/gui/window_filebrowser.hpp                |  18 +-
+ 19 files changed, 1515 insertions(+), 176 deletions(-)
+ create mode 100644 src/gui/buza_gcode_commands.cpp
+ create mode 100644 src/gui/buza_gcode_commands.hpp
+ create mode 100644 src/gui/buza_gcode_text.cpp
+ create mode 100644 src/gui/buza_gcode_text.hpp
+ create mode 100644 src/gui/buza_saving_dialog.hpp
+ create mode 100644 src/gui/dialogs/buza_item_dialog.cpp
+ create mode 100644 src/gui/dialogs/buza_item_dialog.hpp
+ create mode 100644 src/gui/screen_gcode_editor.cpp
+ create mode 100644 src/gui/screen_gcode_editor.hpp
+
+diff --git a/src/common/print_utils.cpp b/src/common/print_utils.cpp
+index e6b1918..3c75f6d 100644
+--- a/src/common/print_utils.cpp
++++ b/src/common/print_utils.cpp
+@@ -14,7 +14,9 @@
+ #include "tasks.hpp"
+ #include <buddy/storage.hpp>
+ #include <usb_host.h>
++#include <sys/stat.h>
+ #include <state/printer_state.hpp>
++#include <transfers/monitor.hpp>
+ #include <transfers/transfer.hpp>
+ #include <gcode/gcode_reader_restore_info.hpp>
+ 
+@@ -142,6 +144,10 @@ DeleteResult remove_file(const char *path) {
+ }
+ 
+ DeleteResult rename_file(const char *path, const char *new_path) {
++    struct stat st;
++    if (transfers::Monitor::instance.id().has_value() && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
++        return DeleteResult::ActiveTransfer; // maybe into this folder, the transfer remembers its path
++    }
+     const DeleteResult released = release_file(path);
+     return released == DeleteResult::Success ? from_posix(rename(path, new_path)) : released;
+ }
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index a6f4e4c..f809288 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_gcode_text.cpp buza_gcode_commands.cpp screen_gcode_editor.cpp dialogs/buza_item_dialog.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_gcode_commands.cpp b/src/gui/buza_gcode_commands.cpp
+new file mode 100644
+index 0000000..fdf0e3f
+--- /dev/null
++++ b/src/gui/buza_gcode_commands.cpp
+@@ -0,0 +1,96 @@
++/// @file
++/// Ready-made commands for the G-code editor, see buza_gcode_commands.hpp.
++#include "buza_gcode_commands.hpp"
++
++#include <array>
++#include <string_view>
++
++#include <IDialog.hpp>
++#include <ScreenHandler.hpp>
++#include <WindowMenuInfo.hpp>
++#include <guiconfig/GuiDefaults.hpp>
++#include <i18n.h>
++#include <img_resources.hpp>
++#include <window_menu_adv.hpp>
++#include <window_menu_virtual.hpp>
++
++namespace {
++struct Command {
++    const char *name;
++    const char *lines;
++};
++
++/// The values are there to be changed, a click on the new line does it
++constexpr auto commands = std::to_array<Command>({
++    { N_("Heat bed"), "M140 S60" },
++    { N_("Heat bed, wait"), "M190 S60" },
++    { N_("Heat nozzle"), "M104 S170" },
++    { N_("Heat nozzle, wait"), "M109 S215" },
++    { N_("Heaters off"), "M104 S0\nM140 S0" },
++    { N_("Warm up bed 10 min"), "M140 S60\nM190 S60\nG4 S600\nM140 S0" },
++    { N_("Wait 60 s"), "G4 S60" },
++    { N_("Home"), "G28" },
++    { N_("Mesh bed leveling"), "G29" },
++    { N_("Move"), "G1 X90 Y90 Z10 F3000" },
++    { N_("Extrude 10 mm"), "M83\nG1 E10 F200" },
++    { N_("Fan on"), "M106 S255" },
++    { N_("Fan off"), "M107" },
++    { N_("Message"), "M117 Ahoj" },
++    { N_("Beep"), "M300 S440 P200" },
++    { N_("Pause"), "M601" },
++    { N_("Change filament"), "M600" },
++    { N_("Motors off"), "M84" },
++});
++
++class CommandList final : public WindowMenuVirtualSized<WindowMenuVirtualBase::default_item_buffer_size, sizeof(WiInfoString)> {
++public:
++    CommandList(window_t *parent, Rect16 rect)
++        : WindowMenuVirtualSized(parent, rect, CloseScreenReturnBehavior::yes) {
++        setup_items();
++    }
++
++    int item_count() const final {
++        return 1 + commands.size();
++    }
++
++    const char *picked = nullptr;
++
++protected:
++    void setup_item(ItemVariant &variant, int index) final {
++        if (index == 0) {
++            variant.emplace<WindowMenuItem>(_("Back"), &img::folder_up_16x16);
++            return;
++        }
++        const Command &command = commands[index - 1];
++        const std::string_view lines(command.lines);
++        variant.emplace<WiInfoString>(string_view_utf8::MakeCPUFLASH(lines.substr(0, lines.find_first_of(" \n"))), _(command.name));
++    }
++
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final {
++        const auto index = focused_item_index();
++        if (event == GUI_event_t::CLICK && index) {
++            picked = *index == 0 ? nullptr : commands[*index - 1].lines;
++            Screens::Access()->close_dialog();
++            return;
++        }
++        WindowMenuVirtualSized::windowEvent(sender, event, param);
++    }
++};
++
++class CommandDialog final : public IDialog {
++public:
++    CommandDialog()
++        : IDialog(GuiDefaults::RectScreenNoHeader)
++        , list(this, GetRect()) {
++        CaptureNormalWindow(list);
++    }
++
++    WindowExtendedMenu<CommandList> list;
++};
++} // namespace
++
++const char *buza_pick_gcode_command() {
++    CommandDialog dialog;
++    Screens::Access()->gui_loop_until_dialog_closed();
++    return dialog.list.menu.picked;
++}
+diff --git a/src/gui/buza_gcode_commands.hpp b/src/gui/buza_gcode_commands.hpp
+new file mode 100644
+index 0000000..9ef5f75
+--- /dev/null
++++ b/src/gui/buza_gcode_commands.hpp
+@@ -0,0 +1,7 @@
++/// @file
++/// Ready-made commands for the G-code editor, nobody remembers them all.
++#pragma once
++
++/// Shows the list and blocks until the user picks something.
++/// \returns one or more lines without the end of the last one, nullptr = nothing was picked
++const char *buza_pick_gcode_command();
+diff --git a/src/gui/buza_gcode_text.cpp b/src/gui/buza_gcode_text.cpp
+new file mode 100644
+index 0000000..d65220d
+--- /dev/null
++++ b/src/gui/buza_gcode_text.cpp
+@@ -0,0 +1,328 @@
++/// @file
++/// Text of a G-code file that is being edited on the printer, see buza_gcode_text.hpp.
++#include "buza_gcode_text.hpp"
++
++#include <algorithm>
++#include <cerrno>
++#include <cstdio>
++#include <cstring>
++#include <fcntl.h>
++#include <memory>
++#include <new>
++#include <unistd.h>
++
++#include <buddy/filename_defs.hpp>
++#include <common/lfn.h>
++#include <common/print_utils.hpp>
++
++namespace {
++bool write_all(int file, const char *data, size_t size) {
++    return ::write(file, data, size) == static_cast<ssize_t>(size);
++}
++
++/// \returns path of the file \p name in the folder of \p path
++template <size_t size>
++std::array<char, size> beside(const char *path, const char *name) {
++    std::array<char, size> result;
++    snprintf(result.data(), size, "%.*s/%s", static_cast<int>(strrchr(path, '/') - path), path, name);
++    return result;
++}
++} // namespace
++
++bool BuzaGcodeText::open(const char *path) {
++    pieces_.clear();
++    typed_.clear();
++    changed_ = false;
++    size_ = 0;
++    if (!open_file(path)) {
++        return false;
++    }
++    if (file_size_ > 0) {
++        pieces_.push_back({ .start = 0, .length = file_size_, .typed = false });
++        size_ = file_size_;
++    }
++    return true;
++}
++
++bool BuzaGcodeText::reopen(const char *path) {
++    const uint32_t old_size = file_size_;
++    if (open_file(path) && file_size_ != old_size) {
++        close_file(); // somebody has changed it, the pieces would not fit
++    }
++    return is_open();
++}
++
++bool BuzaGcodeText::open_file(const char *path) {
++    close_file();
++    file_ = ::open(path, O_RDONLY);
++    if (file_ < 0) {
++        return false;
++    }
++    file_size_ = std::max<off_t>(lseek(file_, 0, SEEK_END), 0);
++    return true;
++}
++
++void BuzaGcodeText::close_file() {
++    if (file_ >= 0) {
++        ::close(file_);
++        file_ = -1;
++    }
++    sector_start_ = none;
++    sector_length_ = 0;
++}
++
++size_t BuzaGcodeText::find(uint32_t &position) const {
++    size_t i = 0;
++    while (i < pieces_.size() && position >= pieces_[i].length) {
++        position -= pieces_[i++].length;
++    }
++    return i;
++}
++
++size_t BuzaGcodeText::cut(uint32_t position) {
++    const size_t i = find(position);
++    if (position == 0) {
++        return i;
++    }
++    const Piece whole = pieces_[i];
++    pieces_[i].length = position;
++    pieces_.insert(pieces_.begin() + i + 1, Piece { .start = whole.start + position, .length = whole.length - position, .typed = whole.typed });
++    return i + 1;
++}
++
++size_t BuzaGcodeText::load_sector(uint32_t offset) {
++    const uint32_t start = offset - offset % sector_size;
++    if (start != sector_start_) {
++        const ssize_t length = lseek(file_, start, SEEK_SET) >= 0 ? ::read(file_, sector_.data(), sector_.size()) : 0;
++        sector_length_ = std::max<ssize_t>(length, 0);
++        sector_start_ = sector_length_ > 0 ? start : none;
++    }
++    return std::min<size_t>(offset - start, sector_length_);
++}
++
++std::string_view BuzaGcodeText::bytes_from(uint32_t position) {
++    const size_t i = find(position);
++    if (i == pieces_.size()) {
++        return {};
++    }
++    const Piece &piece = pieces_[i];
++    const uint32_t offset = piece.start + position;
++    const size_t left = piece.length - position;
++    if (piece.typed) {
++        return { &typed_[offset], left };
++    }
++    const size_t in_sector = load_sector(offset);
++    return { sector_.data() + in_sector, std::min(left, sector_length_ - in_sector) };
++}
++
++std::string_view BuzaGcodeText::bytes_before(uint32_t position) {
++    if (position == 0) {
++        return {};
++    }
++    uint32_t last = position - 1;
++    const size_t i = find(last);
++    if (i == pieces_.size()) {
++        return {};
++    }
++    const Piece &piece = pieces_[i];
++    if (piece.typed) {
++        return { &typed_[piece.start], last + 1 };
++    }
++    const size_t in_sector = load_sector(piece.start + last);
++    if (in_sector == sector_length_) {
++        return {};
++    }
++    const size_t length = std::min<size_t>(in_sector, last) + 1;
++    return { sector_.data() + in_sector + 1 - length, length };
++}
++
++BuzaGcodeText::Line BuzaGcodeText::line_at(uint32_t start) {
++    Line line { .start = start, .length = 0, .next = none };
++    char last = '\0';
++    for (std::string_view bytes; !(bytes = bytes_from(start + line.length)).empty();) {
++        const size_t end = bytes.find('\n');
++        const std::string_view part = bytes.substr(0, end);
++        line.length += part.size();
++        if (!part.empty()) {
++            last = part.back();
++        }
++        if (end != bytes.npos) {
++            line.next = start + line.length + 1;
++            break;
++        }
++    }
++    if (last == '\r') {
++        --line.length;
++    }
++    return line;
++}
++
++uint32_t BuzaGcodeText::line_before(uint32_t start) {
++    uint32_t end = start - 1; // where the line before ends
++    for (std::string_view bytes; !(bytes = bytes_before(end)).empty(); end -= bytes.size()) {
++        const size_t newline = bytes.rfind('\n');
++        if (newline != bytes.npos) {
++            return end - bytes.size() + newline + 1;
++        }
++    }
++    return end;
++}
++
++void BuzaGcodeText::read(uint32_t position, uint32_t length, std::span<char> buffer) {
++    size_t count = 0;
++    const size_t wanted = std::min<size_t>(length, buffer.size() - 1);
++    while (count < wanted) {
++        const std::string_view bytes = bytes_from(position + count).substr(0, wanted - count);
++        if (bytes.empty()) {
++            break;
++        }
++        count += bytes.copy(&buffer[count], bytes.size());
++    }
++    buffer[count] = '\0';
++}
++
++bool BuzaGcodeText::replace(uint32_t position, uint32_t length, std::string_view text) {
++    // Two cuts and the new piece
++    if (typed_.size() + text.size() > typed_.capacity() || pieces_.size() + 3 > pieces_.capacity()) {
++        return false;
++    }
++
++    const size_t first = cut(position);
++    const size_t last = cut(position + length);
++    pieces_.erase(pieces_.begin() + first, pieces_.begin() + last);
++
++    if (!text.empty()) {
++        const uint32_t start = typed_.size();
++        typed_.insert(typed_.end(), text.begin(), text.end());
++        if (first > 0 && pieces_[first - 1].typed && pieces_[first - 1].start + pieces_[first - 1].length == start) {
++            pieces_[first - 1].length += text.size(); // typed right behind the last change
++        } else {
++            pieces_.insert(pieces_.begin() + first, Piece { .start = start, .length = text.size(), .typed = true });
++        }
++    }
++
++    size_ += text.size() - length;
++    changed_ = true;
++    return true;
++}
++
++bool BuzaGcodeText::only_overwrites() const {
++    uint32_t position = 0;
++    for (const Piece &piece : pieces_) {
++        if (!piece.typed && piece.start != position) {
++            return false;
++        }
++        position += piece.length;
++    }
++    return position == file_size_;
++}
++
++bool BuzaGcodeText::save(std::span<char> path, const char *name, const Progress &progress) {
++    if (only_overwrites() ? overwrite(path.data()) : write_copy(path, name, progress)) {
++        return open(path.data());
++    }
++    // Nothing is lost: the pieces are as they were and the file too
++    if (!is_open()) {
++        reopen(path.data());
++    }
++    return false;
++}
++
++bool BuzaGcodeText::overwrite(const char *path) {
++    close_file(); // a file can't be open twice if one of them writes
++    const int target = ::open(path, O_RDWR);
++    if (target < 0) {
++        return false;
++    }
++    bool written = true;
++    uint32_t position = 0;
++    for (const Piece &piece : pieces_) {
++        if (piece.typed) {
++            written = written && lseek(target, position, SEEK_SET) >= 0 && write_all(target, &typed_[piece.start], piece.length);
++        }
++        position += piece.length;
++    }
++    return ::close(target) == 0 && written;
++}
++
++bool BuzaGcodeText::write_to(const char *path, const Progress &progress) {
++    const int target = ::open(path, O_WRONLY | O_CREAT | O_TRUNC);
++    if (target < 0) {
++        return false;
++    }
++    const bool written = write_pieces(target, progress);
++    const int why = errno;
++    if (::close(target) == 0 && written) {
++        return true;
++    }
++    remove(path);
++    errno = why;
++    return false;
++}
++
++bool BuzaGcodeText::write_copy(std::span<char> path, const char *name, const Progress &progress) {
++    // The list of files does not show these two
++    const auto copy_path = beside<filename_defs::path_buffer_size>(path.data(), "~new.tmp");
++    const auto old_path = beside<filename_defs::path_buffer_size>(path.data(), "~old.tmp");
++
++    if (!write_to(copy_path.data(), progress)) {
++        return false;
++    }
++    close_file();
++
++    remove(old_path.data()); // from a stick that was pulled out right here the last time
++    if (rename_file(path.data(), old_path.data()) != DeleteResult::Success) {
++        remove(copy_path.data());
++        return false;
++    }
++
++    auto new_path = beside<filename_defs::hybrid_path_buffer_size>(path.data(), name);
++    const bool replaced = rename(copy_path.data(), new_path.data()) == 0;
++    if (replaced) {
++        remove(old_path.data());
++    } else {
++        rename(old_path.data(), new_path.data());
++        remove(copy_path.data());
++    }
++    get_SFN_path(new_path);
++    strlcpy(path.data(), new_path.data(), path.size());
++    return replaced;
++}
++bool BuzaGcodeText::write_pieces(int target, const Progress &progress) {
++    // One sector at a time would take ages
++    size_t block_size = 16 * 1024;
++    std::unique_ptr<char[]> block;
++    while (!(block = std::unique_ptr<char[]>(new (std::nothrow) char[block_size]))) {
++        block_size /= 2;
++        if (block_size < sector_size) {
++            return false;
++        }
++    }
++
++    uint32_t done = 0;
++    for (const Piece &piece : pieces_) {
++        if (piece.typed) {
++            if (!write_all(target, &typed_[piece.start], piece.length)) {
++                return false;
++            }
++            done += piece.length;
++            continue;
++        }
++        if (lseek(file_, piece.start, SEEK_SET) < 0) {
++            return false;
++        }
++        for (uint32_t left = piece.length; left > 0;) {
++            const size_t amount = std::min<uint32_t>(left, block_size);
++            if (::read(file_, block.get(), amount) != static_cast<ssize_t>(amount) || !write_all(target, block.get(), amount)) {
++                return false;
++            }
++            left -= amount;
++            done += amount;
++            if (!progress(done / (size_ / 100 + 1))) {
++                errno = ECANCELED;
++                return false;
++            }
++        }
++    }
++    return true;
++}
+diff --git a/src/gui/buza_gcode_text.hpp b/src/gui/buza_gcode_text.hpp
+new file mode 100644
+index 0000000..1e9853d
+--- /dev/null
++++ b/src/gui/buza_gcode_text.hpp
+@@ -0,0 +1,108 @@
++/// @file
++/// Text of a G-code file that is being edited on the printer, see screen_gcode_editor.hpp. No GUI here.
++///
++/// A sliced file has megabytes and the printer has kilobytes, so the file is only read and what the user typed stands
++/// in a small buffer. A list of pieces says which part of the text comes from where; a change only cuts and replaces
++/// pieces. A position is a number of bytes from the start of the text as the user sees it.
++/// Pepik Cajzl copies the whole tram timetable by hand to correct one departure.
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <span>
++#include <string_view>
++
++#include <inplace_function.hpp>
++#include <inplace_vector.hpp>
++
++class BuzaGcodeText {
++public:
++    static constexpr uint32_t none = UINT32_MAX;
++
++    struct Line {
++        uint32_t start;
++        uint32_t length; ///< without the end of the line
++        uint32_t next; ///< start of the next line, \p none after the last one
++    };
++
++    BuzaGcodeText() = default;
++    BuzaGcodeText(const BuzaGcodeText &) = delete;
++    ~BuzaGcodeText() { close_file(); }
++
++    /// Takes the text from a file, what was typed before is forgotten
++    bool open(const char *path);
++
++    /// The same file again after its drive was pulled out and put back. What was typed stays.
++    bool reopen(const char *path);
++    bool is_open() const { return file_ >= 0; }
++
++    uint32_t size() const { return size_; }
++    bool is_changed() const { return changed_; }
++
++    /// There is always at least one line, even in an empty text
++    Line line_at(uint32_t start);
++
++    /// \returns start of the line in front of the one that starts at \p start. size() + 1 gives the last line.
++    uint32_t line_before(uint32_t start);
++
++    /// Copies \p length bytes, at most as many as fit in front of the terminating zero of \p buffer
++    void read(uint32_t position, uint32_t length, std::span<char> buffer);
++
++    /// Puts \p text in place of \p length bytes.
++    /// \returns false if there is no room for another change. After save() there is, and all positions stay the same.
++    bool replace(uint32_t position, uint32_t length, std::string_view text);
++
++    /// \returns false to give up; save() and write_to() fail with ECANCELED then and leave no half of a file
++    using Progress = stdext::inplace_function<bool(unsigned percent)>;
++
++    /// A change of the same length is written into the file. Otherwise the file is replaced by a new one, the old one
++    /// is deleted only when the new one is complete.
++    /// \param path buffer with the short names, gets the short name of the new file
++    /// \param name the long name of the file
++    bool save(std::span<char> path, const char *name, const Progress &progress);
++
++    /// Writes the text to another file, which is deleted again if it fails
++    bool write_to(const char *path, const Progress &progress);
++
++private:
++    struct Piece {
++        uint32_t start; ///< in the file or in \p typed_
++        uint32_t length : 31; ///< never 0
++        uint32_t typed : 1;
++    };
++
++    void close_file();
++    bool open_file(const char *path);
++
++    /// \returns index of the piece with the byte at \p position, which is changed to the offset in that piece
++    size_t find(uint32_t &position) const;
++
++    /// Makes sure that a piece starts at \p position. \returns its index
++    size_t cut(uint32_t position);
++
++    /// Some bytes from \p position on or in front of it, empty at the end of the text or if the file can't be read
++    std::string_view bytes_from(uint32_t position);
++    std::string_view bytes_before(uint32_t position);
++
++    /// Reads the sector of the file with the byte \p offset. \returns index of the byte in \p sector_, or its size if it failed
++    size_t load_sector(uint32_t offset);
++
++    bool only_overwrites() const;
++    bool overwrite(const char *path);
++    bool write_copy(std::span<char> path, const char *name, const Progress &progress);
++    bool write_pieces(int target, const Progress &progress);
++
++    static constexpr size_t sector_size = 512;
++
++    int file_ = -1;
++    uint32_t file_size_ = 0;
++    uint32_t size_ = 0;
++    bool changed_ = false;
++
++    stdext::inplace_vector<Piece, 48> pieces_;
++    stdext::inplace_vector<char, 1536> typed_; ///< only grows
++
++    alignas(4) std::array<char, sector_size> sector_; ///< the USB driver would copy an unaligned one
++    uint32_t sector_start_ = none;
++    size_t sector_length_ = 0;
++};
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index 62694c5..be3218f 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -19,10 +19,15 @@ namespace {
+     constexpr int16_t arrow_width = 8;
+     constexpr int16_t screen_margin = 2;
+     constexpr int16_t inset = 6; ///< from the edge of the bubble and from the title to the items
+-    constexpr uint16_t row_height = 28; ///< lower than in other menus, six items with a title have to fit
++    constexpr uint16_t row_height = 28; ///< lower than in other menus
++    constexpr uint16_t low_row_height = 25; ///< when all \p max_actions have to fit
+     constexpr int16_t text_inset = inset + GuiDefaults::MenuItemCornerRadius; ///< the same for the title and the labels
+     constexpr int16_t title_height = text_inset + height(Font::small) + inset;
+ 
++    constexpr uint16_t row_height_of(size_t action_count) {
++        return action_count < max_actions ? row_height : low_row_height;
++    }
++
+     constexpr int16_t left = 116; ///< the arrow starts here, the names in the list stay readable
+     constexpr int16_t right = GuiDefaults::ScreenWidth - 8;
+ 
+@@ -40,15 +45,29 @@ namespace {
+         case Action::rename:
+             return N_("Rename");
+         case Action::move:
+-            return N_("Move to");
++            return N_("Move or copy");
+         case Action::remove:
+             return N_("Delete");
+         case Action::move_here:
+             return N_("Move here");
++        case Action::copy_here:
++            return N_("Copy here");
+         case Action::cancel_move:
+             return N_("Cancel move");
+         case Action::new_folder:
+             return N_("New folder");
++        case Action::new_gcode:
++            return N_("New G-code");
++        case Action::new_line:
++            return N_("New line");
++        case Action::insert_command:
++            return N_("Insert command");
++        case Action::go_to_start:
++            return N_("Go to start");
++        case Action::go_to_end:
++            return N_("Go to end");
++        case Action::save_file:
++            return N_("Save");
+         case Action::edit:
+             return N_("Edit");
+         case Action::move_to_top:
+@@ -86,7 +105,7 @@ namespace {
+             : WindowMenuVirtualSized(parent, rect, CloseScreenReturnBehavior::yes)
+             , actions(actions) {
+             SetBackColor(card_color);
+-            set_item_height(row_height);
++            set_item_height(row_height_of(actions.size()));
+             setup_items();
+ 
+             // Nobody carries a file to another folder to go back; that stays the first item as in every menu
+@@ -168,7 +187,7 @@ namespace {
+     private:
+         /// Centred on the row if the screen has room for it
+         static Rect16 place(Rect16 row, size_t action_count) {
+-            const int16_t h = title_height + action_count * row_height + inset;
++            const int16_t h = title_height + action_count * row_height_of(action_count) + inset;
+             const int16_t top = std::clamp<int16_t>(row.Top() + row.Height() / 2 - h / 2,
+                 GuiDefaults::HeaderHeight + screen_margin, GuiDefaults::ScreenHeight - screen_margin - h);
+             return Rect16(left, top, right - left, h);
+@@ -179,7 +198,7 @@ namespace {
+                 rc.Width() - arrow_width - 2 * inset, rc.Height() - title_height - inset);
+         }
+ 
+-        static_assert(GuiDefaults::HeaderHeight + title_height + max_actions * row_height + inset + 2 * screen_margin <= GuiDefaults::ScreenHeight);
++        static_assert(GuiDefaults::HeaderHeight + title_height + max_actions * low_row_height + inset + 2 * screen_margin <= GuiDefaults::ScreenHeight);
+ 
+         string_view_utf8 title;
+         uint16_t title_tail_from;
+diff --git a/src/gui/buza_item_menu.hpp b/src/gui/buza_item_menu.hpp
+index 1a7a2b6..356c617 100644
+--- a/src/gui/buza_item_menu.hpp
++++ b/src/gui/buza_item_menu.hpp
+@@ -1,6 +1,6 @@
+ /// @file
+ /// BUZA_ROT90 landscape GUI v2: menu of one row of a list, a bubble over the list (hold the knob on the row).
+-/// Files: WindowFileBrowser, filaments: screen_preheat.cpp.
++/// Files: WindowFileBrowser, filaments: screen_preheat.cpp, lines of a G-code: ScreenGcodeEditor.
+ ///
+ /// The display keeps what was drawn on it and the list is not drawn while a dialog is open, so the rows and pictures
+ /// around the bubble simply stay there. No pixels are saved or restored.
+@@ -27,12 +27,22 @@ enum class Action : uint8_t {
+     move, ///< the user picks the folder next
+     remove,
+     move_here,
++    copy_here,
+     cancel_move,
+     new_folder,
++    new_gcode,
+     sort, ///< switched right in the menu (GuiFileSort), never returned
+ 
++    edit, ///< also of filaments
++
++    // lines of a G-code
++    new_line,
++    insert_command,
++    go_to_start,
++    go_to_end,
++    save_file,
++
+     // filaments
+-    edit,
+     move_to_top,
+     reorder,
+     hide,
+@@ -40,7 +50,7 @@ enum class Action : uint8_t {
+ };
+ 
+ /// At most this many actions fit in the bubble
+-inline constexpr uint8_t max_actions = 6;
++inline constexpr uint8_t max_actions = 7;
+ 
+ /// Blocks until the user picks something. Takes the focus of the menu items, the caller gives it back to its own one.
+ /// \param row the row the bubble belongs to, the arrow points at it
+diff --git a/src/gui/buza_saving_dialog.hpp b/src/gui/buza_saving_dialog.hpp
+new file mode 100644
+index 0000000..7e0b783
+--- /dev/null
++++ b/src/gui/buza_saving_dialog.hpp
+@@ -0,0 +1,58 @@
++/// @file
++/// Covers the screen while the GUI writes to the USB drive and can't do anything else. Looks like the other waiting screens.
++#pragma once
++
++#include <IDialog.hpp>
++#include <ScreenHandler.hpp>
++#include <guiconfig/GuiDefaults.hpp>
++#include <i18n.h>
++#include <Jogwheel.hpp>
++#include <standard_frame/frame_wait.hpp>
++#include <window_numb.hpp>
++#include <window_text.hpp>
++
++class BuzaSavingDialog final : public IDialog {
++public:
++    BuzaSavingDialog()
++        : IDialog(GuiDefaults::DialogFrameRect)
++        , frame(this, _("Saving to USB"))
++        , percent(this, Rect16(0, GuiDefaults::ScreenHeight - 54, GuiDefaults::ScreenWidth, height(Font::normal)), 0, "%.0f %%", Font::normal)
++        , hint(this, Rect16(0, GuiDefaults::ScreenHeight - 26, GuiDefaults::ScreenWidth, height(Font::small)), is_multiline::no, is_closed_on_click_t::no, _("Click to cancel")) {
++        percent.SetAlignment(Align_t::Center());
++        hint.SetAlignment(Align_t::Center());
++        hint.set_font(Font::small);
++        hint.SetTextColor(COLOR_LIGHT_GRAY);
++        // Most files are done before anybody reads these
++        percent.set_visible(false);
++        hint.set_visible(false);
++        Show();
++        draw_now();
++    }
++    ~BuzaSavingDialog() {
++        Hide();
++    }
++
++    /// \returns false when the user has clicked to cancel it
++    bool set_progress(unsigned value) {
++        if (value > percent.GetValue()) {
++            percent.SetValue(value);
++            percent.set_visible(true);
++            hint.set_visible(true);
++            draw_now();
++        }
++        // Released, so no rest of the click is left for the screen below. Turns are thrown away for the same reason.
++        jogwheel.ConsumeEncoderDiff();
++        BtnState_t button;
++        return !(jogwheel.ConsumeButtonEvent(button) && button == BtnState_t::Released);
++    }
++
++private:
++    /// Nobody else draws while the GUI is busy
++    static void draw_now() {
++        Screens::Access()->Draw();
++    }
++
++    FrameWait frame;
++    window_numb_t percent;
++    window_text_t hint;
++};
+diff --git a/src/gui/dialogs/buza_item_dialog.cpp b/src/gui/dialogs/buza_item_dialog.cpp
+new file mode 100644
+index 0000000..00b5568
+--- /dev/null
++++ b/src/gui/dialogs/buza_item_dialog.cpp
+@@ -0,0 +1,129 @@
++/// @file
++/// Dialog about a file or a folder, see buza_item_dialog.hpp.
++#include "buza_item_dialog.hpp"
++
++#include <array>
++#include <string_view>
++
++#include <ScreenHandler.hpp>
++#include <buddy/filename_defs.hpp>
++#include <filename_type.hpp>
++#include <guiconfig/GuiDefaults.hpp>
++#include <img_resources.hpp>
++#include <window_icon.hpp>
++#include <window_msgbox.hpp>
++#include <window_roll_text.hpp>
++
++#include "buza_file_thumbs.hpp"
++#include "buza_file_title.hpp"
++#include "buza_printing_widgets.hpp"
++
++namespace {
++/// Picture of a file or a folder, the same one as in the list
++class ItemIcon final : public window_icon_t {
++public:
++    ItemIcon(window_t *parent, Rect16 rect, const char *name, bool is_file)
++        : window_icon_t(parent, rect, is_file ? buza_file_thumbs::placeholder(name) : &img::folder_full_16x16)
++        , is_file(is_file)
++        , thumb_key(buza_fnv1a(name)) {}
++
++protected:
++    void unconditionalDraw() override {
++        if (!is_file || !buza_file_thumbs::draw(thumb_key, GetRect(), GetBackColor())) {
++            window_icon_t::unconditionalDraw();
++        }
++    }
++
++private:
++    const bool is_file;
++    const uint32_t thumb_key;
++};
++
++struct Item {
++    const char *name; ///< the whole one, the picture is found by it
++    bool is_file;
++};
++
++/// \returns where the character number \p characters starts, the end of a shorter \p text
++size_t byte_offset(std::string_view text, size_t characters) {
++    size_t i = 0;
++    while (i < text.size() && (UTF8_IS_CONT(text[i]) || characters-- > 0)) {
++        ++i;
++    }
++    return i;
++}
++
++/// Dialog about a file or a folder: its picture and name on one or two lines, the text below
++class ItemDialog final : public MsgBoxTitled {
++public:
++    ItemDialog(const string_view_utf8 &title, const PhaseResponses &responses, const Item &item, const string_view_utf8 &details)
++        : MsgBoxTitled(GuiDefaults::DialogFrameRect, responses, 0, details, is_multiline::yes, title, nullptr)
++        , picture(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop + (line_height - picture_size) / 2, picture_size, picture_size), item.name, item.is_file)
++        , first_line(this, name_rect(0))
++        , second_line(this, name_rect(1)) {
++        const size_t split = second_line_start(item);
++        const char *const rest = item.name + split;
++        strlcpy(first_text.data(), item.name, split + 1);
++        show(first_line, first_text.data());
++        show(second_line, rest);
++
++        const int16_t name_height = (rest[0] ? 2 : 1) * line_height;
++        Rect16 below = getTextRect();
++        below += Rect16::Top_t(name_height);
++        below -= Rect16::Height_t(name_height);
++        text.SetRect(below);
++        text.auto_select_font(Font::normal);
++        second_line.set_visible(rest[0]);
++    }
++
++private:
++    static constexpr int16_t line_height = height(Font::normal);
++    static constexpr int16_t picture_size = 16;
++    static constexpr int16_t name_left = GuiDefaults::DialogMargin + picture_size + 6;
++    static constexpr uint16_t name_width = GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - name_left;
++    static size_t columns(Font font) { return name_width / resource_font(font)->w; }
++
++    /// Both lines start right of the picture, so they read as one name
++    static constexpr Rect16 name_rect(int line) {
++        return Rect16(name_left, GuiDefaults::DialogTextTop + line * line_height, name_width, line_height);
++    }
++
++    /// The slicer's data have their own line. Without them a name breaks only when it is too long, after a separator if possible.
++    static size_t second_line_start(const Item &item) {
++        const std::string_view name(item.name);
++        if (item.is_file) {
++            const size_t data = byte_offset(name, buza_title_data_start(print_file_title(item.name)));
++            if (data < name.size()) {
++                return data;
++            }
++        }
++
++        const size_t length = string_view_utf8::MakeRAM(item.name).computeNumUtf8Chars();
++        const std::string_view head = name.substr(0, byte_offset(name, columns(length <= 2 * columns(Font::normal) ? Font::normal : Font::small)));
++        if (head.size() == name.size()) {
++            return name.size();
++        }
++        const size_t separator = head.find_last_of("_- .");
++        return separator != head.npos && separator > head.size() / 2 ? separator + 1 : head.size();
++    }
++
++    /// Rolls only if it does not fit even in the small font
++    static void show(window_roll_text_t &line, const char *text) {
++        const auto view = string_view_utf8::MakeRAM(text);
++        line.set_font(view.computeNumUtf8Chars() <= columns(Font::normal) ? Font::normal : Font::small);
++        line.set_roll_wait_before(4000);
++        line.SetText(view);
++    }
++
++    std::array<char, filename_defs::filename_buffer_size> first_text;
++    ItemIcon picture;
++    window_roll_text_t first_line;
++    window_roll_text_t second_line;
++};
++} // namespace
++
++Response buza_item_dialog(const string_view_utf8 &title, const PhaseResponses &responses, const char *name, bool is_file, const string_view_utf8 &details) {
++    ItemDialog dialog(title, responses, { name, is_file }, details);
++    Screens::Access()->gui_loop_until_dialog_closed();
++    return dialog.GetResult();
++}
+diff --git a/src/gui/dialogs/buza_item_dialog.hpp b/src/gui/dialogs/buza_item_dialog.hpp
+new file mode 100644
+index 0000000..34d540b
+--- /dev/null
++++ b/src/gui/dialogs/buza_item_dialog.hpp
+@@ -0,0 +1,10 @@
++/// @file
++/// Dialog about a file or a folder: its picture and name on one or two lines, the text below.
++#pragma once
++
++#include <client_response.hpp>
++#include <i18n.h>
++
++/// \param name the whole one, the picture is found by it
++/// \returns what the user has picked
++Response buza_item_dialog(const string_view_utf8 &title, const PhaseResponses &responses, const char *name, bool is_file, const string_view_utf8 &details);
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index 617d8e6..db0533a 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -22,7 +22,7 @@ constexpr color_scheme button_text_color_scheme = {
+ };
+ 
+ constexpr color_scheme button_background_color_scheme = {
+-    .normal = Color::from_raw(0x3A3A3A),
++    .normal = GuiDefaults::ColorButtonBack,
+     .focused = COLOR_ORANGE,
+     .shadowed = COLOR_BLACK,
+     .focused_and_shadowed = COLOR_DARK_GRAY,
+@@ -106,12 +106,17 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+ 
+ } // namespace
+ 
+-DialogTextInput::DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden)
++DialogTextInput::DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys)
+     : forbidden_(forbidden)
++    , keys_(keys)
+     , ui { .txt_edited { buffer } } {
+     ui.txt_prompt.SetText(prompt);
+     setup_ui();
++#if BUZA_ROT90
++    set_keyboard_layout(keys == Keys::gcode ? layout_gcode : layout_text_lowercase);
++#else
+     set_keyboard_layout(layout_text_lowercase);
++#endif
+ 
+     CaptureNormalWindow(*this);
+ 
+@@ -123,8 +128,8 @@ uint16_t DialogTextInput::get_max_prompt_length() {
+     return max_prompt_length;
+ };
+ 
+-bool DialogTextInput::exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden) {
+-    DialogTextInput dlg(prompt, buffer, forbidden);
++bool DialogTextInput::exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys) {
++    DialogTextInput dlg(prompt, buffer, forbidden, keys);
+     Screens::Access()->gui_loop_until_dialog_closed();
+     return !dlg.cancelled_;
+ }
+@@ -342,7 +347,9 @@ void dialog_text_input::DialogTextInput::button_callback(window_t &button) {
+         break;
+ 
+     case SpecialButton::numbers:
+-#if HAS_NUMBERS_LAYOUT()
++#if BUZA_ROT90
++        set_keyboard_layout(keys_ == Keys::gcode ? layout_gcode : layout_numbers);
++#elif HAS_NUMBERS_LAYOUT()
+         set_keyboard_layout(layout_numbers);
+ #endif
+         break;
+diff --git a/src/gui/dialogs/dialog_text_input.hpp b/src/gui/dialogs/dialog_text_input.hpp
+index dc51222..e3292c5 100644
+--- a/src/gui/dialogs/dialog_text_input.hpp
++++ b/src/gui/dialogs/dialog_text_input.hpp
+@@ -28,6 +28,14 @@ public:
+      */
+     static uint16_t get_max_prompt_length();
+ 
++    /// The first page of keys and the one behind "123"
++    enum class Keys : uint8_t {
++        text,
++#if BUZA_ROT90
++        gcode,
++#endif
++    };
++
+     /**
+      * Executes the text input dialog on the provided text buffer.
+      * \param buffer is taken for initial value and for storing the result.
+@@ -37,10 +45,10 @@ public:
+      * The buffer can get changed even if the user pressed cancel!
+      * After holding the knob it moves the cursor in the text, a click returns it to the keys.
+      */
+-    static bool exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden = {});
++    static bool exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden = {}, Keys keys = Keys::text);
+ 
+ protected:
+-    DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden);
++    DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys);
+ 
+ protected:
+     void screenEvent(window_t *sender, GUI_event_t event, void *const param) final;
+@@ -58,6 +66,7 @@ private:
+ 
+ private:
+     const std::string_view forbidden_;
++    const Keys keys_;
+ 
+     const ButtonsLayout *current_layout_ = nullptr;
+ 
+diff --git a/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp b/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp
+index 52b4c0e..0570a7b 100644
+--- a/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp
++++ b/src/gui/dialogs/dialog_text_input_layout_xlcd.in.cpp
+@@ -96,6 +96,36 @@ constexpr ButtonsLayout layout_numbers = {
+     },
+ };
+ 
++#if BUZA_ROT90
++/// Most lines of a G-code can be written without leaving this page
++constexpr ButtonsLayout layout_gcode = {
++    ButtonsRow {
++        SpecialButton::uppercase,
++        "7"_b,
++        "8"_b,
++        "9"_b,
++        "GMSE"_b,
++        SpecialButton::backspace,
++    },
++    ButtonsRow {
++        SpecialButton::space,
++        "4"_b,
++        "5"_b,
++        "6"_b,
++        "XYZF"_b,
++        ".-;"_b,
++    },
++    ButtonsRow {
++        SpecialButton::cancel,
++        "1"_b,
++        "2"_b,
++        "3"_b,
++        "0"_b,
++        SpecialButton::ok,
++    },
++};
++#endif
++
+ constexpr ButtonsLayout layout_text_uppercase = to_uppercase_layout(layout_text_lowercase);
+ 
+ constexpr std::array all_button_layouts {
+@@ -103,6 +133,9 @@ constexpr std::array all_button_layouts {
+     &layout_text_uppercase,
+     &layout_symbols,
+     &layout_numbers,
++#if BUZA_ROT90
++    &layout_gcode,
++#endif
+ };
+ 
+ } // namespace dialog_text_input
+diff --git a/src/gui/screen/initial/screen_crash_dump.cpp b/src/gui/screen/initial/screen_crash_dump.cpp
+index 52003a1..9ef2c90 100644
+--- a/src/gui/screen/initial/screen_crash_dump.cpp
++++ b/src/gui/screen/initial/screen_crash_dump.cpp
+@@ -7,21 +7,7 @@
+ #include <lang/i18n.h>
+ #include <window_msgbox.hpp>
+ #if BUZA_ROT90
+-    #include <IDialog.hpp>
+-    #include <standard_frame/frame_wait.hpp>
+-
+-namespace {
+-/// Looks like the other waiting screens
+-class SavingBox final : public IDialog {
+-public:
+-    SavingBox()
+-        : IDialog(GuiDefaults::DialogFrameRect)
+-        , frame(this, _("Saving to USB")) {}
+-
+-private:
+-    FrameWait frame;
+-};
+-} // namespace
++    #include <buza_saving_dialog.hpp>
+ #endif
+ 
+ bool ScreenCrashDump::should_show() {
+@@ -44,17 +30,19 @@ ScreenCrashDump::ScreenCrashDump()
+                     Responses_YesNo)
+                 == Response::Yes) {
+ #if BUZA_ROT90
+-                SavingBox box;
++                BuzaSavingDialog box;
+ #else
+                 MsgBoxIconned box { GuiDefaults::DialogFrameRect, Responses_NONE, 0, _("Saving to USB"), is_multiline::yes, &img::info_58x58 };
+-#endif
+                 box.Show();
+                 // Force a redraw so the box is visible during the blocking save.
+                 Screens::Access()->Draw();
++#endif
+                 for (const auto &dump_handler : present_dumps) {
+                     dump_handler->usb_save();
+                 }
++#if !BUZA_ROT90
+                 box.Hide();
++#endif
+             }
+ 
+             for (const auto &dump_handler : present_dumps) {
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+new file mode 100644
+index 0000000..6f0e846
+--- /dev/null
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -0,0 +1,447 @@
++/// @file
++/// Editor of plain G-codes on the printer, see screen_gcode_editor.hpp.
++#include "screen_gcode_editor.hpp"
++
++#include <algorithm>
++#include <cctype>
++#include <cerrno>
++
++#include <inplace_vector.hpp>
++
++#include <ScreenHandler.hpp>
++#include <display_helper.h>
++#include <gcode_info.hpp>
++#include <gui/event/knob_event.hpp>
++#include <gui_invalidate.hpp>
++#include <gui_media_events.hpp>
++#include <guiconfig/GuiDefaults.hpp>
++#include <i18n.h>
++#include <img_resources.hpp>
++#include <lfn.h>
++#include <sound.hpp>
++#include <usb_host.h>
++#include <window_msgbox.hpp>
++
++#include "buza_file_thumbs.hpp"
++#include "buza_gcode_commands.hpp"
++#include "buza_item_menu.hpp"
++#include "buza_saving_dialog.hpp"
++#include "dialog_text_input.hpp"
++
++namespace {
++constexpr Font font = Font::small;
++constexpr int16_t row_height = 18;
++constexpr int16_t row_ends = 6; ///< left and right of the text, round when focused
++constexpr int16_t text_width = GuiDefaults::ScreenWidth - GuiDefaults::MenuScrollbarWidth - 2 * row_ends;
++constexpr int columns = text_width / width(font);
++
++/// Longer ones are comments of slicers, the printer takes 96 characters
++constexpr size_t longest_typed_line = 128;
++
++/// The printer does not understand small letters of commands. Words, texts for the display and comments stay as they are.
++void capitalize(std::span<char> line) {
++    char previous = ' ';
++    for (char &c : line) {
++        if (c == ';' || c == '\0' || (c == ' ' && std::string_view(line.data()).starts_with("M117"))) {
++            break;
++        }
++        if (previous == ' ' || isdigit(previous)) {
++            c = toupper(c);
++        }
++        previous = c;
++    }
++}
++} // namespace
++
++BuzaGcodeLines::BuzaGcodeLines(window_t *parent, Rect16 rect, BuzaGcodeText &text)
++    : window_t(parent, rect)
++    , text_(text) {
++    static_assert(GuiDefaults::RectScreenNoHeader.Height() == row_count * row_height);
++    flags.paints_whole_rect = true;
++    rows_[0] = back;
++}
++
++void BuzaGcodeLines::fill_below_first() {
++    for (int i = 1; i < row_count; ++i) {
++        rows_[i] = rows_[i - 1] == BuzaGcodeText::none ? BuzaGcodeText::none : row_after(rows_[i - 1]);
++    }
++}
++
++void BuzaGcodeLines::show(uint32_t start) {
++    fill_below_first();
++    auto found = std::ranges::find(rows_, start);
++    if (found == rows_.end()) {
++        rows_[0] = start;
++        for (int i = 0; i < row_count - 2 && rows_[0] != back; ++i) {
++            rows_[0] = row_before(rows_[0]);
++        }
++        fill_below_first();
++        found = std::ranges::find(rows_, start);
++    }
++    focus_ = found - rows_.begin();
++    Invalidate();
++}
++
++bool BuzaGcodeLines::move_focus(int rows) {
++    const uint32_t old_first = rows_[0];
++    const int old_focus = focus_;
++
++    for (; rows > 0; --rows) {
++        if (focus_ + 1 == row_count) {
++            const uint32_t next = row_after(rows_.back());
++            if (next == BuzaGcodeText::none) {
++                break;
++            }
++            std::shift_left(rows_.begin(), rows_.end(), 1);
++            rows_.back() = next;
++        } else if (rows_[focus_ + 1] == BuzaGcodeText::none) {
++            break;
++        } else {
++            ++focus_;
++        }
++    }
++    for (; rows < 0; ++rows) {
++        if (focus_ > 0) {
++            --focus_;
++        } else if (rows_[0] == back) {
++            break;
++        } else {
++            std::shift_right(rows_.begin(), rows_.end(), 1);
++            rows_[0] = row_before(rows_[1]);
++        }
++    }
++
++    if (rows_[0] != old_first) {
++        Invalidate();
++        return true;
++    }
++    if (focus_ != old_focus) {
++        moved_rows_ |= 1 << old_focus | 1 << focus_;
++        flags.invalid = true;
++        gui_invalidate();
++        return true;
++    }
++    return false;
++}
++
++void BuzaGcodeLines::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    switch (event) {
++
++    case GUI_event_t::KNOB: {
++        auto &ctx = *static_cast<GuiEventContext *>(param);
++        if (move_focus(ctx.event.value<gui_event::KnobEvent>().diff)) {
++            ctx.accept();
++            sound::play(SoundType::encoder_move);
++        }
++        return;
++    }
++
++    case GUI_event_t::CLICK:
++    case GUI_event_t::HOLD:
++        GetParent()->WindowEvent(this, event, param);
++        return;
++
++    default:
++        window_t::windowEvent(sender, event, param);
++    }
++}
++
++Rect16 BuzaGcodeLines::row_rect(int row) const {
++    const Rect16 rect = GetRect();
++    return Rect16(rect.Left(), rect.Top() + row * row_height, rect.Width() - GuiDefaults::MenuScrollbarWidth, row_height);
++}
++
++void BuzaGcodeLines::unconditionalDraw() {
++    for (int i = 0; i < row_count; ++i) {
++        if (flags.invalid_background || (moved_rows_ & 1 << i)) {
++            draw_row(i);
++        }
++    }
++    if (flags.invalid_background) {
++        draw_scrollbar();
++    }
++    moved_rows_ = 0;
++}
++
++void BuzaGcodeLines::draw_row(int row) {
++    Rect16 rect = row_rect(row);
++    const uint32_t start = rows_[row];
++    if (start == BuzaGcodeText::none) {
++        render_rect(rect, GetBackColor());
++        return;
++    }
++
++    const bool focused = row == focus_;
++    const Color color = focused ? GuiDefaults::MenuColorFocusedBack : GetBackColor();
++    const int16_t top = rect.Top();
++    render_rounded_rect(Rect16(rect.Left(), top, row_ends, row_height), GetBackColor(), color, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
++    render_rounded_rect(Rect16(rect.Left() + row_ends + text_width, top, row_ends, row_height), GetBackColor(), color, GuiDefaults::BuzaCornerRadius, MIC_TOP_RIGHT | MIC_BOT_RIGHT);
++    rect = Rect16(rect.Left() + row_ends, top, text_width, row_height);
++
++    std::array<char, columns + 1> line;
++    string_view_utf8 text = string_view_utf8::MakeRAM(line.data());
++    size_t grey_from = columns;
++    if (start == back) {
++        constexpr int16_t icon_width = 16;
++        constexpr int16_t gap = 6;
++        const Rect16 icon(rect.Left(), top, icon_width + gap, row_height);
++        render_rect(icon, color);
++        render_icon_align(icon, &img::folder_up_16x16, color, Align_t::LeftCenter());
++        rect += Rect16::Left_t(icon_width + gap);
++        rect -= Rect16::Width_t(icon_width + gap);
++        text = _("Back");
++    } else if (text_.size() == 0) {
++        text = _("Click to write, hold for a menu");
++        grey_from = 0;
++    } else {
++        text_.read(start, std::min<uint32_t>(text_.line_at(start).length, columns), line);
++        std::ranges::replace(line, '\t', ' ');
++        grey_from = std::string_view(line.data()).find(';');
++        grey_from = std::min<size_t>(grey_from, columns);
++    }
++    render_text_with_tail(rect, text, 0, grey_from, font, color, COLOR_WHITE, focused ? COLOR_WHITE : COLOR_LIGHT_GRAY, padding_ui8_t(0, 3, 0, 2), Align_t::LeftTop());
++}
++
++void BuzaGcodeLines::draw_scrollbar() {
++    const Rect16 rect = GetRect();
++    const Rect16 track(rect.Left() + rect.Width() - GuiDefaults::MenuScrollbarWidth, rect.Top(), GuiDefaults::MenuScrollbarWidth, rect.Height());
++
++    // By bytes: nobody knows how many lines a big file has
++    const uint32_t size = text_.size();
++    const uint32_t first = rows_[0] == back ? 0 : rows_[0];
++    const uint32_t last = rows_.back() == BuzaGcodeText::none ? size : std::min(row_after(rows_.back()), size);
++    if (last - first >= size) {
++        render_rect(track, GetBackColor());
++        return;
++    }
++    const int16_t bar_height = std::max<int16_t>(uint64_t(last - first) * track.Height() / size, 10);
++    const int16_t bar_top = uint64_t(first) * (track.Height() - bar_height) / (size - (last - first));
++    render_rect(Rect16(track.Left(), track.Top(), track.Width(), bar_top), GetBackColor());
++    render_rounded_rect(Rect16(track.Left(), track.Top() + bar_top, track.Width(), bar_height), GetBackColor(), COLOR_SILVER, GuiDefaults::MenuScrollbarCornerRadius, MIC_ALL_CORNERS);
++    render_rect(Rect16(track.Left(), track.Top() + bar_top + bar_height, track.Width(), track.Height() - bar_top - bar_height), GetBackColor());
++}
++
++void ScreenGcodeEditor::open(const char *path, const char *name) {
++    GCodeInfo::getInstance().set_gcode_file(path, name);
++    Screens::Access()->Open<ScreenGcodeEditor>();
++}
++
++ScreenGcodeEditor::ScreenGcodeEditor()
++    : screen_t(nullptr, win_type_t::normal, is_closed_on_timeout_t::no)
++    , header_(this)
++    , lines_(this, GuiDefaults::RectScreenNoHeader, text_) {
++    strlcpy(path_.data(), GCodeInfo::getInstance().GetGcodeFilepath(), path_.size());
++    header_.SetIcon(&img::buza_nothumb_16x16);
++    update_header();
++    text_.open(path_.data()); // check_drive() tells when it has failed
++    lines_.show(first_command());
++    CaptureNormalWindow(lines_);
++}
++
++uint32_t ScreenGcodeEditor::first_command() {
++    static constexpr uint32_t near = 256 * 1024;
++    for (uint32_t row = 0; row < near;) {
++        const auto line = text_.line_at(row);
++        std::array<char, 2> first;
++        text_.read(row, 1, first);
++        if (line.length > 0 && first[0] != ';') {
++            return row;
++        }
++        row = line.next;
++    }
++    return 0;
++}
++
++void ScreenGcodeEditor::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t event, [[maybe_unused]] void *param) {
++    switch (event) {
++    case GUI_event_t::LOOP:
++        check_drive();
++        break;
++    case GUI_event_t::CLICK:
++        click();
++        break;
++    case GUI_event_t::HOLD:
++        open_menu();
++        break;
++    default:
++        break;
++    }
++}
++
++void ScreenGcodeEditor::check_drive() {
++    if (GetFirstDialog()) {
++        return; // the loop goes on behind it
++    }
++    while (!text_.is_open() || GuiMediaEventsHandler::Get() == MediaState_t::removed) {
++        const string_view_utf8 message = text_.is_changed() ? _("The file can't be reached.\nPut the USB drive back and try again, or lose the changes.") : _("The file can't be read.");
++        if (MsgBoxError(message, { Response::Quit, Response::Retry }, 1) != Response::Retry) {
++            close_screen();
++            return;
++        }
++        text_.reopen(path_.data());
++    }
++}
++
++void ScreenGcodeEditor::update_header() {
++    title_[0] = '*';
++    strlcpy(&title_[1], GCodeInfo::getInstance().GetGcodeFilename(), title_.size() - 1);
++    header_.buza_set_text_raw(string_view_utf8::MakeRAM(&title_[text_.is_changed() ? 0 : 1]));
++}
++
++bool ScreenGcodeEditor::type_line(const string_view_utf8 &prompt, std::span<char> line) {
++    if (!DialogTextInput::exec(prompt, line, {}, DialogTextInput::Keys::gcode)) {
++        return false;
++    }
++    capitalize(line);
++    return true;
++}
++
++void ScreenGcodeEditor::click() {
++    if (lines_.focused() == BuzaGcodeLines::back) {
++        leave();
++        return;
++    }
++
++    const BuzaGcodeText::Line line = text_.line_at(lines_.focused());
++    if (line.length > longest_typed_line) {
++        MsgBoxInfo(_("This line is too long for the keyboard. It can only be deleted."), Responses_Ok);
++        return;
++    }
++
++    std::array<char, longest_typed_line + 1> before;
++    text_.read(line.start, line.length, before);
++    std::array<char, longest_typed_line + 1> after = before;
++    if (type_line(_("Edit line"), after) && strcmp(before.data(), after.data()) != 0 && replace(line.start, line.length, after.data())) {
++        lines_.show(line.start);
++    }
++}
++
++void ScreenGcodeEditor::open_menu() {
++    using enum buza_item_menu::Action;
++    const uint32_t row = lines_.focused();
++    const bool is_line = row != BuzaGcodeLines::back;
++
++    stdext::inplace_vector<buza_item_menu::Action, buza_item_menu::max_actions> actions { return_, new_line, insert_command };
++    if (is_line) {
++        actions.push_back(remove);
++        actions.push_back(go_to_start);
++    }
++    actions.push_back(go_to_end);
++    if (text_.is_changed()) {
++        actions.push_back(save_file);
++    }
++
++    std::array<char, 24> title {};
++    if (is_line) {
++        text_.read(row, text_.line_at(row).length, title);
++    }
++
++    std::array<char, longest_typed_line + 1> typed {};
++    switch (buza_item_menu::exec(lines_.focused_rect(), is_line ? string_view_utf8::MakeRAM(title.data()) : _("G-code"), UINT16_MAX, actions)) {
++    case new_line:
++        if (type_line(_("New line"), typed)) {
++            insert(typed.data());
++        }
++        break;
++    case insert_command:
++        if (const char *lines = buza_pick_gcode_command()) {
++            insert(lines);
++        }
++        break;
++    case remove:
++        delete_line();
++        break;
++    case go_to_start:
++        lines_.show(BuzaGcodeLines::back);
++        break;
++    case go_to_end:
++        lines_.show(text_.line_before(text_.size() + 1));
++        break;
++    case save_file:
++        save();
++        break;
++    default:
++        break;
++    }
++}
++
++void ScreenGcodeEditor::leave() {
++    if (text_.is_changed()) {
++        const Response response = MsgBoxQuestion(_("Save the changes?"), { Response::Back, Response::No, Response::Yes }, 2);
++        if (response == Response::Back || (response == Response::Yes && !save())) {
++            return;
++        }
++    }
++    close_screen();
++}
++
++void ScreenGcodeEditor::insert(std::string_view lines) {
++    const uint32_t row = lines_.focused();
++    const auto line = row == BuzaGcodeLines::back ? BuzaGcodeText::Line { .start = 0, .length = 0, .next = 0 } : text_.line_at(row);
++
++    std::array<char, longest_typed_line + 2> whole;
++    uint32_t position;
++    uint32_t focus;
++    if (row != BuzaGcodeLines::back && line.length == 0 && !lines.empty()) {
++        position = focus = line.start; // an empty line is waiting for it
++        snprintf(whole.data(), whole.size(), "%.*s", static_cast<int>(lines.size()), lines.data());
++    } else if (line.next != BuzaGcodeText::none) {
++        position = focus = line.next;
++        snprintf(whole.data(), whole.size(), "%.*s\n", static_cast<int>(lines.size()), lines.data());
++    } else {
++        position = text_.size(); // the last line has no end yet
++        focus = position + 1;
++        snprintf(whole.data(), whole.size(), "\n%.*s", static_cast<int>(lines.size()), lines.data());
++    }
++    if (replace(position, 0, whole.data())) {
++        lines_.show(focus);
++    }
++}
++
++void ScreenGcodeEditor::delete_line() {
++    const auto line = text_.line_at(lines_.focused());
++    if (line.next != BuzaGcodeText::none) {
++        if (replace(line.start, line.next - line.start, {})) {
++            lines_.show(line.start);
++        }
++        return;
++    }
++
++    // The last one goes with the end of the line before
++    const uint32_t start = line.start > 0 ? line.start - 1 : 0;
++    const uint32_t focus = line.start > 0 ? text_.line_before(line.start) : 0;
++    if (text_.size() > 0 && replace(start, text_.size() - start, {})) {
++        lines_.show(focus);
++    }
++}
++
++bool ScreenGcodeEditor::replace(uint32_t position, uint32_t length, std::string_view text) {
++    if (!text_.replace(position, length, text)
++        && (MsgBoxQuestion(_("There is no room for more changes.\nSave the file and go on?"), Responses_YesNo) != Response::Yes
++            || !save() || !text_.replace(position, length, text))) {
++        return false;
++    }
++    update_header();
++    return true;
++}
++
++bool ScreenGcodeEditor::save() {
++    buza_file_thumbs::release_files();
++    std::array<char, filename_defs::filename_buffer_size> name;
++    strlcpy(name.data(), &title_[1], name.size());
++
++    bool saved;
++    bool cancelled;
++    {
++        BuzaSavingDialog dialog;
++        errno = 0;
++        saved = text_.save(path_, name.data(), [&dialog](unsigned percent) { return dialog.set_progress(percent); });
++        cancelled = !saved && errno == ECANCELED;
++    }
++    GCodeInfo::getInstance().set_gcode_file(path_.data(), name.data());
++    update_header();
++    if (!saved && !cancelled) {
++        MsgBoxError(_("The file has not been saved. Is there free space on the USB drive?"), Responses_Ok);
++    }
++    return saved;
++}
+diff --git a/src/gui/screen_gcode_editor.hpp b/src/gui/screen_gcode_editor.hpp
+new file mode 100644
+index 0000000..e29fa4a
+--- /dev/null
++++ b/src/gui/screen_gcode_editor.hpp
+@@ -0,0 +1,96 @@
++/// @file
++/// Editor of plain G-codes on the printer. The knob walks over the lines, a click opens the focused one on the keyboard,
++/// holding shows a menu: new line, ready-made commands, delete, jumps, save. The text itself: buza_gcode_text.hpp.
++/// Pepik Cajzl wrote a G-code too: "go there, make it hot, and don't tell the foreman".
++#pragma once
++
++#include <array>
++#include <cstdint>
++#include <string_view>
++
++#include <buddy/filename_defs.hpp>
++#include <screen.hpp>
++#include <window_header.hpp>
++
++#include "buza_gcode_text.hpp"
++
++/// Visible lines of the text, one row has the focus. The row above the first line is Back.
++/// A click and a hold are passed to the parent.
++class BuzaGcodeLines final : public window_t {
++public:
++    static constexpr uint32_t back = BuzaGcodeText::none - 1; ///< the row that is not a line
++
++    BuzaGcodeLines(window_t *parent, Rect16 rect, BuzaGcodeText &text);
++
++    /// \returns start of the focused line or \p back
++    uint32_t focused() const { return rows_[focus_]; }
++    Rect16 focused_rect() const { return row_rect(focus_); }
++
++    /// Reads the text again and gives the focus to the line that starts at \p start (or to \p back)
++    void show(uint32_t start);
++
++protected:
++    void unconditionalDraw() final;
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
++
++private:
++    static constexpr int row_count = 12;
++
++    uint32_t row_after(uint32_t row) { return row == back ? 0 : text_.line_at(row).next; }
++    uint32_t row_before(uint32_t row) { return row == 0 ? back : text_.line_before(row); }
++    void fill_below_first();
++
++    /// \returns false if there was nowhere to go
++    bool move_focus(int rows);
++
++    Rect16 row_rect(int row) const;
++    void draw_row(int row);
++    void draw_scrollbar();
++
++    BuzaGcodeText &text_;
++    std::array<uint32_t, row_count> rows_; ///< starts of the lines, \p back or BuzaGcodeText::none = empty
++    int focus_ = 0;
++    uint16_t moved_rows_ = 0; ///< bit = row to draw when the whole window is not invalid
++};
++
++class ScreenGcodeEditor final : public screen_t {
++public:
++    ScreenGcodeEditor();
++
++    /// \param path with the short names
++    /// \param name the long name of the file
++    static void open(const char *path, const char *name);
++
++protected:
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
++
++private:
++    /// Slicers put pictures and notes in front of the G-code.
++    /// \returns the first line that does something, 0 when it is not near
++    uint32_t first_command();
++
++    void click();
++    void open_menu();
++    void leave();
++
++    /// One line on the keyboard. \returns false if the user has cancelled it
++    static bool type_line(const string_view_utf8 &prompt, std::span<char> line);
++
++    /// Puts \p lines below the focused row
++    void insert(std::string_view lines);
++    void delete_line();
++
++    /// Asks to save the file when there is no room for another change
++    bool replace(uint32_t position, uint32_t length, std::string_view text);
++    bool save();
++
++    /// The drive can come back, so what was typed is not thrown away just like that
++    void check_drive();
++    void update_header();
++
++    BuzaGcodeText text_;
++    window_header_t header_;
++    BuzaGcodeLines lines_;
++    std::array<char, filename_defs::path_buffer_size> path_;
++    std::array<char, filename_defs::filename_buffer_size> title_;
++};
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index eff3ee2..0677a83 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -17,17 +17,21 @@
+     #include <usb_host.h>
+     #include "buza_file_thumbs.hpp"
+     #include "buza_file_title.hpp"
+-    #include "buza_printing_widgets.hpp"
++    #include "buza_gcode_text.hpp"
++    #include "buza_item_dialog.hpp"
++    #include "buza_saving_dialog.hpp"
+     #include "dialog_text_input.hpp"
+     #include "print_utils.hpp"
+-    #include "window_icon.hpp"
+-    #include "window_roll_text.hpp"
+-    #include <guiconfig/GuiDefaults.hpp>
+-    #include <img_resources.hpp>
++    #include "screen_gcode_editor.hpp"
++    #include <cerrno>
++    #include <fcntl.h>
+     #include <filename_type.hpp>
+     #include <lfn.h>
++    #include <memory>
++    #include <new>
+     #include <sys/stat.h>
+     #include <time.h>
++    #include <unistd.h>
+ #endif
+ 
+ LOG_COMPONENT_REF(GUI);
+@@ -116,6 +120,15 @@ int WindowFileBrowser::WriteNameToPrint(char *buff, size_t sz) {
+     return snprintf(buff, sz, "%s/%s", canonical_path, current_canonical());
+ }
+ 
++bool WindowFileBrowser::is_path_too_long(const char *item_canonical) const {
++    if (strlen(canonical_path) + 1 + strlen(item_canonical) < filename_defs::path_buffer_size) {
++        return false;
++    }
++    log_error(GUI, "Path too long");
++    MsgBoxError(_("The path is too long."), Responses_Ok);
++    return true;
++}
++
+ void WindowFileBrowser::handle_click() {
+     const auto focused_slot_opt = this->focused_slot();
+ 
+@@ -129,9 +142,7 @@ void WindowFileBrowser::handle_click() {
+     log_debug(GUI, "Clicked on item: %s", item_canonical);
+ 
+     size_t path_len = strlen(canonical_path);
+-    if ((path_len + strlen(item_canonical) + 1) >= filename_defs::path_buffer_size) {
+-        log_error(GUI, "Path too long");
+-        MsgBoxError(_("The path is too long."), Responses_Ok);
++    if (is_path_too_long(item_canonical)) {
+         return;
+     }
+ 
+@@ -216,10 +227,11 @@ void WindowFileBrowser::go_up() {
+ #if BUZA_ROT90
+ void WindowFileBrowser::open_menu() {
+     using enum buza_item_menu::Action;
++    static constexpr std::array gcode_actions { return_, edit, properties, rename, move, remove, sort };
+     static constexpr std::array file_actions { return_, properties, rename, move, remove, sort };
+-    static constexpr std::array folder_actions { return_, rename, remove, new_folder, sort };
+-    static constexpr std::array return_actions { return_, new_folder, sort };
+-    static constexpr std::array moving_actions { return_, move_here, new_folder, cancel_move };
++    static constexpr std::array folder_actions { return_, rename, remove, new_folder, new_gcode, sort };
++    static constexpr std::array return_actions { return_, new_folder, new_gcode, sort };
++    static constexpr std::array moving_actions { return_, move_here, copy_here, new_folder, cancel_move };
+ 
+     const auto slot = focused_slot();
+     if (!slot) {
+@@ -238,6 +250,9 @@ void WindowFileBrowser::open_menu() {
+         title = string_view_utf8::MakeRAM(print_file_title(name));
+         title_tail_from = buza_title_data_start(print_file_title(name));
+         actions = file_actions;
++        if (filename_is_plain_gcode(name)) {
++            actions = gcode_actions;
++        }
+     } else if (strcmp(name, dirUp) == 0) {
+         title = _("This folder");
+         actions = return_actions;
+@@ -265,8 +280,14 @@ void WindowFileBrowser::open_menu() {
+     // Now, not in the actions: the keyboard takes the focus and the list has no focused row then
+     std::array<char, filename_defs::path_buffer_size> path;
+     WriteNameToPrint(path.data(), path.size());
++    if (action != return_ && is_path_too_long(current_canonical())) {
++        return;
++    }
+ 
+     switch (action) {
++    case edit:
++        edit_file();
++        break;
+     case properties:
+         show_properties(path.data());
+         break;
+@@ -282,12 +303,18 @@ void WindowFileBrowser::open_menu() {
+     case move_here:
+         move_file_here();
+         break;
++    case copy_here:
++        copy_file_here();
++        break;
+     case cancel_move:
+         set_moving("");
+         break;
+     case new_folder:
+         create_folder();
+         break;
++    case new_gcode:
++        create_gcode();
++        break;
+     case sort:
+     default:
+         break;
+@@ -298,115 +325,6 @@ void WindowFileBrowser::open_menu() {
+     }
+ }
+ 
+-namespace {
+-/// Picture of a file or a folder, the same one as in the list
+-class ItemIcon final : public window_icon_t {
+-public:
+-    ItemIcon(window_t *parent, Rect16 rect, const char *name, bool is_file)
+-        : window_icon_t(parent, rect, is_file ? buza_file_thumbs::placeholder(name) : &img::folder_full_16x16)
+-        , is_file(is_file)
+-        , thumb_key(buza_fnv1a(name)) {}
+-
+-protected:
+-    void unconditionalDraw() override {
+-        if (!is_file || !buza_file_thumbs::draw(thumb_key, GetRect(), GetBackColor())) {
+-            window_icon_t::unconditionalDraw();
+-        }
+-    }
+-
+-private:
+-    const bool is_file;
+-    const uint32_t thumb_key;
+-};
+-
+-struct Item {
+-    const char *name; ///< the whole one, the picture is found by it
+-    bool is_file;
+-};
+-
+-/// \returns where the character number \p characters starts, the end of a shorter \p text
+-size_t byte_offset(std::string_view text, size_t characters) {
+-    size_t i = 0;
+-    while (i < text.size() && (UTF8_IS_CONT(text[i]) || characters-- > 0)) {
+-        ++i;
+-    }
+-    return i;
+-}
+-
+-/// Dialog about a file or a folder: its picture and name on one or two lines, the text below
+-class ItemDialog final : public MsgBoxTitled {
+-public:
+-    ItemDialog(const string_view_utf8 &title, const PhaseResponses &responses, const Item &item, const string_view_utf8 &details)
+-        : MsgBoxTitled(GuiDefaults::DialogFrameRect, responses, 0, details, is_multiline::yes, title, nullptr)
+-        , picture(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop + (line_height - picture_size) / 2, picture_size, picture_size), item.name, item.is_file)
+-        , first_line(this, name_rect(0))
+-        , second_line(this, name_rect(1)) {
+-        const size_t split = second_line_start(item);
+-        const char *const rest = item.name + split;
+-        strlcpy(first_text.data(), item.name, split + 1);
+-        show(first_line, first_text.data());
+-        show(second_line, rest);
+-
+-        const int16_t name_height = (rest[0] ? 2 : 1) * line_height;
+-        Rect16 below = getTextRect();
+-        below += Rect16::Top_t(name_height);
+-        below -= Rect16::Height_t(name_height);
+-        text.SetRect(below);
+-        text.auto_select_font(Font::normal);
+-        second_line.set_visible(rest[0]);
+-    }
+-
+-    Response exec() {
+-        Screens::Access()->gui_loop_until_dialog_closed();
+-        return GetResult();
+-    }
+-
+-private:
+-    static constexpr int16_t line_height = height(Font::normal);
+-    static constexpr int16_t picture_size = 16;
+-    static constexpr int16_t name_left = GuiDefaults::DialogMargin + picture_size + 6;
+-    static constexpr uint16_t name_width = GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - name_left;
+-    static size_t columns(Font font) { return name_width / resource_font(font)->w; }
+-
+-    /// Both lines start right of the picture, so they read as one name
+-    static constexpr Rect16 name_rect(int line) {
+-        return Rect16(name_left, GuiDefaults::DialogTextTop + line * line_height, name_width, line_height);
+-    }
+-
+-    /// The slicer's data have their own line. Without them a name breaks only when it is too long, after a separator if possible.
+-    static size_t second_line_start(const Item &item) {
+-        const std::string_view name(item.name);
+-        if (item.is_file) {
+-            const size_t data = byte_offset(name, buza_title_data_start(print_file_title(item.name)));
+-            if (data < name.size()) {
+-                return data;
+-            }
+-        }
+-
+-        const size_t length = string_view_utf8::MakeRAM(item.name).computeNumUtf8Chars();
+-        const std::string_view head = name.substr(0, byte_offset(name, columns(length <= 2 * columns(Font::normal) ? Font::normal : Font::small)));
+-        if (head.size() == name.size()) {
+-            return name.size();
+-        }
+-        const size_t separator = head.find_last_of("_- .");
+-        return separator != head.npos && separator > head.size() / 2 ? separator + 1 : head.size();
+-    }
+-
+-    /// Rolls only if it does not fit even in the small font
+-    static void show(window_roll_text_t &line, const char *text) {
+-        const auto view = string_view_utf8::MakeRAM(text);
+-        line.set_font(view.computeNumUtf8Chars() <= columns(Font::normal) ? Font::normal : Font::small);
+-        line.set_roll_wait_before(4000);
+-        line.SetText(view);
+-    }
+-
+-    std::array<char, filename_defs::filename_buffer_size> first_text;
+-    ItemIcon picture;
+-    window_roll_text_t first_line;
+-    window_roll_text_t second_line;
+-};
+-} // namespace
+-
+ void WindowFileBrowser::show_properties(const char *path) {
+     struct stat st;
+     struct tm changed;
+@@ -415,13 +333,15 @@ void WindowFileBrowser::show_properties(const char *path) {
+         return;
+     }
+ 
+-    const unsigned tenths_of_mb = (st.st_size + 50'000) / 100'000;
++    const bool is_big = st.st_size >= 1'000'000;
++    const unsigned tenth = is_big ? 100'000 : 100;
++    const unsigned tenths = (st.st_size + tenth - 1) / tenth;
+     std::array<char, 64> details;
+-    snprintf(details.data(), details.size(), "\nSize     %u.%u MB\nChanged  %d.%d.%d %02d:%02d",
+-        tenths_of_mb / 10, tenths_of_mb % 10,
++    snprintf(details.data(), details.size(), "\nSize     %u.%u %s\nChanged  %d.%d.%d %02d:%02d",
++        tenths / 10, tenths % 10, is_big ? "MB" : "kB",
+         changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
+ 
+-    ItemDialog(_("Properties"), { Response::Back }, { current_display(), true }, string_view_utf8::MakeRAM(details.data())).exec();
++    buza_item_dialog(_("Properties"), { Response::Back }, current_display(), true, string_view_utf8::MakeRAM(details.data()));
+ }
+ 
+ /// Not allowed in names on FAT
+@@ -439,16 +359,35 @@ void WindowFileBrowser::rename_item(const char *path) {
+         || std::string_view(title.data()) == std::string_view(name, title_length)) {
+         return;
+     }
+-    put_here(path, title.data(), ending);
++    put_here(title.data(), ending, [path](const char *new_path) { return rename_file(path, new_path); });
+ }
+ 
+ void WindowFileBrowser::create_folder() {
+     std::array<char, 32> name {};
+     if (DialogTextInput::exec(_("Name of the folder"), name, forbidden_in_names)) {
+-        put_here(nullptr, name.data(), "");
++        put_here(name.data(), "", [](const char *path) { return mkdir(path, 0777) == 0 ? DeleteResult::Success : DeleteResult::GeneralError; });
+     }
+ }
+ 
++void WindowFileBrowser::create_gcode() {
++    static constexpr auto create = [](const char *path) {
++        const int file = open(path, O_WRONLY | O_CREAT | O_EXCL);
++        return file >= 0 && close(file) == 0 ? DeleteResult::Success : DeleteResult::GeneralError;
++    };
++
++    std::array<char, 64> name {};
++    if (DialogTextInput::exec(_("Name of the G-code"), name, forbidden_in_names) && put_here(name.data(), ".gcode", create)) {
++        edit_file();
++    }
++}
++
++void WindowFileBrowser::edit_file() {
++    std::array<char, filename_defs::path_buffer_size> path;
++    WriteNameToPrint(path.data(), path.size());
++    save_top_canonical();
++    ScreenGcodeEditor::open(path.data(), current_display());
++}
++
+ void WindowFileBrowser::set_moving(const char *path) {
+     strlcpy(moving_from.data(), path, moving_from.size());
+     notify_header();
+@@ -473,12 +412,48 @@ void WindowFileBrowser::move_file_here() {
+     std::array<char, filename_defs::filename_buffer_size> name; // the path has only the short one
+     get_LFN(name.data(), name.size(), moving_from.data());
+ 
++    if (is_moving_from_here() || put_here(name.data(), "", [this](const char *path) { return rename_file(moving_from.data(), path); })) {
++        set_moving("");
++    }
++}
++
++bool WindowFileBrowser::is_moving_from_here() const {
+     const char *const slash_char = strrchr(moving_from.data(), slash);
+-    const std::string_view old_dir(moving_from.data(), slash_char - moving_from.data());
+-    if (old_dir != canonical_path) {
+-        put_here(moving_from.data(), name.data(), "");
++    return std::string_view(moving_from.data(), slash_char - moving_from.data()) == canonical_path;
++}
++
++void WindowFileBrowser::copy_file_here() {
++    std::array<char, filename_defs::filename_buffer_size> name;
++    get_LFN(name.data(), name.size(), moving_from.data());
++    const size_t title_length = print_file_title(name.data()).size();
++    std::array<char, 8> ending;
++    strlcpy(ending.data(), &name[title_length], ending.size());
++    name[title_length] = '\0';
++
++    // Two files in one folder can't have the same name
++    if (is_moving_from_here() && !DialogTextInput::exec(_("Name of the copy"), std::span(name.data(), name.size() - ending.size()), forbidden_in_names)) {
++        return;
++    }
++
++    const auto copy = [this](const char *path) {
++        if (access(path, F_OK) == 0) {
++            errno = EEXIST;
++            return DeleteResult::GeneralError;
++        }
++        bool copied;
++        int why;
++        {
++            const std::unique_ptr<BuzaGcodeText> file(new (std::nothrow) BuzaGcodeText); // too big for the stack
++            BuzaSavingDialog dialog;
++            copied = file && file->open(moving_from.data()) && file->write_to(path, [&dialog](unsigned percent) { return dialog.set_progress(percent); });
++            why = errno;
++        }
++        errno = why; // closing of the file and of the dialog has changed it
++        return copied ? DeleteResult::Success : DeleteResult::GeneralError;
++    };
++    if (put_here(name.data(), ending.data(), copy)) {
++        set_moving("");
+     }
+-    set_moving("");
+ }
+ 
+ /// Why a file operation has failed, errno is still the one it has set
+@@ -495,27 +470,29 @@ static string_view_utf8 failure_text(DeleteResult result) {
+     return errno == EEXIST ? _("This name is already used here.") : _("The USB drive has refused it.");
+ }
+ 
+-void WindowFileBrowser::put_here(const char *from, const char *name, const char *ending) {
++bool WindowFileBrowser::put_here(const char *name, const char *ending, stdext::inplace_function<DeleteResult(const char *path)> make) {
+     // The list does not show names with a dot at the beginning
+     if (name[0] == '\0' || name[0] == '.') {
+         MsgBoxError(_("A name can't be empty or start with a dot."), Responses_Ok);
+-        return;
++        return false;
+     }
+ 
+     std::array<char, filename_defs::hybrid_path_buffer_size> path;
+     snprintf(path.data(), path.size(), "%s/%s%s", canonical_path, name, ending);
+ 
+     buza_file_thumbs::release_files();
+-    const DeleteResult result = from ? rename_file(from, path.data())
+-        : mkdir(path.data(), 0777) == 0 ? DeleteResult::Success
+-                                        : DeleteResult::GeneralError;
++    errno = 0;
++    const DeleteResult result = make(path.data());
+     if (result != DeleteResult::Success) {
+-        MsgBoxError(failure_text(result), Responses_Ok);
+-        return;
++        if (errno != ECANCELED) {
++            MsgBoxError(failure_text(result), Responses_Ok);
++        }
++        return false;
+     }
+ 
+     get_SFN_path(path);
+     reload(strrchr(path.data(), slash) + 1);
++    return true;
+ }
+ 
+ void WindowFileBrowser::remove_item(const char *path) {
+@@ -526,10 +503,7 @@ void WindowFileBrowser::remove_item(const char *path) {
+ 
+     bool is_file;
+     const char *const name = current_display(&is_file);
+-    const Response response = ItemDialog(is_file ? _("Delete file?") : _("Delete folder?"), { Response::Back, Response::Yes },
+-        { name, is_file }, _("\nIt can't be undone."))
+-                                  .exec();
+-    if (response != Response::Yes) {
++    if (buza_item_dialog(is_file ? _("Delete file?") : _("Delete folder?"), { Response::Back, Response::Yes }, name, is_file, _("\nIt can't be undone.")) != Response::Yes) {
+         return;
+     }
+ 
+diff --git a/src/gui/window_filebrowser.hpp b/src/gui/window_filebrowser.hpp
+index ee36459..8978412 100644
+--- a/src/gui/window_filebrowser.hpp
++++ b/src/gui/window_filebrowser.hpp
+@@ -2,6 +2,8 @@
+ 
+ #include "window_file_list.hpp"
+ #include "gcode_info.hpp"
++#include "print_utils.hpp"
++#include <inplace_function.hpp>
+ #include <window_menu_adv.hpp>
+ 
+ class WindowFileBrowser : public window_file_list_t {
+@@ -41,6 +43,9 @@ private:
+ 
+     void go_up();
+ 
++    /// Tells it to the user too
++    bool is_path_too_long(const char *item_canonical) const;
++
+ #if BUZA_ROT90
+     /// Menu of the focused row (hold the knob), everything below is started from it
+     void open_menu();
+@@ -48,13 +53,22 @@ private:
+     void rename_item(const char *path);
+     void remove_item(const char *path);
+     void create_folder();
++    void create_gcode();
++
++    /// Opens the focused G-code in the editor
++    void edit_file();
+     void move_file_here();
++    void copy_file_here();
++
++    /// The shown folder is the one the file is in now
++    bool is_moving_from_here() const;
+ 
+     /// Starts with the path of the file to move, ends with an empty one
+     void set_moving(const char *path);
+ 
+-    /// Gives the file \p from (nullptr = a new folder) the name \p name + \p ending in the shown directory
+-    void put_here(const char *from, const char *name, const char *ending);
++    /// Lets \p make do its thing with the path of \p name + \p ending in the shown folder and puts the cursor on the result.
++    /// \returns false if it has failed, the user knows it already
++    bool put_here(const char *name, const char *ending, stdext::inplace_function<DeleteResult(const char *path)> make);
+ 
+     void reload(const char *canonical_at_cursor);
+     void read_folder_name();
+-- 
+2.56.1.windows.1
+

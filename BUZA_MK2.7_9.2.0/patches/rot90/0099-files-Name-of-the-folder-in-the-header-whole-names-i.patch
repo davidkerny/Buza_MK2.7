@@ -1,0 +1,467 @@
+From a60b8881618762a98c9a887b429fa144bb2d97ab Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 02:04:53 +0100
+Subject: [PATCH] files: Name of the folder in the header, whole names in the
+ dialogs
+
+Names break in front of the slicer data and scroll only when nothing else helps. Move here has the focus.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_file_thumbs.cpp            |   2 +-
+ src/gui/buza_file_title.cpp             |  37 +++++---
+ src/gui/buza_item_menu.cpp              |   7 +-
+ src/gui/screen_filebrowser.cpp          |  21 ++++-
+ src/gui/screen_filebrowser.hpp          |   3 +
+ src/gui/window_filebrowser.cpp          | 112 ++++++++++++++++++------
+ src/gui/window_filebrowser.hpp          |   8 +-
+ src/guiapi/include/window_roll_text.hpp |   7 ++
+ 8 files changed, 154 insertions(+), 43 deletions(-)
+
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index 21a480d..6f75f90 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -80,7 +80,7 @@ namespace {
+     enum class Prefetch : uint8_t { waiting, listing, reading, done };
+     Prefetch prefetch = Prefetch::done;
+ 
+-    /// The rows the file list opens with: "Return" and six files. The worker owns it while prefetch is listing.
++    /// The rows the file list opens with: "Back" and six files. The worker owns it while prefetch is listing.
+     constexpr int prefetch_rows = GuiDefaults::RectScreenNoHeader.Height() / IWindowMenu::default_item_height;
+     static_assert(prefetch_rows <= int(cache_size));
+     __attribute__((section(".ccmram"))) LazyDirView<prefetch_rows> root_view;
+diff --git a/src/gui/buza_file_title.cpp b/src/gui/buza_file_title.cpp
+index abcdaf4..9764ca2 100644
+--- a/src/gui/buza_file_title.cpp
++++ b/src/gui/buza_file_title.cpp
+@@ -3,7 +3,9 @@
+ #include "buza_file_title.hpp"
+ 
+ #include <algorithm>
++#include <array>
+ #include <filament.hpp>
++#include <string_view_utf8.hpp>
+ 
+ namespace {
+ 
+@@ -47,27 +49,41 @@ constexpr bool is_nozzle(std::string_view s) {
+     return skip_number(s) && s == "n";
+ }
+ 
++/// "0.2mm"; "20mm" is the size of the thing
+ constexpr bool is_layer(std::string_view s) {
+-    return skip_number(s) && s == "mm";
++    return s.starts_with("0.") && skip_number(s) && s == "mm";
+ }
+ 
+-/// "MINIIS", "MK3.5", "MK4SMMU3", "XL5", "COREONE"
++/// "MINIIS", "MK3.5", "MK4SMMU3", "XL5", "COREONE", in capitals
+ constexpr bool is_printer(std::string_view s) {
+     return s.starts_with("MINI") || s.starts_with("XL") || s.starts_with("COREONE")
+         || (s.starts_with("MK") && s.size() > 2 && is_digit(s[2]));
+ }
+ 
+ static_assert(is_time("6h7m") && is_time("45m") && !is_time("0.15mm") && !is_time("m") && !is_time(""));
+-static_assert(is_nozzle("0.4n") && is_nozzle("HF0.4n") && !is_nozzle("4") && is_layer("0.15mm") && !is_layer("mm"));
++static_assert(is_nozzle("0.4n") && is_nozzle("HF0.4n") && !is_nozzle("4") && is_layer("0.15mm") && !is_layer("20mm") && !is_layer("mm"));
+ static_assert(is_printer("MK4S") && !is_printer("MKBHD"));
+ 
+ Piece recognise(std::string_view s) {
+-    return is_nozzle(s) ? nozzle
+-        : is_layer(s)   ? layer
+-        : is_time(s)    ? time
+-        : is_printer(s) ? printer
+-        : FilamentType::from_name(s) != FilamentType::none ? material
+-                                                           : unknown;
++    if (is_nozzle(s)) {
++        return nozzle;
++    }
++    if (is_layer(s)) {
++        return layer;
++    }
++    if (is_time(s)) {
++        return time;
++    }
++
++    // People write them in small letters too
++    std::array<char, 12> buffer; // the longest one is "COREONEMMU3"
++    if (s.size() > buffer.size()) {
++        return unknown;
++    }
++    const std::string_view capitals(buffer.begin(), std::ranges::transform(s, buffer.begin(), [](char c) { return c >= 'a' && c <= 'z' ? c + 'A' - 'a' : c; }).out);
++    return is_printer(capitals) ? printer
++        : FilamentType::from_name(capitals) != FilamentType::none ? material
++                                                                  : unknown;
+ }
+ 
+ } // namespace
+@@ -88,6 +104,5 @@ uint16_t buza_title_data_start(std::string_view title) {
+     if (count < 2) {
+         return UINT16_MAX;
+     }
+-    const auto is_first_byte = [](char c) { return (c & 0xC0) != 0x80; }; // of an UTF-8 character
+-    return std::count_if(title.begin(), title.begin() + start, is_first_byte);
++    return std::count_if(title.begin(), title.begin() + start, [](char c) { return !UTF8_IS_CONT(c); });
+ }
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index a9ea7ee..62694c5 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -60,7 +60,7 @@ namespace {
+         case Action::show:
+             return N_("Show");
+         case Action::return_:
+-            return N_("Return");
++            return N_("Back");
+         case Action::sort: // has its own item
+         case Action::none:
+             break;
+@@ -88,6 +88,11 @@ namespace {
+             SetBackColor(card_color);
+             set_item_height(row_height);
+             setup_items();
++
++            // Nobody carries a file to another folder to go back; that stays the first item as in every menu
++            if (const auto found = std::ranges::find(actions, Action::move_here); found != actions.end()) {
++                move_focus_to_index(found - actions.begin());
++            }
+         }
+ 
+         int item_count() const final {
+diff --git a/src/gui/screen_filebrowser.cpp b/src/gui/screen_filebrowser.cpp
+index 01f6b42..5e045a9 100644
+--- a/src/gui/screen_filebrowser.cpp
++++ b/src/gui/screen_filebrowser.cpp
+@@ -32,7 +32,7 @@ screen_filebrowser_data_t::screen_filebrowser_data_t(storage::Type type)
+     , file_browser(this, GuiDefaults::RectScreenNoHeader, storage::root(type), GCodeInfo::getInstance().GetGcodeFilepath()) {
+     header.SetIcon(&img::folder_full_16x16);
+ #if BUZA_ROT90
+-    header.SetText(_("USB")); // v2: that is where the files are
++    update_header();
+ #else
+     header.SetText(_("PROJECTS"));
+ #endif
+@@ -76,9 +76,8 @@ void screen_filebrowser_data_t::windowEvent([[maybe_unused]] window_t *sender, G
+             printTheFile();
+             return;
+ #if BUZA_ROT90
+-        case WindowFileBrowser::event_conversion_union::Action::moving_changed:
+-            header.SetText(browser().is_moving() ? _("Hold to move here") : _("USB"));
+-            header.buza_set_highlight(browser().is_moving());
++        case WindowFileBrowser::event_conversion_union::Action::header_changed:
++            update_header();
+             return;
+ #endif
+         }
+@@ -101,6 +100,20 @@ void screen_filebrowser_data_t::checkMissingMedia(MediaState_t media_state) {
+     }
+ }
+ 
++#if BUZA_ROT90
++void screen_filebrowser_data_t::update_header() {
++    const bool moving = browser().is_moving();
++    if (moving) {
++        header.SetText(_("Hold to move here"));
++    } else if (browser().folder_name()[0]) {
++        header.buza_set_text_raw(string_view_utf8::MakeRAM(browser().folder_name()));
++    } else {
++        header.SetText(_("USB")); // v2: that is where the files are
++    }
++    header.buza_set_highlight(moving);
++}
++#endif
++
+ void screen_filebrowser_data_t::printTheFile() {
+     // save the top browser item
+     browser().save_top_canonical();
+diff --git a/src/gui/screen_filebrowser.hpp b/src/gui/screen_filebrowser.hpp
+index b9b854f..370c581 100644
+--- a/src/gui/screen_filebrowser.hpp
++++ b/src/gui/screen_filebrowser.hpp
+@@ -14,6 +14,9 @@ class screen_filebrowser_data_t : public screen_t {
+         return file_browser.menu;
+     }
+ 
++#if BUZA_ROT90
++    void update_header();
++#endif
+     void printTheFile();
+     void goHome();
+ 
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 28627fb..eff3ee2 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -64,6 +64,9 @@ WindowFileBrowser::WindowFileBrowser(window_t *parent, Rect16 rect, const char *
+         canonical_at_cursor = nullptr;
+     }
+     Load(GuiFileSort::Get(), canonical_at_cursor, first_visible_canonical);
++#if BUZA_ROT90
++    read_folder_name();
++#endif
+ 
+     // scroll offset/current item is automatically set by IWindowMenu
+ }
+@@ -142,8 +145,14 @@ void WindowFileBrowser::handle_click() {
+             }
+ 
+             strlcpy(canonical_path + path_len, item_canonical, filename_defs::path_buffer_size - path_len);
++#if BUZA_ROT90
++            strlcpy(shown_folder.data(), current_display(), shown_folder.size());
++#endif
+ 
+             Load(GuiFileSort::Get(), nullptr, nullptr);
++#if BUZA_ROT90
++            notify_header();
++#endif
+         }
+ 
+         // We've selected ".." and are not in the top level dir (canonical_path contains '/') -> remove the directory
+@@ -194,9 +203,14 @@ void WindowFileBrowser::go_up() {
+ 
+     Load(GuiFileSort::Get(), previous_dir_canonical, nullptr);
+ 
++#if BUZA_ROT90
++    read_folder_name();
++    notify_header();
++#else
+     // @@TODO we want to print the LFN of the dir name, which is very hard to do right now
+     // However, the text is not visible on the screen yet...
+     // header.SetText(strrchr(canonical_path, '/'));
++#endif
+ }
+ 
+ #if BUZA_ROT90
+@@ -310,27 +324,36 @@ struct Item {
+     bool is_file;
+ };
+ 
+-/// Dialog about a file or a folder: its picture and name, the text below
++/// \returns where the character number \p characters starts, the end of a shorter \p text
++size_t byte_offset(std::string_view text, size_t characters) {
++    size_t i = 0;
++    while (i < text.size() && (UTF8_IS_CONT(text[i]) || characters-- > 0)) {
++        ++i;
++    }
++    return i;
++}
++
++/// Dialog about a file or a folder: its picture and name on one or two lines, the text below
+ class ItemDialog final : public MsgBoxTitled {
+ public:
+-    /// \param name_rest second line of the name, "" = it has only one
+-    ItemDialog(const string_view_utf8 &title, const PhaseResponses &responses, const Item &item, const char *name, const char *name_rest, const string_view_utf8 &details)
++    ItemDialog(const string_view_utf8 &title, const PhaseResponses &responses, const Item &item, const string_view_utf8 &details)
+         : MsgBoxTitled(GuiDefaults::DialogFrameRect, responses, 0, details, is_multiline::yes, title, nullptr)
+         , picture(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop + (line_height - picture_size) / 2, picture_size, picture_size), item.name, item.is_file)
+-        , first_line(this, name_rect(0), string_view_utf8::MakeRAM(name))
+-        , second_line(this, name_rect(1), string_view_utf8::MakeRAM(name_rest)) {
+-        first_line.set_font(Font::normal);
+-        first_line.set_roll_wait_before(4000);
+-        second_line.set_font(strlen(name_rest) * width(Font::normal) <= name_width ? Font::normal : Font::small);
+-        second_line.set_roll_wait_before(4000);
+-
+-        const int16_t name_height = (name_rest[0] ? 2 : 1) * line_height;
++        , first_line(this, name_rect(0))
++        , second_line(this, name_rect(1)) {
++        const size_t split = second_line_start(item);
++        const char *const rest = item.name + split;
++        strlcpy(first_text.data(), item.name, split + 1);
++        show(first_line, first_text.data());
++        show(second_line, rest);
++
++        const int16_t name_height = (rest[0] ? 2 : 1) * line_height;
+         Rect16 below = getTextRect();
+         below += Rect16::Top_t(name_height);
+         below -= Rect16::Height_t(name_height);
+         text.SetRect(below);
+         text.auto_select_font(Font::normal);
+-        second_line.set_visible(name_rest[0]);
++        second_line.set_visible(rest[0]);
+     }
+ 
+     Response exec() {
+@@ -343,12 +366,41 @@ private:
+     static constexpr int16_t picture_size = 16;
+     static constexpr int16_t name_left = GuiDefaults::DialogMargin + picture_size + 6;
+     static constexpr uint16_t name_width = GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - name_left;
++    static size_t columns(Font font) { return name_width / resource_font(font)->w; }
+ 
+     /// Both lines start right of the picture, so they read as one name
+     static constexpr Rect16 name_rect(int line) {
+         return Rect16(name_left, GuiDefaults::DialogTextTop + line * line_height, name_width, line_height);
+     }
+ 
++    /// The slicer's data have their own line. Without them a name breaks only when it is too long, after a separator if possible.
++    static size_t second_line_start(const Item &item) {
++        const std::string_view name(item.name);
++        if (item.is_file) {
++            const size_t data = byte_offset(name, buza_title_data_start(print_file_title(item.name)));
++            if (data < name.size()) {
++                return data;
++            }
++        }
++
++        const size_t length = string_view_utf8::MakeRAM(item.name).computeNumUtf8Chars();
++        const std::string_view head = name.substr(0, byte_offset(name, columns(length <= 2 * columns(Font::normal) ? Font::normal : Font::small)));
++        if (head.size() == name.size()) {
++            return name.size();
++        }
++        const size_t separator = head.find_last_of("_- .");
++        return separator != head.npos && separator > head.size() / 2 ? separator + 1 : head.size();
++    }
++
++    /// Rolls only if it does not fit even in the small font
++    static void show(window_roll_text_t &line, const char *text) {
++        const auto view = string_view_utf8::MakeRAM(text);
++        line.set_font(view.computeNumUtf8Chars() <= columns(Font::normal) ? Font::normal : Font::small);
++        line.set_roll_wait_before(4000);
++        line.SetText(view);
++    }
++
++    std::array<char, filename_defs::filename_buffer_size> first_text;
+     ItemIcon picture;
+     window_roll_text_t first_line;
+     window_roll_text_t second_line;
+@@ -363,20 +415,18 @@ void WindowFileBrowser::show_properties(const char *path) {
+         return;
+     }
+ 
+-    // The slicer's data go on their own line, the whole name is too wide for one
+-    const char *const name = current_display();
+-    const int title_length = std::min<int>(buza_title_data_start(print_file_title(name)), strlen(name));
+     const unsigned tenths_of_mb = (st.st_size + 50'000) / 100'000;
+-    std::array<char, filename_defs::filename_buffer_size> title;
+-    strlcpy(title.data(), name, title_length + 1);
+     std::array<char, 64> details;
+     snprintf(details.data(), details.size(), "\nSize     %u.%u MB\nChanged  %d.%d.%d %02d:%02d",
+         tenths_of_mb / 10, tenths_of_mb % 10,
+         changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
+ 
+-    ItemDialog(_("Properties"), { Response::Back }, { name, true }, title.data(), name + title_length, string_view_utf8::MakeRAM(details.data())).exec();
++    ItemDialog(_("Properties"), { Response::Back }, { current_display(), true }, string_view_utf8::MakeRAM(details.data())).exec();
+ }
+ 
++/// Not allowed in names on FAT
++static constexpr std::string_view forbidden_in_names = "\\/:*?\"<>|";
++
+ void WindowFileBrowser::rename_item(const char *path) {
+     bool is_file;
+     const char *const name = current_display(&is_file);
+@@ -385,7 +435,7 @@ void WindowFileBrowser::rename_item(const char *path) {
+ 
+     std::array<char, filename_defs::filename_buffer_size> title;
+     strlcpy(title.data(), name, title_length + 1);
+-    if (!DialogTextInput::exec(_("New name"), std::span(title.data(), title.size() - strlen(ending)))
++    if (!DialogTextInput::exec(_("New name"), std::span(title.data(), title.size() - strlen(ending)), forbidden_in_names)
+         || std::string_view(title.data()) == std::string_view(name, title_length)) {
+         return;
+     }
+@@ -394,15 +444,27 @@ void WindowFileBrowser::rename_item(const char *path) {
+ 
+ void WindowFileBrowser::create_folder() {
+     std::array<char, 32> name {};
+-    if (DialogTextInput::exec(_("Name of the folder"), name)) {
++    if (DialogTextInput::exec(_("Name of the folder"), name, forbidden_in_names)) {
+         put_here(nullptr, name.data(), "");
+     }
+ }
+ 
+ void WindowFileBrowser::set_moving(const char *path) {
+     strlcpy(moving_from.data(), path, moving_from.size());
++    notify_header();
++}
++
++void WindowFileBrowser::read_folder_name() {
++    if (IsPathRoot(canonical_path)) {
++        shown_folder[0] = '\0';
++    } else {
++        get_LFN(shown_folder.data(), shown_folder.size(), canonical_path);
++    }
++}
++
++void WindowFileBrowser::notify_header() {
+     event_conversion_union un {
+-        .action = event_conversion_union::Action::moving_changed,
++        .action = event_conversion_union::Action::header_changed,
+     };
+     GetParent()->WindowEvent(this, GUI_event_t::CHILD_CLICK, un.pvoid);
+ }
+@@ -434,9 +496,9 @@ static string_view_utf8 failure_text(DeleteResult result) {
+ }
+ 
+ void WindowFileBrowser::put_here(const char *from, const char *name, const char *ending) {
+-    // The list does not show names with a dot at the beginning, the others are not allowed on FAT
+-    if (name[0] == '\0' || name[0] == '.' || strpbrk(name, "\\/:*?\"<>|")) {
+-        MsgBoxError(_("This name can't be used."), Responses_Ok);
++    // The list does not show names with a dot at the beginning
++    if (name[0] == '\0' || name[0] == '.') {
++        MsgBoxError(_("A name can't be empty or start with a dot."), Responses_Ok);
+         return;
+     }
+ 
+@@ -465,7 +527,7 @@ void WindowFileBrowser::remove_item(const char *path) {
+     bool is_file;
+     const char *const name = current_display(&is_file);
+     const Response response = ItemDialog(is_file ? _("Delete file?") : _("Delete folder?"), { Response::Back, Response::Yes },
+-        { name, is_file }, name, "", _("\nIt can't be undone."))
++        { name, is_file }, _("\nIt can't be undone."))
+                                   .exec();
+     if (response != Response::Yes) {
+         return;
+diff --git a/src/gui/window_filebrowser.hpp b/src/gui/window_filebrowser.hpp
+index 401422e..ee36459 100644
+--- a/src/gui/window_filebrowser.hpp
++++ b/src/gui/window_filebrowser.hpp
+@@ -19,7 +19,7 @@ public:
+             file_selected,
+             go_home,
+ #if BUZA_ROT90
+-            moving_changed, ///< see is_moving()
++            header_changed, ///< see is_moving() and folder_name()
+ #endif
+         } action;
+     };
+@@ -27,6 +27,9 @@ public:
+ #if BUZA_ROT90
+     /// The user has picked a file to move and looks for its new folder
+     bool is_moving() const { return moving_from[0] != '\0'; }
++
++    /// Of the shown folder, empty in the root
++    const char *folder_name() const { return shown_folder.data(); }
+ #endif
+ 
+ protected:
+@@ -54,7 +57,10 @@ private:
+     void put_here(const char *from, const char *name, const char *ending);
+ 
+     void reload(const char *canonical_at_cursor);
++    void read_folder_name();
++    void notify_header();
+ 
+     std::array<char, filename_defs::path_buffer_size> moving_from {};
++    std::array<char, filename_defs::filename_buffer_size> shown_folder {};
+ #endif
+ };
+diff --git a/src/guiapi/include/window_roll_text.hpp b/src/guiapi/include/window_roll_text.hpp
+index 7c1758c..ecc8901 100644
+--- a/src/guiapi/include/window_roll_text.hpp
++++ b/src/guiapi/include/window_roll_text.hpp
+@@ -22,6 +22,13 @@ class window_roll_text_t : public window_text_t {
+ public:
+     window_roll_text_t(window_t *parent, Rect16 rect, const string_view_utf8 &txt = string_view_utf8::MakeNULLSTR(), Align_t align = GuiDefaults::Align());
+     virtual void SetText(const string_view_utf8 &txt) override;
++
++    /// Hides the one of the base class: whether the text rolls depends on the font
++    void set_font(Font val) {
++        window_text_t::set_font(val);
++        rollInit();
++    }
++
+     /**
+      * @brief Sets the Rect
+      *
+-- 
+2.56.1.windows.1
+

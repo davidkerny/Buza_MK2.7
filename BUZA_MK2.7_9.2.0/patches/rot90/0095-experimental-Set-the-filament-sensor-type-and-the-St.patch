@@ -1,0 +1,356 @@
+From 8d31907d51a78e36e241189c03b8b8f0b5adf435 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 02:04:51 +0100
+Subject: [PATCH] experimental: Set the filament sensor type and the StallGuard
+ thresholds
+
+The sensor of the MK3S has the opposite logic to the one of the MINI. The type is read once at boot, a change while running would
+look like filament inserted or removed. Homing and crash sensitivities get their items and one reset, the crash counters are visible.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/marlin/Configuration_MINI_adv.h       |  5 +-
+ .../filament_sensor_photoelectric.cpp         | 11 +++--
+ .../filament_sensor_photoelectric.hpp         | 14 +++---
+ src/gui/MItem_crash.cpp                       |  8 ++--
+ src/gui/MItem_experimental_tools.cpp          | 24 ++++++++++
+ src/gui/MItem_experimental_tools.hpp          | 47 +++++++++++++++++++
+ src/gui/screen_menu_experimental_settings.cpp | 11 +++++
+ src/gui/screen_menu_experimental_settings.hpp | 21 +++++++++
+ .../store_instances/config_store/defaults.hpp | 10 +++-
+ .../config_store/store_definition.hpp         |  3 ++
+ 10 files changed, 135 insertions(+), 19 deletions(-)
+
+diff --git a/include/marlin/Configuration_MINI_adv.h b/include/marlin/Configuration_MINI_adv.h
+index 4ea7b91..a9d269a 100644
+--- a/include/marlin/Configuration_MINI_adv.h
++++ b/include/marlin/Configuration_MINI_adv.h
+@@ -940,11 +940,12 @@
+ 
+     #if EITHER(SENSORLESS_HOMING, SENSORLESS_PROBING)
+         #if AXIS_DRIVER_TYPE_X(TMC2209)
+-            #define X_STALL_SENSITIVITY 130
++            #define XY_STALL_SENSITIVITY_DEFAULT 130 // BUZA: tunable in the Experimental menu
++            #define X_STALL_SENSITIVITY config_store().homing_sens_x.get()
+         #endif
+ 
+         #if AXIS_DRIVER_TYPE_Y(TMC2209)
+-            #define Y_STALL_SENSITIVITY 130
++            #define Y_STALL_SENSITIVITY config_store().homing_sens_y.get()
+         #endif
+ 
+         #if AXIS_DRIVER_TYPE_Z(TMC2209)
+diff --git a/src/feature/filament_sensor/filament_sensor_photoelectric.cpp b/src/feature/filament_sensor/filament_sensor_photoelectric.cpp
+index 6ad2993..a26b215 100644
+--- a/src/feature/filament_sensor/filament_sensor_photoelectric.cpp
++++ b/src/feature/filament_sensor/filament_sensor_photoelectric.cpp
+@@ -16,12 +16,17 @@
+ 
+ #include "filament_sensor_photoelectric.hpp"
+ 
++#include <config_store/store_instance.hpp>
+ #include <device/board.h>
+ 
++// There are two printers that are using the FINDA - MK3.5 & MINI
++// MK3.5's sensor apparently has the logic inverted compared to MINI
++FSensorPhotoElectric::FSensorPhotoElectric(FilamentSensorID id)
++    : IFSensor(id)
++    , active_low_(BOARD_IS_XBUDDY() != config_store().buza_fsensor_inverted.get()) {}
++
+ void FSensorPhotoElectric::cycle() {
+-    // There are two printers that are using the FINDA - MK3.5 & MINI
+-    // MK3.5's sensor apparently has the logic inverted compared to MINI
+-    const bool pin_readout = buddy::hw::fSensor.read() == (BOARD_IS_XBUDDY() ? buddy::hw::Pin::State::low : buddy::hw::Pin::State::high);
++    const bool pin_readout = buddy::hw::fSensor.read() == (active_low_ ? buddy::hw::Pin::State::low : buddy::hw::Pin::State::high);
+ 
+     switch (measure_phase) {
+ 
+diff --git a/src/feature/filament_sensor/filament_sensor_photoelectric.hpp b/src/feature/filament_sensor/filament_sensor_photoelectric.hpp
+index e1928f0..ced070a 100644
+--- a/src/feature/filament_sensor/filament_sensor_photoelectric.hpp
++++ b/src/feature/filament_sensor/filament_sensor_photoelectric.hpp
+@@ -11,8 +11,7 @@
+ 
+ class FSensorPhotoElectric : public IFSensor {
+ public:
+-    // Inherit constructor
+-    using IFSensor::IFSensor;
++    FSensorPhotoElectric(FilamentSensorID id);
+ 
+ protected:
+     virtual void force_set_enabled(bool set) override;
+@@ -20,17 +19,16 @@ protected:
+ 
+     // just for sensor info visualization of the raw value
+     virtual int32_t GetFilteredValue() const override {
+-        if constexpr (BOARD_IS_XBUDDY()) {
+-            // Beware - inverted pin logic on XBUDDY
+-            return state != FilamentSensorState::HasFilament;
+-        } else {
+-            return state == FilamentSensorState::HasFilament;
+-        }
++        return (state == FilamentSensorState::HasFilament) != active_low_;
+     };
+ 
+ private:
+     void set_state(FilamentSensorState set);
+ 
++    /// The pin is low with the filament in (MK3S, MK3.5), otherwise high (MINI).
++    /// Constant until a restart: a change at runtime would look like a filament inserted or removed.
++    const bool active_low_;
++
+     FilamentSensorState last_set_state_target = FilamentSensorState::NotInitialized;
+ 
+     enum class MeasurePhase : uint8_t {
+diff --git a/src/gui/MItem_crash.cpp b/src/gui/MItem_crash.cpp
+index ec8265a..698f1cf 100644
+--- a/src/gui/MItem_crash.cpp
++++ b/src/gui/MItem_crash.cpp
+@@ -97,7 +97,7 @@ MI_POWER_PANICS::MI_POWER_PANICS()
+ 
+ MI_CRASHES_X_LAST::MI_CRASHES_X_LAST()
+     : WI_INFO_t(crash_s.counters.get(Crash_s::Counter::axis_crash_x), _(label),
+-    #if PRINTER_IS_PRUSA_XL()
++    #if PRINTER_IS_PRUSA_XL() || PRINTER_IS_PRUSA_MINI() // BUZA: to see what the sensitivities do
+         is_hidden_t::no
+     #else
+         is_hidden_t::dev
+@@ -107,7 +107,7 @@ MI_CRASHES_X_LAST::MI_CRASHES_X_LAST()
+ 
+ MI_CRASHES_Y_LAST::MI_CRASHES_Y_LAST()
+     : WI_INFO_t(crash_s.counters.get(Crash_s::Counter::axis_crash_y), _(label),
+-    #if PRINTER_IS_PRUSA_XL()
++    #if PRINTER_IS_PRUSA_XL() || PRINTER_IS_PRUSA_MINI() // BUZA: to see what the sensitivities do
+         is_hidden_t::no
+     #else
+         is_hidden_t::dev
+@@ -117,7 +117,7 @@ MI_CRASHES_Y_LAST::MI_CRASHES_Y_LAST()
+ 
+ MI_CRASHES_X::MI_CRASHES_X()
+     : WI_INFO_t(config_store().crash_count_x.get(), _(label),
+-    #if PRINTER_IS_PRUSA_XL()
++    #if PRINTER_IS_PRUSA_XL() || PRINTER_IS_PRUSA_MINI() // BUZA: to see what the sensitivities do
+         is_hidden_t::no
+     #else
+         is_hidden_t::dev
+@@ -127,7 +127,7 @@ MI_CRASHES_X::MI_CRASHES_X()
+ 
+ MI_CRASHES_Y::MI_CRASHES_Y()
+     : WI_INFO_t(config_store().crash_count_y.get(), _(label),
+-    #if PRINTER_IS_PRUSA_XL()
++    #if PRINTER_IS_PRUSA_XL() || PRINTER_IS_PRUSA_MINI() // BUZA: to see what the sensitivities do
+         is_hidden_t::no
+     #else
+         is_hidden_t::dev
+diff --git a/src/gui/MItem_experimental_tools.cpp b/src/gui/MItem_experimental_tools.cpp
+index 645b993..3d15f68 100644
+--- a/src/gui/MItem_experimental_tools.cpp
++++ b/src/gui/MItem_experimental_tools.cpp
+@@ -21,6 +21,30 @@ void MI_ALT_FAN::OnChange([[maybe_unused]] size_t old_index) {
+ }
+ #endif
+ 
++#if PRINTER_IS_PRUSA_MINI()
++/*****************************************************************************/
++// MI_BUZA_FSENSOR_TYPE
++static constexpr const char *fsensor_type_items[] = { "MINI", "MK3S" };
++
++MI_BUZA_FSENSOR_TYPE::MI_BUZA_FSENSOR_TYPE()
++    : MenuItemSwitch(_("Filament sensor type"), fsensor_type_items, config_store().buza_fsensor_inverted.get()) {
++    set_translate_items(false);
++}
++
++void MI_BUZA_FSENSOR_TYPE::Store() {
++    config_store().buza_fsensor_inverted.set(current_item() == 1);
++}
++
++/*****************************************************************************/
++// MI_BUZA_RESET_STALLGUARD
++MI_BUZA_RESET_STALLGUARD::MI_BUZA_RESET_STALLGUARD()
++    : IWindowMenuItem(_("Reset sensitivities")) {}
++
++void MI_BUZA_RESET_STALLGUARD::click([[maybe_unused]] IWindowMenu &window_menu) {
++    Screens::Access()->Get()->WindowEvent(nullptr, GUI_event_t::CHILD_CLICK, (void *)ClickCommand::Reset_stallguard);
++}
++#endif
++
+ #ifdef BUZA_XY_AXIS_LEN
+ /*****************************************************************************/
+ // MI_X_AXIS_LEN, MI_Y_AXIS_LEN, MI_RESET_XY_AXIS_LEN (BUZA)
+diff --git a/src/gui/MItem_experimental_tools.hpp b/src/gui/MItem_experimental_tools.hpp
+index 250ee33..f0213de 100644
+--- a/src/gui/MItem_experimental_tools.hpp
++++ b/src/gui/MItem_experimental_tools.hpp
+@@ -7,6 +7,12 @@
+ 
+ #include <option/has_extra_experimental_settings.h>
+ 
++#if PRINTER_IS_PRUSA_MINI()
++    #include <config_store/store_instance.hpp>
++    #include <str_utils.hpp>
++    #include <WindowMenuSpin.hpp>
++#endif
++
+ enum class ClickCommand : intptr_t {
+     Return,
+     Reset_Z,
+@@ -18,6 +24,9 @@ enum class ClickCommand : intptr_t {
+ #if HAS_EXTRA_EXPERIMENTAL_SETTINGS()
+     Reset_currents,
+ #endif
++#if PRINTER_IS_PRUSA_MINI()
++    Reset_stallguard,
++#endif
+ };
+ 
+ #if PRINTER_IS_PRUSA_MK3_5()
+@@ -34,6 +43,44 @@ protected:
+ };
+ #endif
+ 
++#if PRINTER_IS_PRUSA_MINI()
++/// BUZA: which filament sensor is connected, the MK3S one has the opposite logic
++class MI_BUZA_FSENSOR_TYPE : public MenuItemSwitch {
++public:
++    MI_BUZA_FSENSOR_TYPE();
++    void Store();
++};
++
++inline constexpr NumericInputConfig stallguard_sensitivity_config { .max_value = 255 }; ///< of the TMC2209, higher = triggers sooner
++inline constexpr NumericInputConfig stallguard_period_config { .max_value = 65535 }; ///< higher = watches slower moves too
++
++/// BUZA: number the stallguard of an X/Y motor works with. Read once at boot.
++template <auto store_item, TemplateString title, const NumericInputConfig &limits>
++class MI_BUZA_STALLGUARD final : public WiSpin {
++public:
++    MI_BUZA_STALLGUARD()
++        : WiSpin((config_store().*store_item).get(), limits, string_view_utf8::MakeCPUFLASH(title)) {}
++
++    void Store() { (config_store().*store_item).set(static_cast<int>(value())); }
++    void reset() { set_value((config_store().*store_item).default_val); }
++};
++
++using MI_BUZA_HOMING_SENS_X = MI_BUZA_STALLGUARD<&config_store_ns::CurrentStore::homing_sens_x, "Homing sensitivity X"_tstr, stallguard_sensitivity_config>;
++using MI_BUZA_HOMING_SENS_Y = MI_BUZA_STALLGUARD<&config_store_ns::CurrentStore::homing_sens_y, "Homing sensitivity Y"_tstr, stallguard_sensitivity_config>;
++using MI_BUZA_CRASH_SENS_X = MI_BUZA_STALLGUARD<&config_store_ns::CurrentStore::crash_sens_x, "Crash sensitivity X"_tstr, stallguard_sensitivity_config>;
++using MI_BUZA_CRASH_SENS_Y = MI_BUZA_STALLGUARD<&config_store_ns::CurrentStore::crash_sens_y, "Crash sensitivity Y"_tstr, stallguard_sensitivity_config>;
++using MI_BUZA_CRASH_PERIOD_X = MI_BUZA_STALLGUARD<&config_store_ns::CurrentStore::crash_max_period_x, "Crash period X"_tstr, stallguard_period_config>;
++using MI_BUZA_CRASH_PERIOD_Y = MI_BUZA_STALLGUARD<&config_store_ns::CurrentStore::crash_max_period_y, "Crash period Y"_tstr, stallguard_period_config>;
++
++class MI_BUZA_RESET_STALLGUARD : public IWindowMenuItem {
++public:
++    MI_BUZA_RESET_STALLGUARD();
++
++protected:
++    virtual void click(IWindowMenu &window_menu) override;
++};
++#endif
++
+ #ifdef BUZA_XY_AXIS_LEN
+ class MI_X_AXIS_LEN : public WiSpin {
+ public:
+diff --git a/src/gui/screen_menu_experimental_settings.cpp b/src/gui/screen_menu_experimental_settings.cpp
+index 1a2fa05..2789591 100644
+--- a/src/gui/screen_menu_experimental_settings.cpp
++++ b/src/gui/screen_menu_experimental_settings.cpp
+@@ -10,6 +10,10 @@
+ void ScreenMenuExperimentalSettings::clicked_return() {
+     switch (MsgBoxQuestion(_(save_and_reboot), Responses_YesNoCancel)) {
+     case Response::Yes:
++#if PRINTER_IS_PRUSA_MINI()
++        Item<MI_BUZA_FSENSOR_TYPE>().Store();
++        for_all_stallguard([](auto &item) { item.Store(); });
++#endif
+ #ifdef BUZA_XY_AXIS_LEN
+         Item<MI_X_AXIS_LEN>().Store();
+         Item<MI_Y_AXIS_LEN>().Store();
+@@ -113,5 +117,12 @@ void ScreenMenuExperimentalSettings::windowEvent(window_t *sender, GUI_event_t e
+         Invalidate();
+         break;
+ #endif
++
++#if PRINTER_IS_PRUSA_MINI()
++    case ClickCommand::Reset_stallguard:
++        for_all_stallguard([](auto &item) { item.reset(); });
++        Invalidate();
++        break;
++#endif
+     }
+ }
+diff --git a/src/gui/screen_menu_experimental_settings.hpp b/src/gui/screen_menu_experimental_settings.hpp
+index 88951a3..1569f5d 100644
+--- a/src/gui/screen_menu_experimental_settings.hpp
++++ b/src/gui/screen_menu_experimental_settings.hpp
+@@ -44,6 +44,16 @@ using ScreenMenuExperimentalSettings__ = ScreenMenu<GuiDefaults::MenuFooter,
+     MI_CURRENT_Z,
+     MI_CURRENT_E,
+     MI_RESET_CURRENTS,
++#endif
++#if PRINTER_IS_PRUSA_MINI()
++    MI_BUZA_HOMING_SENS_X,
++    MI_BUZA_HOMING_SENS_Y,
++    MI_BUZA_CRASH_SENS_X,
++    MI_BUZA_CRASH_SENS_Y,
++    MI_BUZA_CRASH_PERIOD_X,
++    MI_BUZA_CRASH_PERIOD_Y,
++    MI_BUZA_RESET_STALLGUARD,
++    MI_BUZA_FSENSOR_TYPE,
+ #endif
+     MI_SERIAL_PRINTING_SCREEN_ENABLE
+ #if HAS_ILI9488_DISPLAY()
+@@ -62,6 +72,17 @@ class ScreenMenuExperimentalSettings : public ScreenMenuExperimentalSettings__ {
+ 
+     void clicked_return();
+ 
++#if PRINTER_IS_PRUSA_MINI()
++    void for_all_stallguard(auto &&f) {
++        f(Item<MI_BUZA_HOMING_SENS_X>());
++        f(Item<MI_BUZA_HOMING_SENS_Y>());
++        f(Item<MI_BUZA_CRASH_SENS_X>());
++        f(Item<MI_BUZA_CRASH_SENS_Y>());
++        f(Item<MI_BUZA_CRASH_PERIOD_X>());
++        f(Item<MI_BUZA_CRASH_PERIOD_Y>());
++    }
++#endif
++
+ public:
+     ScreenMenuExperimentalSettings();
+ 
+diff --git a/src/persistent_stores/store_instances/config_store/defaults.hpp b/src/persistent_stores/store_instances/config_store/defaults.hpp
+index 5d83290..4ef7c81 100644
+--- a/src/persistent_stores/store_instances/config_store/defaults.hpp
++++ b/src/persistent_stores/store_instances/config_store/defaults.hpp
+@@ -238,8 +238,14 @@ namespace defaults {
+ #endif
+     };
+ 
+-    inline constexpr int16_t homing_sens_x { stallguard_sensitivity_unset };
+-    inline constexpr int16_t homing_sens_y { stallguard_sensitivity_unset };
++    inline constexpr int16_t homing_sens_x {
++#ifdef XY_STALL_SENSITIVITY_DEFAULT
++        XY_STALL_SENSITIVITY_DEFAULT
++#else
++        stallguard_sensitivity_unset
++#endif
++    };
++    inline constexpr int16_t homing_sens_y { homing_sens_x };
+ #if HAS_HOTEND_TYPE_SUPPORT()
+ 
+     inline constexpr HotendType hotend_type {
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 21c3f7f..9c8a518 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -217,6 +217,9 @@ struct CurrentStore
+     /// Global filament sensor enable
+     StoreItem<bool, true, ItemFlag::features | ItemFlag::common_misconfigurations, journal::hash("FSensor Enabled")> fsensor_enabled;
+ 
++    /// BUZA: the filament sensor has the opposite logic than the one this printer comes with. Read once at boot.
++    StoreItem<bool, false, ItemFlag::hw_config | ItemFlag::common_misconfigurations, journal::hash("Buza FSensor Inverted")> buza_fsensor_inverted;
++
+     /// BFW-5545 When filament sensor is not responding during filament change, the user has an option to disable it.
+     /// This is a flag to remind them to turn it back on again when they finis printing
+     StoreItem<bool, false, ItemFlag::printer_state, journal::hash("Show Fsensors Disabled warning after print")> show_fsensors_disabled_warning_after_print;
+-- 
+2.56.1.windows.1
+

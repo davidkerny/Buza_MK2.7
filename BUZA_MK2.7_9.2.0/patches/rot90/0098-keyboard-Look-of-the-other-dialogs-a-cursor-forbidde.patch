@@ -1,0 +1,683 @@
+From d3d6e49778ee0a9274b213ee80ffa8240726fa5b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 02:04:52 +0100
+Subject: [PATCH] keyboard: Look of the other dialogs, a cursor, forbidden
+ characters
+
+Holding the knob moves the cursor, a click goes back to the keys. The text gets a smaller font and more rows when it is long.
+Characters that a file name can not have are not on the keys.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/dialogs/CMakeLists.txt         |   1 +
+ src/gui/dialogs/dialog_text_input.cpp  | 229 +++++++++++--------------
+ src/gui/dialogs/dialog_text_input.hpp  |  38 ++--
+ src/gui/dialogs/window_edited_text.cpp | 133 ++++++++++++++
+ src/gui/dialogs/window_edited_text.hpp |  50 ++++++
+ 5 files changed, 304 insertions(+), 147 deletions(-)
+ create mode 100644 src/gui/dialogs/window_edited_text.cpp
+ create mode 100644 src/gui/dialogs/window_edited_text.hpp
+
+diff --git a/src/gui/dialogs/CMakeLists.txt b/src/gui/dialogs/CMakeLists.txt
+index 3c215cc..d03d32c 100644
+--- a/src/gui/dialogs/CMakeLists.txt
++++ b/src/gui/dialogs/CMakeLists.txt
+@@ -13,6 +13,7 @@ target_sources(
+           window_dlg_quickpause.cpp
+           window_dlg_wait.cpp
+           window_dlg_warning.cpp
++          window_edited_text.cpp
+   )
+ 
+ if(CONNECT)
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index 38eea27..617d8e6 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -4,15 +4,14 @@
+ #include <ScreenHandler.hpp>
+ #include <sound.hpp>
+ #include <img_resources.hpp>
++#include <gui/event/knob_event.hpp>
++#include <utility>
+ #include "timing.h"
+ #include <bsod/bsod.h>
+ 
+ using namespace dialog_text_input;
+ 
+ namespace {
+-constexpr uint16_t prompt_height = 24;
+-constexpr uint16_t result_height = 32;
+-
+ #if BUZA_ROT90
+ // GUI v2: grey keys, Prusa orange under the focus, white letters
+ constexpr color_scheme button_text_color_scheme = {
+@@ -36,16 +35,10 @@ constexpr color_scheme special_button_background_color_scheme = {
+     .focused_and_shadowed = COLOR_DARK_GRAY,
+ };
+ 
+-constexpr Color edit_char_color = COLOR_WHITE;
+-
+-// Keys as high as the buttons of dialogs, the text stands in the middle of what is left above them
++// Keys as high as the buttons of dialogs
+ constexpr int16_t buttons_top = GuiDefaults::ScreenHeight - buttons_rect_margin - button_rows * (GuiDefaults::ButtonHeight + 2 * button_padding);
+-constexpr int16_t text_top = (GuiDefaults::HeaderHeight + buttons_top - (prompt_height + result_height)) / 2;
+ #else
+-constexpr Color edit_char_color = COLOR_YELLOW;
+-
+ constexpr int16_t buttons_top = GuiDefaults::HeaderHeight + 72;
+-constexpr int16_t text_top = GuiDefaults::HeaderHeight + 8;
+ 
+ constexpr color_scheme button_text_color_scheme = {
+     .normal = COLOR_WHITE,
+@@ -71,8 +64,15 @@ constexpr color_scheme special_button_background_color_scheme = {
+ #endif
+ 
+ constexpr Rect16 buttons_rect = Rect16::fromLTRB(buttons_rect_margin, buttons_top, GuiDefaults::ScreenWidth - buttons_rect_margin, GuiDefaults::ScreenHeight - buttons_rect_margin);
+-constexpr Font prompt_font = Font::small;
+-constexpr uint16_t max_prompt_length = (buttons_rect.Width() - (2 * button_padding)) / resource_font_size(prompt_font).w;
++#if BUZA_ROT90
++// The title, the line and the text stand where all dialogs have them
++constexpr Rect16 prompt_rect = GuiDefaults::DialogTitleRect;
++constexpr Rect16 text_rect = Rect16::fromLTRB(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop, GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin, buttons_top);
++#else
++constexpr Rect16 prompt_rect = Rect16(buttons_rect.Left() + button_padding, GuiDefaults::HeaderHeight, buttons_rect.Width() - 2 * button_padding, 24);
++constexpr Rect16 text_rect = Rect16::fromLTRB(prompt_rect.Left(), GuiDefaults::HeaderHeight + 28, prompt_rect.Right(), buttons_top);
++#endif
++constexpr uint16_t max_prompt_length = prompt_rect.Width() / resource_font_size(Font::small).w;
+ 
+ constexpr size_ui16_t button_grid_item_size = { buttons_rect.Width() / button_cols, buttons_rect.Height() / button_rows };
+ constexpr size_ui16_t button_size = { button_grid_item_size.w - button_padding * 2, button_grid_item_size.h - button_padding * 2 };
+@@ -106,15 +106,13 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+ 
+ } // namespace
+ 
+-DialogTextInput::DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer)
+-    : buffer_(buffer) {
++DialogTextInput::DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden)
++    : forbidden_(forbidden)
++    , ui { .txt_edited { buffer } } {
+     ui.txt_prompt.SetText(prompt);
+     setup_ui();
+     set_keyboard_layout(layout_text_lowercase);
+ 
+-    update_result();
+-    update_ui_enabled();
+-
+     CaptureNormalWindow(*this);
+ 
+     // We need to set focus to something, otherwise touch wouldn't work
+@@ -125,8 +123,8 @@ uint16_t DialogTextInput::get_max_prompt_length() {
+     return max_prompt_length;
+ };
+ 
+-bool DialogTextInput::exec(const string_view_utf8 &prompt, std::span<char> buffer) {
+-    DialogTextInput dlg(prompt, buffer);
++bool DialogTextInput::exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden) {
++    DialogTextInput dlg(prompt, buffer, forbidden);
+     Screens::Access()->gui_loop_until_dialog_closed();
+     return !dlg.cancelled_;
+ }
+@@ -148,8 +146,9 @@ void DialogTextInput::screenEvent([[maybe_unused]] window_t *sender, GUI_event_t
+ 
+     case GUI_event_t::LOOP:
+         // If the user has not edited the char for some time, flush it
+-        if (edit_char_buffer_[0] && ticks_diff(ticks_ms(), last_char_edit_ms_) > 1000) {
+-            flush_edit_char();
++        if (ui.txt_edited.unfinished() && ticks_diff(ticks_ms(), last_char_edit_ms_) > 1000) {
++            ui.txt_edited.finish();
++            update_ui_enabled();
+         }
+         break;
+ 
+@@ -160,54 +159,69 @@ void DialogTextInput::screenEvent([[maybe_unused]] window_t *sender, GUI_event_t
+     IDialog::screenEvent(sender, event, param);
+ }
+ 
+-void DialogTextInput::setup_ui() {
+-    int16_t y = text_top;
++void DialogTextInput::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    const bool moves_cursor = key_to_return_to_;
++
++    switch (event) {
++
++    case GUI_event_t::HOLD:
++        if (!moves_cursor) {
++            key_to_return_to_ = GetFocusedWindow();
++            ResetFocusedWindow();
++            key_to_return_to_->Invalidate();
++            ui.txt_edited.finish();
++            ui.txt_edited.highlight_cursor(true);
++            update_ui_enabled();
++        }
++        return;
++
++    case GUI_event_t::CLICK:
++        if (moves_cursor) {
++            std::exchange(key_to_return_to_, nullptr)->SetFocus();
++            ui.txt_edited.highlight_cursor(false);
++            return;
++        }
++        break;
++
++    case GUI_event_t::KNOB:
++        if (moves_cursor) {
++            auto &ctx = *static_cast<GuiEventContext *>(param);
++            if (ui.txt_edited.move_cursor(ctx.event.value<gui_event::KnobEvent>().diff)) {
++                ctx.accept();
++                sound::play(SoundType::encoder_move);
++            }
++            return;
++        }
++        break;
++
++    default:
++        break;
++    }
++
++    IDialog::windowEvent(sender, event, param);
++}
+ 
++void DialogTextInput::setup_ui() {
+     // Setup prompt text
+     {
+-        constexpr uint16_t h = prompt_height;
+-
+         auto &wnd = ui.txt_prompt;
+-        wnd.SetRect(Rect16::fromLTRB(buttons_rect.Left() + button_padding, y, buttons_rect.Right() - button_padding, y + h));
+-        wnd.SetTextColor(COLOR_WHITE);
+-        wnd.set_font(prompt_font);
+-        wnd.SetAlignment(Align_t::Right());
++        wnd.SetRect(prompt_rect);
++        wnd.SetTextColor(COLOR_BRAND);
++        wnd.auto_select_font(GuiDefaults::FontBig);
++        wnd.SetAlignment(Align_t::LeftBottom());
+         wnd.set_enabled(false);
+ 
+         RegisterSubWin(wnd);
+-        y += h;
+     }
+ 
+-    // Setup result text
+-    {
+-        constexpr uint16_t h = result_height;
+-        constexpr uint16_t r = buttons_rect.Right() - 18;
+-        const int16_t b = y + h;
+-
+-        {
+-            auto &wnd = ui.txt_result;
+-            wnd.SetRect(Rect16::fromLTRB(buttons_rect.Left() + button_padding, y, r, b));
+-            wnd.set_font(Font::big);
+-            wnd.SetTextColor(COLOR_BRAND);
+-            wnd.SetAlignment(Align_t::RightCenter());
+-            wnd.set_enabled(false);
+-
+-            RegisterSubWin(wnd);
+-        }
++#if BUZA_ROT90
++    ui.prompt_line.SetRect(GuiDefaults::DialogLineRect);
++    ui.prompt_line.SetBackColor(COLOR_DARK_GRAY);
++    RegisterSubWin(ui.prompt_line);
++#endif
+ 
+-        // Setup edit char text
+-        {
+-            auto &wnd = ui.txt_edit_char;
+-            wnd.SetRect(Rect16::fromLTRB(r, y, buttons_rect.Right() - button_padding, b));
+-            wnd.set_font(Font::big);
+-            wnd.SetText(string_view_utf8::MakeRAM(edit_char_buffer_.data()));
+-            wnd.SetTextColor(edit_char_color);
+-            wnd.SetAlignment(Align_t::LeftCenter());
+-            wnd.set_enabled(false);
+-
+-            RegisterSubWin(wnd);
+-        }
+-    }
++    ui.txt_edited.SetRect(text_rect);
++    RegisterSubWin(ui.txt_edited);
+ 
+     // Setup buttons matrix
+     {
+@@ -234,14 +248,14 @@ void DialogTextInput::setup_ui() {
+ }
+ 
+ void DialogTextInput::update_ui_enabled() {
+-    const bool is_buffer_full = (strlen(buffer_.data()) >= buffer_.size() - 1);
++    const bool is_full = ui.txt_edited.is_full();
+ 
+     for (int i = 0; i < button_count; i++) {
+         auto &btn = ui.btn_matrix[i];
+         const ButtonRec &rec = (*current_layout_)[i / button_cols][i % button_cols];
+ 
+         // We're using shadowing instead of disabling because it would screw up focusing & knob control
+-        btn.set_shadow(is_buffer_full && rec.is_character_emitting());
++        btn.set_shadow((is_full && rec.is_character_emitting()) || (!rec.is_special() && !key_characters_[i][0]));
+     }
+ }
+ 
+@@ -264,7 +278,13 @@ void DialogTextInput::set_keyboard_layout(const ButtonsLayout &layout) {
+                 btn.SetText(string_view_utf8::MakeCPUFLASH(std::get<const char *>(label)));
+             }
+         } else {
+-            btn.SetText(string_view_utf8::MakeCPUFLASH(rec.data()));
++            auto &characters = key_characters_[i];
++            characters = {};
++            std::ranges::copy_if(rec, characters.begin(), [this](char c) { return !forbidden_.contains(c); });
++
++            // A key without any allowed character is shadowed, but it still says what it was
++            btn.SetText(characters[0] ? string_view_utf8::MakeRAM(characters.data()) : string_view_utf8::MakeCPUFLASH(rec.data()));
++            btn.Invalidate(); // the same buffer, another text
+         }
+     }
+ 
+@@ -282,12 +302,11 @@ void dialog_text_input::DialogTextInput::button_callback(window_t &button) {
+     debug_assert(button_ix >= 0 && button_ix < button_count);
+ 
+     const ButtonRec &rec = (*current_layout_)[button_ix / button_cols][button_ix % button_cols];
+-    char &edit_char = edit_char_buffer_[0];
++    auto &text = ui.txt_edited;
+ 
+     switch (rec.to_special_button()) {
+ 
+     case SpecialButton::ok:
+-        flush_edit_char();
+         cancelled_ = false;
+         close_dialog();
+         return;
+@@ -298,29 +317,16 @@ void dialog_text_input::DialogTextInput::button_callback(window_t &button) {
+         return;
+ 
+     case SpecialButton::clear:
+-        flush_edit_char();
+-        buffer_[0] = '\0';
+-        update_result();
++        text.clear();
+         break;
+ 
+     case SpecialButton::backspace:
+-        // There is something in edit char buffer -> clear the buffer
+-        if (edit_char_buffer_[0]) {
+-            edit_char_buffer_[0] = '\0';
+-            ui.txt_edit_char.Invalidate();
+-        }
+-
+-        // Otherwise remove one character from the text buffer
+-        else if (const auto len = strlen(buffer_.data()); len > 0) {
+-            buffer_[len - 1] = '\0';
+-            update_result();
+-        }
++        text.backspace();
+         break;
+ 
+     case SpecialButton::space:
+-        flush_edit_char();
+-        edit_char_buffer_[0] = ' ';
+-        flush_edit_char();
++        text.type(' ');
++        text.finish();
+         break;
+ 
+     case SpecialButton::lowercase:
+@@ -341,66 +347,31 @@ void dialog_text_input::DialogTextInput::button_callback(window_t &button) {
+ #endif
+         break;
+ 
+-    // Not a special button - appending procedure
++    // Not a special button - typing procedure
+     case SpecialButton::_cnt: {
+         last_char_edit_ms_ = ticks_ms();
+ 
+-        // The button has only one char assigned -> no alternating, straight out print the character
+-        if (rec[1] == '\0') {
+-            flush_edit_char();
+-            edit_char = rec[0];
+-            flush_edit_char();
+-            break;
+-        }
+-
+-        const auto found = std::find(rec.begin(), rec.end(), edit_char_buffer_[0]);
++        const auto &characters = key_characters_[button_ix];
++        const char unfinished = text.unfinished();
++        const auto found = std::ranges::find(characters, unfinished);
+ 
+-        // Buffer is not on the current key -> flush and set to first
+-        if (edit_char == '\0' || found == rec.end()) {
+-            flush_edit_char();
+-            edit_char = rec[0];
++        // The unfinished character is not of this key -> write a new one
++        if (unfinished == '\0' || found == characters.end()) {
++            text.type(characters[0]);
+         }
+ 
+-        // Otherwise cycle
++        // Otherwise cycle. All keys are zero-terminated, so if we hit \0, wrap and start from the first
+         else {
+-            edit_char = rec[found - rec.begin() + 1];
+-
+-            // All recs are zero-terminated, so if we hit \0, wrap and start from the first
+-            if (edit_char == '\0') {
+-                edit_char = rec[0];
+-            }
++            text.retype(found[1] ? found[1] : characters[0]);
+         }
+ 
+-        ui.txt_edit_char.Invalidate();
++        // The button has only one char assigned -> no alternating
++        if (characters[1] == '\0') {
++            text.finish();
++        }
+         break;
+     }
+     }
+-}
+-
+-void dialog_text_input::DialogTextInput::flush_edit_char() {
+-    const char ch = edit_char_buffer_[0];
+-    edit_char_buffer_[0] = '\0';
+-    ui.txt_edit_char.Invalidate();
+-
+-    const size_t pos = strlen(buffer_.data());
+-
+-    if (ch == '\0' || pos >= buffer_.size() - 1) {
+-        return;
+-    }
+-
+-    buffer_[pos] = ch;
+-    buffer_[pos + 1] = '\0';
+-
+-    update_result();
+-}
+-
+-void dialog_text_input::DialogTextInput::update_result() {
+-    // Only show the amount of characters that fit on the screen, otherwise we end up seeing the left part and not the right one
+-    const auto max_visible_characters = ui.txt_result.Width() / resource_font(ui.txt_result.get_font())->w;
+-
+-    const size_t text_len = strlen(buffer_.data());
+-    ui.txt_result.SetText(string_view_utf8::MakeRAM(buffer_.data() + text_len - std::min<size_t>(text_len, max_visible_characters)));
+-    ui.txt_result.Invalidate();
+ 
+     update_ui_enabled();
+ }
+diff --git a/src/gui/dialogs/dialog_text_input.hpp b/src/gui/dialogs/dialog_text_input.hpp
+index 9908a07..dc51222 100644
+--- a/src/gui/dialogs/dialog_text_input.hpp
++++ b/src/gui/dialogs/dialog_text_input.hpp
+@@ -1,8 +1,11 @@
+ #pragma once
+ 
+ #include <array>
++#include <span>
++#include <string_view>
+ #include <window_text.hpp>
+ #include <window_icon.hpp>
++#include <window_edited_text.hpp>
+ #include <IDialog.hpp>
+ #include <option/has_touch.h>
+ 
+@@ -28,17 +31,20 @@ public:
+     /**
+      * Executes the text input dialog on the provided text buffer.
+      * \param buffer is taken for initial value and for storing the result.
++     * \param forbidden characters the keyboard does not offer
+      * \returns true if user pressed ok, false if cancelled.
+      *
+      * The buffer can get changed even if the user pressed cancel!
++     * After holding the knob it moves the cursor in the text, a click returns it to the keys.
+      */
+-    static bool exec(const string_view_utf8 &prompt, std::span<char> buffer);
++    static bool exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden = {});
+ 
+ protected:
+-    DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer);
++    DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden);
+ 
+ protected:
+     void screenEvent(window_t *sender, GUI_event_t event, void *const param) final;
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
+     void setup_ui();
+@@ -50,20 +56,18 @@ private:
+ 
+     void button_callback(window_t &button);
+ 
+-    /// Finishes edit char and appends it to the buffer
+-    void flush_edit_char();
+-
+-    void update_result();
+-
+ private:
+-    std::span<char> buffer_;
+-
+-    // edited char + terminating \0
+-    std::array<char, 2> edit_char_buffer_ = { 0, 0 };
++    const std::string_view forbidden_;
+ 
+     const ButtonsLayout *current_layout_ = nullptr;
+ 
+-    /// Time of last edit of the char buffer (for char timeout purposes)
++    /// What the keys write, without the forbidden characters
++    std::array<std::array<char, 5>, button_count> key_characters_ {};
++
++    /// Set while the knob moves the cursor in the text
++    window_t *key_to_return_to_ = nullptr;
++
++    /// Time of the last typed character (for char timeout purposes)
+     uint32_t last_char_edit_ms_ = 0;
+ 
+     bool cancelled_ = false;
+@@ -78,12 +82,10 @@ private:
+ 
+     public:
+         window_text_t txt_prompt;
+-
+-        /// Label displaying the currently edited text
+-        window_text_t txt_result;
+-
+-        /// Label for currently edited char
+-        window_text_t txt_edit_char;
++#if BUZA_ROT90
++        BasicWindow prompt_line;
++#endif
++        WindowEditedText txt_edited;
+ 
+         WindowButton btn_matrix[button_count];
+ 
+diff --git a/src/gui/dialogs/window_edited_text.cpp b/src/gui/dialogs/window_edited_text.cpp
+new file mode 100644
+index 0000000..99b124e
+--- /dev/null
++++ b/src/gui/dialogs/window_edited_text.cpp
+@@ -0,0 +1,133 @@
++/// @file
++#include "window_edited_text.hpp"
++
++#include <algorithm>
++#include <cstring>
++
++#include <display_helper.h>
++#include <string_view_utf8.hpp>
++
++namespace {
++constexpr int cursor_width = 2;
++}
++
++WindowEditedText::WindowEditedText(std::span<char> buffer)
++    : buffer_(buffer)
++    , cursor_(strlen(buffer.data())) {
++    flags.paints_whole_rect = true;
++}
++
++void WindowEditedText::type(char ch) {
++    finish();
++    if (is_full()) {
++        return;
++    }
++    char *const at_cursor = &buffer_[cursor_];
++    memmove(at_cursor + 1, at_cursor, strlen(at_cursor) + 1);
++    *at_cursor = ch;
++    ++cursor_;
++    unfinished_ = true;
++    Invalidate();
++}
++
++void WindowEditedText::retype(char ch) {
++    buffer_[cursor_ - 1] = ch;
++    Invalidate();
++}
++
++void WindowEditedText::finish() {
++    if (unfinished_) {
++        unfinished_ = false;
++        Invalidate();
++    }
++}
++
++bool WindowEditedText::is_full() const {
++    return !unfinished_ && strlen(buffer_.data()) + 1 >= buffer_.size();
++}
++
++size_t WindowEditedText::previous_size() const {
++    size_t start = cursor_;
++    while (start > 0 && UTF8_IS_CONT(buffer_[--start])) {
++    }
++    return cursor_ - start;
++}
++
++void WindowEditedText::backspace() {
++    const size_t end = cursor_;
++    cursor_ -= previous_size();
++    memmove(&buffer_[cursor_], &buffer_[end], strlen(&buffer_[end]) + 1);
++    unfinished_ = false;
++    Invalidate();
++}
++
++void WindowEditedText::clear() {
++    buffer_[0] = '\0';
++    cursor_ = 0;
++    unfinished_ = false;
++    Invalidate();
++}
++
++bool WindowEditedText::move_cursor(int characters) {
++    finish();
++    const size_t old = cursor_;
++    for (; characters < 0 && cursor_ > 0; ++characters) {
++        cursor_ -= previous_size();
++    }
++    for (; characters > 0 && buffer_[cursor_]; --characters) {
++        while (UTF8_IS_CONT(buffer_[++cursor_])) {
++        }
++    }
++    if (cursor_ == old) {
++        return false;
++    }
++    Invalidate();
++    return true;
++}
++
++void WindowEditedText::highlight_cursor(bool set) {
++    cursor_highlighted_ = set;
++    Invalidate();
++}
++
++void WindowEditedText::unconditionalDraw() {
++    const auto count = [this](size_t bytes) {
++        return static_cast<int>(std::count_if(buffer_.begin(), buffer_.begin() + bytes, [](char c) { return !UTF8_IS_CONT(c); }));
++    };
++    const int length = count(strlen(buffer_.data()));
++    const int cursor = count(cursor_);
++
++    // The cursor needs a place behind the last character too. One row is enough for the big font, it would break words.
++    const int text_width = Width() - cursor_width;
++    const auto columns_of = [&](Font font) { return text_width / resource_font(font)->w; };
++    const auto rows_of = [&](Font font) { return font == Font::big ? 1 : Height() / resource_font(font)->h; };
++    const auto fits = [&](Font font) { return length < columns_of(font) * rows_of(font); };
++    const Font font = fits(Font::big) ? Font::big : fits(Font::normal) ? Font::normal
++                                                                      : Font::small;
++    const int columns = columns_of(font);
++    const int rows = rows_of(font);
++    const int column_width = resource_font(font)->w;
++    const int row_height = resource_font(font)->h;
++    const int first_row = std::max(cursor / columns - rows + 1, 0);
++
++    const int left = Left() + cursor_width / 2;
++    const auto cell = [&](int character, int cell_width) {
++        return Rect16(left + character % columns * column_width, Top() + (character / columns - first_row) * row_height, cell_width, row_height);
++    };
++
++    const auto text = string_view_utf8::MakeRAM(buffer_.data());
++    for (int row = 0; row < rows; ++row) {
++        const int start = (first_row + row) * columns;
++        render_text_align(cell(start, Width() - cursor_width / 2), StringReaderUtf8(text).skip(std::min(start, length)), font,
++            GetBackColor(), COLOR_WHITE, {}, text_flags(Align_t::LeftTop(), is_multiline::no, check_overflow::no));
++    }
++    render_rect(Rect16(Left(), Top(), cursor_width / 2, Height()), GetBackColor());
++    render_rect(Rect16(Left(), Top() + rows * row_height, Width(), Height() - rows * row_height), GetBackColor());
++
++    if (unfinished_) {
++        const char last[] = { buffer_[cursor_ - 1], '\0' };
++        render_text_align(cell(cursor - 1, column_width), string_view_utf8::MakeRAM(last), font, GetBackColor(), COLOR_ORANGE);
++    }
++    const Rect16 place = cell(cursor, cursor_width);
++    render_rect(Rect16(place.Left() - cursor_width / 2, place.Top(), cursor_width, row_height), cursor_highlighted_ ? COLOR_ORANGE : COLOR_GRAY);
++}
+diff --git a/src/gui/dialogs/window_edited_text.hpp b/src/gui/dialogs/window_edited_text.hpp
+new file mode 100644
+index 0000000..92d22e4
+--- /dev/null
++++ b/src/gui/dialogs/window_edited_text.hpp
+@@ -0,0 +1,50 @@
++/// @file
++/// Text written on the on-screen keyboard (DialogTextInput), with a cursor.
++/// Pepik Cajzl remembers the first letter only after the last one; now he can go back for it.
++#pragma once
++
++#include <span>
++
++#include <window.hpp>
++
++/// Shows the whole text in the largest font it fits in, wrapped after any character
++class WindowEditedText final : public window_t {
++public:
++    /// \param buffer the text, zero-terminated; the cursor starts at its end
++    WindowEditedText(std::span<char> buffer);
++
++    /// Writes \p ch at the cursor. It stays unfinished until finish(), so the same key can still change it.
++    void type(char ch);
++
++    /// Writes \p ch instead of the unfinished character
++    void retype(char ch);
++
++    /// \returns '\0' if there is none
++    char unfinished() const { return unfinished_ ? buffer_[cursor_ - 1] : '\0'; }
++    void finish();
++
++    /// Counts only finished characters, the key of the unfinished one still works
++    bool is_full() const;
++
++    /// Deletes the character before the cursor
++    void backspace();
++    void clear();
++
++    /// \returns false if there is nowhere to go
++    bool move_cursor(int characters);
++
++    /// Shows that the knob moves the cursor
++    void highlight_cursor(bool set);
++
++protected:
++    void unconditionalDraw() override;
++
++private:
++    /// Bytes of the character before the cursor, 0 at the start of the text
++    size_t previous_size() const;
++
++    std::span<char> buffer_;
++    size_t cursor_; ///< new characters go here, never inside of an UTF-8 character
++    bool unfinished_ = false;
++    bool cursor_highlighted_ = false;
++};
+-- 
+2.56.1.windows.1
+

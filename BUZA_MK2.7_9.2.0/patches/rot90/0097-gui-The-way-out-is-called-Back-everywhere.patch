@@ -1,0 +1,105 @@
+From 9900612a8c9b22113a3eee17b3012cd3aa4d6066 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 02:04:52 +0100
+Subject: [PATCH] gui: The way out is called Back everywhere
+
+Return reads as Enter on a keyboard. Show All in Preheat is Other.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen/screen_preheat.cpp      | 6 +++---
+ src/gui/screen_network_setup.cpp       | 5 ++---
+ src/gui/window_file_list.cpp           | 2 +-
+ src/guiapi/include/WindowMenuItems.hpp | 2 +-
+ 4 files changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index 11b0084..e91917c 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -93,7 +93,7 @@ public:
+ protected:
+     void update_list();
+ #if BUZA_ROT90
+-    /// The filament in the printer is what people want here, not Return
++    /// The filament in the printer is what people want here, not Back
+     void focus_loaded_filament();
+ 
+     /// Focuses the first one if \p filament is not in the list
+@@ -363,7 +363,7 @@ void WindowMenuPreheat::setup_item(ItemVariant &variant, int index) {
+             Validate(); /// don't redraw since we leave the menu
+             marlin_client::FSM_response(PhasesPreheat::user_temp_selection, Response::Abort);
+         };
+-        variant.emplace<WindowMenuCallbackItem>(_("Return"), callback, &img::folder_up_16x16);
++        variant.emplace<WindowMenuCallbackItem>(_("Back"), callback, &img::folder_up_16x16);
+         break;
+     }
+ 
+@@ -385,7 +385,7 @@ void WindowMenuPreheat::setup_item(ItemVariant &variant, int index) {
+         const auto callback = [this] {
+             set_show_all_filaments(true);
+         };
+-        variant.emplace<WindowMenuCallbackItem>(_("Show All"), callback);
++        variant.emplace<WindowMenuCallbackItem>(_("Other"), callback);
+         break;
+     }
+ 
+diff --git a/src/gui/screen_network_setup.cpp b/src/gui/screen_network_setup.cpp
+index 016d861..a67c895 100644
+--- a/src/gui/screen_network_setup.cpp
++++ b/src/gui/screen_network_setup.cpp
+@@ -30,7 +30,6 @@ namespace network_wizard {
+ using Phase = PhaseNetworkSetup;
+ 
+ const char *text_password = N_("Password for %s");
+-const char *text_return = N_("Return");
+ 
+ bool display_password_input(std::span<const char> ssid, std::span<char> password) {
+     StringViewUtf8Parameters<config_store_ns::wifi_max_ssid_len + 1> params;
+@@ -48,7 +47,7 @@ class MI_ACTION_RETURN : public FSMMenuItem {
+ 
+ public:
+     MI_ACTION_RETURN()
+-        : FSMMenuItem(Phase::action_select, Response::Back, _("Return"), &img::folder_up_16x16) {}
++        : FSMMenuItem(Phase::action_select, Response::Back, _("Back"), &img::folder_up_16x16) {}
+ };
+ 
+ class MI_ACTION_SKIP : public FSMMenuItem {
+@@ -152,7 +151,7 @@ class MI_SCAN_RETURN : public FSMMenuItem {
+ 
+ public:
+     MI_SCAN_RETURN()
+-        : FSMMenuItem(Phase::wifi_scan, Response::Back, _("Return"), &img::folder_up_16x16) {}
++        : FSMMenuItem(Phase::wifi_scan, Response::Back, _("Back"), &img::folder_up_16x16) {}
+ };
+ 
+ class MI_WIFI : public IWindowMenuItem {
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 1e5c161..36a3725 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -227,7 +227,7 @@ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+ 
+     const auto &entry = ldv.display_name_at(*index_to_slot(index));
+ 
+-    if (index == 0 && IsPathRoot(canonical_path) && strcmp(entry.first, "..") == 0) {
++    if (index == 0 && strcmp(entry.first, "..") == 0) {
+         variant.emplace<MI_RETURN>();
+ 
+     } else {
+diff --git a/src/guiapi/include/WindowMenuItems.hpp b/src/guiapi/include/WindowMenuItems.hpp
+index b84c31c..e9076b8 100644
+--- a/src/guiapi/include/WindowMenuItems.hpp
++++ b/src/guiapi/include/WindowMenuItems.hpp
+@@ -43,7 +43,7 @@ private:
+ 
+ class MI_RETURN : public IWindowMenuItem {
+ public:
+-    static constexpr const char *label = N_("Return");
++    static constexpr const char *label = N_("Back");
+ 
+     MI_RETURN();
+ 
+-- 
+2.56.1.windows.1
+

@@ -1,0 +1,133 @@
+From 2954760d0767e8147ce5bfb1e8b9d5e58a8deffe Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 02:04:51 +0100
+Subject: [PATCH] crash: Say that homing failed
+
+It said a collision was detected. The last line of the question is no longer hidden behind the button.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/marlin_server.cpp                  |  4 ++--
+ .../marlin_server_types/client_response.hpp   |  2 ++
+ src/gui/screen_crash_recovery.cpp             | 19 +++++++++++++++----
+ src/gui/screen_crash_recovery.hpp             |  2 +-
+ 4 files changed, 20 insertions(+), 7 deletions(-)
+
+diff --git a/src/common/marlin_server.cpp b/src/common/marlin_server.cpp
+index 4d4318e..1a2e3a9 100644
+--- a/src/common/marlin_server.cpp
++++ b/src/common/marlin_server.cpp
+@@ -3061,7 +3061,7 @@ static void _server_print_loop(void) {
+     #endif
+ 
+         else if (crash_s.get_state() == Crash_s::REPEAT_WAIT) { // REPEAT_WAIT could be toolfall, but it was handled above
+-            fsm_create(PhasesCrashRecovery::home, cr_fsm.Serialize());
++            fsm_create(PhasesCrashRecovery::home_again, cr_fsm.Serialize());
+             measure_axes_and_home(); // If crash happens during homing, skip crash recovery and go directly to measuring axes / homing
+             break; // Skip crash recovery and go directly to homing
+         }
+@@ -3222,7 +3222,7 @@ static void _server_print_loop(void) {
+         switch (marlin_server::get_response_from_phase(PhasesCrashRecovery::home_fail)) {
+         case Response::Retry: {
+             Crash_recovery_fsm cr_fsm(SelftestSubtestState_t::running, SelftestSubtestState_t::undef);
+-            fsm_change(PhasesCrashRecovery::home, cr_fsm.Serialize()); // Homing screen
++            fsm_change(PhasesCrashRecovery::home_again, cr_fsm.Serialize()); // Homing screen
+             measure_axes_and_home();
+             break;
+         }
+diff --git a/src/common/marlin_server_types/client_response.hpp b/src/common/marlin_server_types/client_response.hpp
+index 0ae2c63..2bbab68 100644
+--- a/src/common/marlin_server_types/client_response.hpp
++++ b/src/common/marlin_server_types/client_response.hpp
+@@ -303,6 +303,7 @@ enum class PhasesCrashRecovery : PhaseUnderlyingType {
+     check_Y,
+     home,
+     home_gcode_interrupt, //< Rehoming during gcode interrupt
++    home_again, //< Homing failed (nothing crashed), trying once more
+     axis_NOK, //< just for unification of the two below
+     axis_short,
+     axis_long,
+@@ -706,6 +707,7 @@ inline constexpr PhaseResponses CrashRecoveryResponses[] = {
+     {}, // check Y
+     {}, // home
+     {}, // home_gcode_interrupt
++    {}, // home_again
+     { Response::Retry, Response::Pause, Response::Resume }, // axis NOK
+     {}, // axis short
+     {}, // axis long
+diff --git a/src/gui/screen_crash_recovery.cpp b/src/gui/screen_crash_recovery.cpp
+index 28acf54..7e9e298 100644
+--- a/src/gui/screen_crash_recovery.cpp
++++ b/src/gui/screen_crash_recovery.cpp
+@@ -96,8 +96,9 @@ static constexpr Rect16 text_x_axis_nok_rc { col_1, row_4 + row_nok_shift, col_1
+ static constexpr Rect16 text_y_axis_nok_rc { col_1, row_5 + row_nok_shift, col_1_w, char_h };
+ 
+ static constexpr Rect16 text_long_repeat_rc { 0, row_0, GuiDefaults::ScreenWidth, row_1 - row_0 };
+-static constexpr Rect16 text_repeat_info_rc { 0, row_2, GuiDefaults::ScreenWidth, 2 * char_h };
++static constexpr Rect16 text_repeat_info_rc = Rect16::fromLTRB(0, row_1 + 64, GuiDefaults::ScreenWidth, GuiDefaults::GetButtonRect_AvoidFooter(GuiDefaults::RectScreen).Top()); // from the icon to the buttons
+ static constexpr const char *en_text_long_check = N_("A printer collision\nhas been detected.");
++static constexpr const char *en_text_long_home_again = N_("The printer has not found\nits home position.");
+ static constexpr const char *en_text_axis_test = N_("Checking axes");
+ static constexpr const char *en_text_home_axes = N_("Homing");
+ static constexpr const char *en_text_X_axis = N_("X-axis");
+@@ -113,7 +114,11 @@ static constexpr const char *en_text_long_short = find_error(ErrCode::CONNECT_CR
+  */
+ static constexpr const char *en_text_long_long = find_error(ErrCode::CONNECT_CRASH_RECOVERY_AXIS_LONG).err_text;
+ static constexpr const char *en_text_long_repeat = find_error(ErrCode::CONNECT_CRASH_RECOVERY_REPEATED_CRASH).err_text;
++    #if PRINTER_IS_PRUSA_MINI()
++static constexpr const char *en_text_repeat_info = N_("Check the belts or decrease\nCrash sensitivity in Experimental Settings.");
++    #else
+ static constexpr const char *en_text_repeat_info = N_("Try checking belt tension or decreasing\nsensitivity in the tune menu.");
++    #endif
+     #if HAS_TOOLCHANGER() && HAS_TOOL_CRASH_RECOVERY() && HAS_DWARF()
+ static constexpr const char *en_text_repeat_info_tool = N_("Try checking belt tension, decreasing sensitivity\nin the tune menu or recalibrating dock position.");
+ static constexpr const char *en_text_long_tool = find_error(ErrCode::CONNECT_CRASH_RECOVERY_TOOL_PICKUP).err_text;
+@@ -157,8 +162,8 @@ WinsCheckAxis::WinsCheckAxis(ScreenCrashRecovery &screen)
+     #endif
+ }
+ 
+-WinsHome::WinsHome(ScreenCrashRecovery &screen)
+-    : text_long(&screen, text_long_rc, is_multiline::yes, is_closed_on_click_t::no, _(en_text_long_check))
++WinsHome::WinsHome(ScreenCrashRecovery &screen, const string_view_utf8 &text)
++    : text_long(&screen, text_long_rc, is_multiline::yes, is_closed_on_click_t::no, text)
+     , icon_nozzle_crash(&screen, icon_nozzle_crash_rc, &img::nozzle_crash_101x64)
+     , icon_nozzle(&screen, icon_nozzle_rc, &img::nozzle_shape_48x48)
+     , line(&screen, line_rc)
+@@ -384,7 +389,12 @@ void ScreenCrashRecovery::change_phase(PhasesCrashRecovery new_phase) {
+         break;
+ 
+     case PhasesCrashRecovery::home:
+-        window.emplace<WinsHome>(*this);
++        window.emplace<WinsHome>(*this, _(en_text_long_check));
++        break;
++
++    case PhasesCrashRecovery::home_again:
++        header.SetText(_("HOMING FAILED"));
++        window.emplace<WinsHome>(*this, _(en_text_long_home_again));
+         break;
+ 
+     case PhasesCrashRecovery::home_gcode_interrupt:
+@@ -412,6 +422,7 @@ void ScreenCrashRecovery::change_phase(PhasesCrashRecovery new_phase) {
+         break;
+ 
+     case PhasesCrashRecovery::home_fail:
++        header.SetText(_("HOMING FAILED"));
+         window.emplace<WinsHomeFail>(*this);
+         break;
+ 
+diff --git a/src/gui/screen_crash_recovery.hpp b/src/gui/screen_crash_recovery.hpp
+index 21899fb..66257cc 100644
+--- a/src/gui/screen_crash_recovery.hpp
++++ b/src/gui/screen_crash_recovery.hpp
+@@ -51,7 +51,7 @@ struct WinsHome {
+     WindowIcon_OkNg icon_home_axes;
+     SingleBeep beep;
+ 
+-    WinsHome(ScreenCrashRecovery &screen);
++    WinsHome(ScreenCrashRecovery &screen, const string_view_utf8 &text);
+ };
+ 
+ struct WinsAxisNok {
+-- 
+2.56.1.windows.1
+

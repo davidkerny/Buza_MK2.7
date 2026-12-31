@@ -1,0 +1,58 @@
+From ed15bf945e2919fd0e13a4796d96869a82e4678b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:29:21 +0100
+Subject: [PATCH] keyboard: The key Enter has an icon
+
+The pictures live in the external flash, so this build needs its bbf.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/dialogs/dialog_text_input.cpp |   2 +-
+ src/gui/res/MINI_used_imgs.txt        |   1 +
+ src/gui/res/png/enter_24x18.png       | Bin 0 -> 251 bytes
+ 3 files changed, 2 insertions(+), 1 deletion(-)
+ create mode 100644 src/gui/res/png/enter_24x18.png
+
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index 23d644d..0db91db 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -91,7 +91,7 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+         { SpecialButton::clear, &img::clear_24x18 },
+         { SpecialButton::backspace, &img::backspace_24x18 },
+         { SpecialButton::space, &img::space_24x18 },
+-        { SpecialButton::enter, "Ent" },
++        { SpecialButton::enter, &img::enter_24x18 },
+ #else
+     { SpecialButton::ok, &img::ok_44x33 },
+         { SpecialButton::cancel, &img::cancel_44x33 },
+diff --git a/src/gui/res/MINI_used_imgs.txt b/src/gui/res/MINI_used_imgs.txt
+index 18eb605..0febf9e 100644
+--- a/src/gui/res/MINI_used_imgs.txt
++++ b/src/gui/res/MINI_used_imgs.txt
+@@ -56,6 +56,7 @@ dash_18x18.png
+ disconnect_64x64_disabled.png
+ disconnect_64x64_focused.png
+ disconnect_64x64.png
++enter_24x18.png
+ error_16x16.png
+ exposure_times_48x48.png
+ fan_16x16.png
+diff --git a/src/gui/res/png/enter_24x18.png b/src/gui/res/png/enter_24x18.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..69e70667a21bece3a8f31b456882a3f86ac8e059
+GIT binary patch
+literal 251
+zcmV<X00jSuP)<h;3K|Lk000e1NJLTq000;O000sQ1^@s6LF^u$0002ONkl<Zc-pm;
+zJqyAx5Qd*v2N5MYxcNt%{nf4x#Z9Pg`VSlwbS%6Mrcg>-lO}!PhFmW9<SrjZ5@Tw@
+z$Vv@30%str942v#-oOG_123NnERZ*M)uS?`MHV;!J75WzK{ZKgGb`z&pKg-29dS*2
+zx;3lHmom8*ASQV$pm~dO*Yj9)-lBPe<aglHb;uh@g)6gg<B%3*lBRWETTm>7e}JTr
+zzR5b|;>r&O^u6Q<um`TdZ0Jk&`Rp>6yc`P<r7vT7EZ;Xbkm~>d002ovPDHLkV1kQ|
+BV`u;X
+
+literal 0
+HcmV?d00001
+
+-- 
+2.56.1.windows.1
+

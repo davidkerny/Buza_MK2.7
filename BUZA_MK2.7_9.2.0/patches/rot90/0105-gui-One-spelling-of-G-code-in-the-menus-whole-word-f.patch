@@ -1,0 +1,94 @@
+From 7a469e6411e14d8791246a0df2efb8a91dfd099f Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 03:32:36 +0100
+Subject: [PATCH] gui: One spelling of G-code in the menus, whole word
+ frequency
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/hw_check.cpp        | 4 ++--
+ src/gui/MItem_hardware.hpp     | 2 +-
+ src/gui/MItem_input_shaper.cpp | 4 ++--
+ src/gui/MItem_tools.hpp        | 2 +-
+ src/gui/buza_text_case.cpp     | 2 +-
+ 5 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/src/common/hw_check.cpp b/src/common/hw_check.cpp
+index e8d66ba..153a25f 100644
+--- a/src/common/hw_check.cpp
++++ b/src/common/hw_check.cpp
+@@ -5,8 +5,8 @@ constinit const EnumArray<HWCheckType, const char *, hw_check_type_count> hw_che
+         { HWCheckType::model, N_("Printer Model") },
+         { HWCheckType::firmware, N_("Firmware Version") },
+ #if HAS_GCODE_COMPATIBILITY()
+-        { HWCheckType::gcode_compatibility, N_("G-Code Compatibility") },
++        { HWCheckType::gcode_compatibility, N_("G-code Compatibility") },
+ #endif
+-        { HWCheckType::gcode_level, N_("G-Code Level") },
++        { HWCheckType::gcode_level, N_("G-code Level") },
+         { HWCheckType::input_shaper, N_("Input Shaper") },
+ };
+diff --git a/src/gui/MItem_hardware.hpp b/src/gui/MItem_hardware.hpp
+index 9ee43ae..0c7e63d 100644
+--- a/src/gui/MItem_hardware.hpp
++++ b/src/gui/MItem_hardware.hpp
+@@ -32,7 +32,7 @@ private:
+ };
+ 
+ inline constexpr auto mi_gcode_checks_item_f(int i) { return static_cast<HWCheckType>(i); }
+-using MI_GCODE_CHECKS = MenuItemVirtualSubmenu<N_("G-Code Checks"), MI_HARDWARE_CHECK, hw_check_type_count, mi_gcode_checks_item_f>;
++using MI_GCODE_CHECKS = MenuItemVirtualSubmenu<N_("G-code Checks"), MI_HARDWARE_CHECK, hw_check_type_count, mi_gcode_checks_item_f>;
+ 
+ #if HAS_SIDE_FSENSOR_REMAP()
+ class MI_SIDE_FSENSOR_REMAP : public WI_ICON_SWITCH_OFF_ON_t {
+diff --git a/src/gui/MItem_input_shaper.cpp b/src/gui/MItem_input_shaper.cpp
+index c2874bb..1630ac2 100644
+--- a/src/gui/MItem_input_shaper.cpp
++++ b/src/gui/MItem_input_shaper.cpp
+@@ -13,7 +13,7 @@ static constexpr std::array<const char *, 2> is_type_names {
+ };
+ 
+ static constexpr const char *x_axis_frequency =
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+     N_("X-axis Frequency")
+ #elif HAS_MINI_DISPLAY()
+     N_("X-axis Freq.")
+@@ -21,7 +21,7 @@ static constexpr const char *x_axis_frequency =
+     ;
+ 
+ static constexpr const char *y_axis_frequency =
+-#if HAS_LARGE_DISPLAY()
++#if HAS_LARGE_DISPLAY() || BUZA_ROT90
+     N_("Y-axis Frequency")
+ #elif HAS_MINI_DISPLAY()
+     N_("Y-axis Freq.")
+diff --git a/src/gui/MItem_tools.hpp b/src/gui/MItem_tools.hpp
+index e4c778b..f00de19 100644
+--- a/src/gui/MItem_tools.hpp
++++ b/src/gui/MItem_tools.hpp
+@@ -532,7 +532,7 @@ protected:
+ #endif
+ 
+ class MI_GCODE_VERIFY : public WI_ICON_SWITCH_OFF_ON_t {
+-    constexpr static const char *const label = N_("Verify GCode");
++    constexpr static const char *const label = N_("Verify G-code");
+ 
+ public:
+     MI_GCODE_VERIFY();
+diff --git a/src/gui/buza_text_case.cpp b/src/gui/buza_text_case.cpp
+index 8197d9b..0b787f6 100644
+--- a/src/gui/buza_text_case.cpp
++++ b/src/gui/buza_text_case.cpp
+@@ -11,7 +11,7 @@ namespace {
+ /// Words kept as they are (acronyms) or written in a fixed way (brands).
+ constexpr const char *keep_words[] = {
+     "MMU", "USB", "PID", "XYZ", "IS", "FW", "HW", "ID", "LAN", "SSID", "DNS", "NFC", "ESP", "BUZA", "OK", "FS",
+-    "Wi-Fi", "Prusa", "PrusaLink", "Connect", "OpenPrintTag"
++    "Wi-Fi", "Prusa", "PrusaLink", "Connect", "OpenPrintTag", "G-code"
+ };
+ 
+ constexpr bool is_upper(char c) { return c >= 'A' && c <= 'Z'; }
+-- 
+2.56.1.windows.1
+

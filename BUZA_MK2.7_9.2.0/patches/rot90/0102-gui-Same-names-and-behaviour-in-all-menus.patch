@@ -1,0 +1,701 @@
+From 0b81e90f17e56aea268f72a230b87b6ff14f4e61 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 03:10:13 +0100
+Subject: [PATCH] gui: Same names and behaviour in all menus
+
+Experimental settings ask only after a change. Every reset asks and has the
+focus on No. The selected steel sheet has a mark, the history of messages is
+in Info, a finished print shows 100 %. The risky rows of Hardware are last.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/marlin_server.cpp                  |  3 +++
+ src/gui/MItem_crash.hpp                       |  4 +--
+ src/gui/MItem_experimental_tools.cpp          | 13 +++-------
+ src/gui/MItem_input_shaper.cpp                |  2 +-
+ src/gui/MItem_menus.hpp                       |  2 +-
+ src/gui/MItem_steel_sheets.cpp                |  2 +-
+ src/gui/MItem_tools.cpp                       | 25 ++++++++-----------
+ src/gui/MItem_tools.hpp                       |  4 +--
+ src/gui/ScreenPrintingModel.hpp               |  7 ++++++
+ src/gui/dialogs/DialogConnectReg.cpp          |  2 +-
+ .../filament/screen_filament_management.cpp   |  2 +-
+ .../screen_filament_management_list.cpp       |  2 +-
+ .../filament/screen_filaments_reorder.cpp     |  2 +-
+ .../filament/screen_filaments_visibility.cpp  |  2 +-
+ src/gui/screen/screen_m600.hpp                |  2 +-
+ src/gui/screen/screen_preheat.cpp             |  2 +-
+ src/gui/screen_menu_bed_level_correction.cpp  |  4 +++
+ src/gui/screen_menu_connect.cpp               |  4 +--
+ src/gui/screen_menu_experimental_settings.cpp | 25 ++++++++++++++++---
+ src/gui/screen_menu_experimental_settings.hpp |  9 +++++++
+ src/gui/screen_menu_hardware.hpp              |  9 ++++---
+ src/gui/screen_menu_info.hpp                  |  1 +
+ src/gui/screen_menu_move.cpp                  |  2 +-
+ src/gui/screen_menu_settings.cpp              | 11 +-------
+ src/gui/screen_menu_settings.hpp              |  3 ---
+ src/gui/screen_menu_steel_sheets.cpp          |  7 ++++--
+ src/gui/screen_menu_tune.hpp                  |  2 ++
+ src/gui/screen_menu_user_interface.hpp        | 10 ++++----
+ src/gui/screen_messages.cpp                   |  9 +++++++
+ src/gui/screen_printing.cpp                   |  8 +-----
+ src/gui/screen_printing_serial.cpp            |  6 -----
+ 31 files changed, 106 insertions(+), 80 deletions(-)
+
+diff --git a/src/common/marlin_server.cpp b/src/common/marlin_server.cpp
+index 1a2e3a9..c2641e4 100644
+--- a/src/common/marlin_server.cpp
++++ b/src/common/marlin_server.cpp
+@@ -3738,6 +3738,9 @@ static void _server_update_vars() {
+ 
+     marlin_vars().print_duration = print_job_timer.duration();
+     marlin_vars().sd_percent_done = [&]() -> uint8_t {
++        if (server.print_state == State::Finished) {
++            return 100; // also a G-code without M73
++        }
+         if (progress_data.percent_done.mIsActual(marlin_vars().print_duration)) {
+             return static_cast<uint8_t>(progress_data.percent_done.mGetValue());
+         } else if (prefetch_metrics.stream_size_estimate > 0) {
+diff --git a/src/gui/MItem_crash.hpp b/src/gui/MItem_crash.hpp
+index 741ccfa..f9ffc14 100644
+--- a/src/gui/MItem_crash.hpp
++++ b/src/gui/MItem_crash.hpp
+@@ -77,14 +77,14 @@ public:
+ };
+ 
+ class MI_CRASHES_X_LAST : public WI_INFO_t {
+-    constexpr static const char *const label = N_("Last Print Crashes on X Axis");
++    constexpr static const char *const label = N_("Last Print Crashes X");
+ 
+ public:
+     MI_CRASHES_X_LAST();
+ };
+ 
+ class MI_CRASHES_Y_LAST : public WI_INFO_t {
+-    constexpr static const char *const label = N_("Last Print Crashes on Y Axis");
++    constexpr static const char *const label = N_("Last Print Crashes Y");
+ 
+ public:
+     MI_CRASHES_Y_LAST();
+diff --git a/src/gui/MItem_experimental_tools.cpp b/src/gui/MItem_experimental_tools.cpp
+index 3d15f68..66312db 100644
+--- a/src/gui/MItem_experimental_tools.cpp
++++ b/src/gui/MItem_experimental_tools.cpp
+@@ -48,26 +48,21 @@ void MI_BUZA_RESET_STALLGUARD::click([[maybe_unused]] IWindowMenu &window_menu)
+ #ifdef BUZA_XY_AXIS_LEN
+ /*****************************************************************************/
+ // MI_X_AXIS_LEN, MI_Y_AXIS_LEN, MI_RESET_XY_AXIS_LEN (BUZA)
+-static constexpr NumericInputConfig x_axis_len_spin_config {
+-    .min_value = BUZA_XY_LEN_MIN,
+-    .max_value = BUZA_XY_LEN_MAX,
+-    .unit = Unit::millimeter,
+-};
+-static constexpr NumericInputConfig y_axis_len_spin_config {
++static constexpr NumericInputConfig xy_axis_len_spin_config {
+     .min_value = BUZA_XY_LEN_MIN,
+     .max_value = BUZA_XY_LEN_MAX,
+     .unit = Unit::millimeter,
+ };
+ 
+ MI_X_AXIS_LEN::MI_X_AXIS_LEN()
+-    : WiSpin(std::lround(get_x_max_pos_mm()), x_axis_len_spin_config, _("X-axis length")) {}
++    : WiSpin(std::lround(get_x_max_pos_mm()), xy_axis_len_spin_config, _("X-axis length")) {}
+ 
+ void MI_X_AXIS_LEN::Store() {
+     set_x_max_pos_mm(value());
+ }
+ 
+ MI_Y_AXIS_LEN::MI_Y_AXIS_LEN()
+-    : WiSpin(std::lround(get_y_max_pos_mm()), y_axis_len_spin_config, _("Y-axis length")) {}
++    : WiSpin(std::lround(get_y_max_pos_mm()), xy_axis_len_spin_config, _("Y-axis length")) {}
+ 
+ void MI_Y_AXIS_LEN::Store() {
+     set_y_max_pos_mm(value());
+@@ -307,7 +302,7 @@ void MI_RESET_CURRENTS::click([[maybe_unused]] IWindowMenu &window_menu) {
+ /*****************************************************************************/
+ // MI_SAVE_AND_RETURN
+ MI_SAVE_AND_RETURN::MI_SAVE_AND_RETURN()
+-    : IWindowMenuItem(_("Save and return"), &img::folder_up_16x16, is_enabled_t::yes, is_hidden_t::no) {
++    : IWindowMenuItem(_("Back"), &img::folder_up_16x16, is_enabled_t::yes, is_hidden_t::no) {
+     has_return_behavior_ = true;
+ }
+ 
+diff --git a/src/gui/MItem_input_shaper.cpp b/src/gui/MItem_input_shaper.cpp
+index dda4f27..c2874bb 100644
+--- a/src/gui/MItem_input_shaper.cpp
++++ b/src/gui/MItem_input_shaper.cpp
+@@ -123,7 +123,7 @@ MI_IS_RESTORE_DEFAULTS::MI_IS_RESTORE_DEFAULTS()
+     } {}
+ 
+ void MI_IS_RESTORE_DEFAULTS::click([[maybe_unused]] IWindowMenu &window_menu) {
+-    if (MsgBoxQuestion(_("Do you really want to restore default input shaper configuration?"), Responses_YesNo) != Response::Yes) {
++    if (MsgBoxQuestion(_("Do you really want to restore default input shaper configuration?"), Responses_YesNo, 1) != Response::Yes) {
+         return;
+     }
+ 
+diff --git a/src/gui/MItem_menus.hpp b/src/gui/MItem_menus.hpp
+index b77bcab..a024a8a 100644
+--- a/src/gui/MItem_menus.hpp
++++ b/src/gui/MItem_menus.hpp
+@@ -81,7 +81,7 @@ using MI_SENSOR_INFO
+     = MI_SCREEN<N_("Sensor Info"), class ScreenMenuSensorInfo>;
+ 
+ using MI_FAIL_STAT
+-    = MI_SCREEN<N_("Fail Stats"), class ScreenMenuFailStat>;
++    = MI_SCREEN<N_("Failure Statistics"), class ScreenMenuFailStat>;
+ 
+ using MI_TEMPERATURE_AND_FANS
+     = MI_SCREEN<N_("Temperature & Fans"), class ScreenMenuTemperatureAndFans, &img::temperature_16x16>;
+diff --git a/src/gui/MItem_steel_sheets.cpp b/src/gui/MItem_steel_sheets.cpp
+index f58d493..cb345dd 100644
+--- a/src/gui/MItem_steel_sheets.cpp
++++ b/src/gui/MItem_steel_sheets.cpp
+@@ -6,7 +6,7 @@
+ /*****************************************************************************/
+ // MI_CURRENT_PROFILE
+ MI_CURRENT_SHEET_PROFILE::MI_CURRENT_SHEET_PROFILE()
+-    : MenuItemSelectMenu(_("Sheet Profile")) //
++    : MenuItemSelectMenu(_("Steel Sheet")) //
+ {
+     for (size_t i = 0; i < items_.size(); i++) {
+         if (i != SteelSheets::GetActiveSheetIndex() && !SteelSheets::IsSheetCalibrated(i)) {
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index c543906..d10fb7a 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -498,7 +498,7 @@ static constexpr EnumArray<time_tools::TimezoneOffsetMinutes, const char *, time
+ };
+ 
+ MI_TIMEZONE_MIN::MI_TIMEZONE_MIN()
+-    : MenuItemSwitch(_("Time Zone Minute Offset"), timezone_offset_values, std::to_underlying(config_store().timezone_minutes.get())) //
++    : MenuItemSwitch(_("Time Zone Minutes"), timezone_offset_values, std::to_underlying(config_store().timezone_minutes.get())) //
+ {
+     set_translate_items(false);
+ }
+@@ -614,18 +614,12 @@ MI_INFO_FILAMENT_SENSOR::MI_INFO_FILAMENT_SENSOR(const string_view_utf8 &label,
+ 
+ void MI_INFO_FILAMENT_SENSOR::print_val(const std::span<char> &buffer) const {
+     static constexpr EnumArray<FilamentSensorState, const char *, 6> texts {
+-        { FilamentSensorState::NotInitialized, "ninit / %ld" },
+-        { FilamentSensorState::NotCalibrated, "ncal / %ld" }, // not calibrated would be too long
+-#if BUZA_ROT90
+-        // BUZA_ROT90: no %7 padding - the padded value was cut off in the 11-char value column
+-        { FilamentSensorState::HasFilament, "INS / %ld" },
+-        { FilamentSensorState::NoFilament, "NINS / %ld" },
+-#else
+-        { FilamentSensorState::HasFilament, " INS / %7ld" },
+-        { FilamentSensorState::NoFilament, "NINS / %7ld" },
+-#endif
+-        { FilamentSensorState::NotConnected, "ncon / %ld" },
+-        { FilamentSensorState::Disabled, "nena / %ld" },
++        { FilamentSensorState::NotInitialized, "wait / %ld" },
++        { FilamentSensorState::NotCalibrated, "uncal / %ld" }, // not calibrated would be too long
++        { FilamentSensorState::HasFilament, "in / %ld" },
++        { FilamentSensorState::NoFilament, "out / %ld" },
++        { FilamentSensorState::NotConnected, "none / %ld" },
++        { FilamentSensorState::Disabled, "off / %ld" },
+     };
+ 
+     StringBuilder sb(buffer);
+@@ -794,6 +788,9 @@ MI_FOOTER_RESET::MI_FOOTER_RESET()
+ }
+ 
+ void MI_FOOTER_RESET::click([[maybe_unused]] IWindowMenu &window_menu) {
++    if (MsgBoxQuestion(_("Reset the footer?"), Responses_YesNo, 1) != Response::Yes) {
++        return;
++    }
+     // simple reset of footer eeprom would be better
+     // but footer does not have reload method
+     FooterItemHeater::ResetDrawMode();
+@@ -815,7 +812,7 @@ static constexpr const char *heatup_bed_values[] = {
+ };
+ 
+ MI_FILAMENT_CHANGE_PREHEAT_ALL::MI_FILAMENT_CHANGE_PREHEAT_ALL()
+-    : MenuItemSwitch(_("For Filament Change, Preheat"), heatup_bed_values, config_store().filament_change_preheat_all.get()) {
++    : MenuItemSwitch(_("Preheat for Change"), heatup_bed_values, config_store().filament_change_preheat_all.get()) {
+ }
+ void MI_FILAMENT_CHANGE_PREHEAT_ALL::OnChange(size_t old_index) {
+     config_store().filament_change_preheat_all.set(!old_index);
+diff --git a/src/gui/MItem_tools.hpp b/src/gui/MItem_tools.hpp
+index fcb4004..e4c778b 100644
+--- a/src/gui/MItem_tools.hpp
++++ b/src/gui/MItem_tools.hpp
+@@ -272,7 +272,7 @@ public:
+ };
+ 
+ class MI_TIMEZONE : public WiSpin {
+-    constexpr static const char *const label = N_("Time Zone Hour Offset");
++    constexpr static const char *const label = N_("Time Zone Hours");
+ 
+ public:
+     MI_TIMEZONE();
+@@ -540,7 +540,7 @@ public:
+ };
+ 
+ class MI_LOAD_SETTINGS : public IWindowMenuItem {
+-    constexpr static const char *const label = N_("Load Settings From File");
++    constexpr static const char *const label = N_("Load Settings From USB");
+ 
+ public:
+     MI_LOAD_SETTINGS();
+diff --git a/src/gui/ScreenPrintingModel.hpp b/src/gui/ScreenPrintingModel.hpp
+index 51c0099..f5193b9 100644
+--- a/src/gui/ScreenPrintingModel.hpp
++++ b/src/gui/ScreenPrintingModel.hpp
+@@ -3,6 +3,7 @@
+  */
+ #pragma once
+ 
++#include <i18n.h>
+ #include "IScreenPrinting.hpp"
+ #include "gui.hpp"
+ #include "window_header.hpp"
+@@ -12,6 +13,12 @@
+     #include "buza_text_button.hpp"
+ #endif
+ 
++#if BUZA_ROT90
++inline constexpr const char *txt_stop_question = N_("Stop the print?");
++#else
++inline constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
++#endif
++
+ class ScreenPrintingModel : public IScreenPrinting {
+ protected:
+     enum class BtnSocket {
+diff --git a/src/gui/dialogs/DialogConnectReg.cpp b/src/gui/dialogs/DialogConnectReg.cpp
+index 3a40c0d..cb1d4b1 100644
+--- a/src/gui/dialogs/DialogConnectReg.cpp
++++ b/src/gui/dialogs/DialogConnectReg.cpp
+@@ -73,7 +73,7 @@ void DialogConnectRegister::windowEvent(window_t *sender, GUI_event_t event, voi
+         switch (get<0>(last_seen_status)) {
+         case ConnectionStatus::RegistrationRequesting:
+         case ConnectionStatus::RegistrationCode:
+-            close = MsgBoxWarning(_("Prusa Connect setup is not finished. Do you want to exit and abort the process?"), Responses_YesNo)
++            close = MsgBoxWarning(_("Prusa Connect setup is not finished. Do you want to exit and abort the process?"), Responses_YesNo, 1)
+                 == Response::Yes;
+             break;
+         default:
+diff --git a/src/gui/screen/filament/screen_filament_management.cpp b/src/gui/screen/filament/screen_filament_management.cpp
+index a8a2bc8..ae0949c 100644
+--- a/src/gui/screen/filament/screen_filament_management.cpp
++++ b/src/gui/screen/filament/screen_filament_management.cpp
+@@ -1,5 +1,5 @@
+ #include "screen_filament_management.hpp"
+ 
+ ScreenFilamentManagement::ScreenFilamentManagement()
+-    : ScreenMenu(_("FILAMENT MANAGEMENT")) {
++    : ScreenMenu(_("MANAGE FILAMENTS")) {
+ }
+diff --git a/src/gui/screen/filament/screen_filament_management_list.cpp b/src/gui/screen/filament/screen_filament_management_list.cpp
+index e0221a5..f86a6b3 100644
+--- a/src/gui/screen/filament/screen_filament_management_list.cpp
++++ b/src/gui/screen/filament/screen_filament_management_list.cpp
+@@ -68,5 +68,5 @@ void WindowMenuFilamentManagementList::setup_item(ItemVariant &variant, int inde
+ 
+ // * ScreenFilamentManagementList
+ ScreenFilamentManagementList::ScreenFilamentManagementList()
+-    : ScreenMenuBase(nullptr, _("FILAMENT MANAGEMENT"), EFooter::Off) {
++    : ScreenMenuBase(nullptr, _("EDIT FILAMENTS"), EFooter::Off) {
+ }
+diff --git a/src/gui/screen/filament/screen_filaments_reorder.cpp b/src/gui/screen/filament/screen_filaments_reorder.cpp
+index f5be51d..2512622 100644
+--- a/src/gui/screen/filament/screen_filaments_reorder.cpp
++++ b/src/gui/screen/filament/screen_filaments_reorder.cpp
+@@ -152,7 +152,7 @@ void WindowMenuFilamentsReorder::setup_item(ItemVariant &variant, int index) {
+ 
+     case Item::reset_to_defaults: {
+         const auto callback = [this] {
+-            if (MsgBoxQuestion(_("Do you really want to restore default filament ordering?"), Responses_YesNo) != Response::Yes) {
++            if (MsgBoxQuestion(_("Do you really want to restore default filament ordering?"), Responses_YesNo, 1) != Response::Yes) {
+                 return;
+             }
+ 
+diff --git a/src/gui/screen/filament/screen_filaments_visibility.cpp b/src/gui/screen/filament/screen_filaments_visibility.cpp
+index 9b96ea5..d6574fe 100644
+--- a/src/gui/screen/filament/screen_filaments_visibility.cpp
++++ b/src/gui/screen/filament/screen_filaments_visibility.cpp
+@@ -44,5 +44,5 @@ void WindowMenuFilamentsVisibility::setup_item(ItemVariant &variant, int index)
+ 
+ // * ScreenFilamentsVisibility
+ ScreenFilamentsVisibility::ScreenFilamentsVisibility()
+-    : ScreenMenuBase(nullptr, _("FILAMENTS VISIBILITY"), EFooter::Off) {
++    : ScreenMenuBase(nullptr, _("ENABLE FILAMENTS"), EFooter::Off) {
+ }
+diff --git a/src/gui/screen/screen_m600.hpp b/src/gui/screen/screen_m600.hpp
+index 02390f6..3c3c712 100644
+--- a/src/gui/screen/screen_m600.hpp
++++ b/src/gui/screen/screen_m600.hpp
+@@ -2,7 +2,7 @@
+ #include <i_window_menu_item.hpp>
+ 
+ class MI_M600 : public IWindowMenuItem {
+-    inline static constexpr const char *const label = N_("Filament Change");
++    inline static constexpr const char *const label = N_("Change Filament");
+ 
+ public:
+     MI_M600();
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index e91917c..c1ed990 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -377,7 +377,7 @@ void WindowMenuPreheat::setup_item(ItemVariant &variant, int index) {
+         const auto callback = [] {
+             marlin_client::FSM_response(PhasesPreheat::user_temp_selection, Response::Cooldown);
+         };
+-        variant.emplace<WindowMenuCallbackItem>(_(get_response_text(Response::Cooldown)), callback);
++        variant.emplace<WindowMenuCallbackItem>(_("Cooldown"), callback);
+         break;
+     }
+ 
+diff --git a/src/gui/screen_menu_bed_level_correction.cpp b/src/gui/screen_menu_bed_level_correction.cpp
+index 3dc2b36..2fac90a 100644
+--- a/src/gui/screen_menu_bed_level_correction.cpp
++++ b/src/gui/screen_menu_bed_level_correction.cpp
+@@ -1,4 +1,5 @@
+ #include <screen_menu_bed_level_correction.hpp>
++#include <window_msgbox.hpp>
+ #include <WindowMenuSpin.hpp>
+ #include <ScreenHandler.hpp>
+ 
+@@ -25,6 +26,9 @@ MI_RESET::MI_RESET()
+     : IWindowMenuItem(_(label), nullptr, is_enabled_t::yes, is_hidden_t::no) {}
+ 
+ void MI_RESET::click(IWindowMenu & /*window_menu*/) {
++    if (MsgBoxQuestion(_("Set all corrections to 0?"), Responses_YesNo, 1) != Response::Yes) {
++        return;
++    }
+     Screens::Access()->WindowEvent(GUI_event_t::CHILD_CLICK, (void *)this);
+ }
+ 
+diff --git a/src/gui/screen_menu_connect.cpp b/src/gui/screen_menu_connect.cpp
+index 745ffa3..23a48b2 100644
+--- a/src/gui/screen_menu_connect.cpp
++++ b/src/gui/screen_menu_connect.cpp
+@@ -110,7 +110,7 @@ void MI_CONNECT_HOST::Loop() {
+ 
+ MI_CONNECT_LOAD_SETTINGS::MI_CONNECT_LOAD_SETTINGS()
+     : IWindowMenuItem {
+-        _("Load Settings"),
++        _("Load Settings From USB"),
+         nullptr,
+         is_enabled_t::yes,
+         is_hidden_t::no,
+@@ -140,7 +140,7 @@ MI_CONNECT_REGISTER::MI_CONNECT_REGISTER()
+ 
+ void MI_CONNECT_REGISTER::click([[maybe_unused]] IWindowMenu &window_menu) {
+     const bool already_registered = strlen(config_store().connect_token.get().data()) > 0;
+-    if (!already_registered || MsgBoxQuestion(_("Previous registration to Connect will be forgotten. Proceed?"), Responses_YesNo) == Response::Yes) {
++    if (!already_registered || MsgBoxQuestion(_("Previous registration to Connect will be forgotten. Proceed?"), Responses_YesNo, 1) == Response::Yes) {
+         DialogConnectRegister::Show();
+     }
+ }
+diff --git a/src/gui/screen_menu_experimental_settings.cpp b/src/gui/screen_menu_experimental_settings.cpp
+index 2789591..df5b3df 100644
+--- a/src/gui/screen_menu_experimental_settings.cpp
++++ b/src/gui/screen_menu_experimental_settings.cpp
+@@ -7,8 +7,27 @@
+ #include <common/sys.hpp>
+ #include <config_store/store_instance.hpp>
+ 
++ScreenMenuExperimentalSettings::Values ScreenMenuExperimentalSettings::values() const {
++    const auto value_of = []<typename Item>(const Item &item) -> float {
++        if constexpr (std::is_same_v<Item, MI_SERIAL_PRINTING_SCREEN_ENABLE>) {
++            return 0; // saves itself
++        } else if constexpr (requires { item.current_item(); }) {
++            return item.current_item();
++        } else if constexpr (requires { item.value(); }) {
++            return item.value();
++        } else {
++            return 0;
++        }
++    };
++    return std::apply([&](const auto &...items) { return Values { value_of(items)... }; }, container.menu_items);
++}
++
+ void ScreenMenuExperimentalSettings::clicked_return() {
+-    switch (MsgBoxQuestion(_(save_and_reboot), Responses_YesNoCancel)) {
++    if (values() == stored_values) {
++        close_screen();
++        return;
++    }
++    switch (MsgBoxQuestion(_(save_and_reboot), { Response::Back, Response::No, Response::Yes }, 2)) {
+     case Response::Yes:
+ #if PRINTER_IS_PRUSA_MINI()
+         Item<MI_BUZA_FSENSOR_TYPE>().Store();
+@@ -49,8 +68,8 @@ void ScreenMenuExperimentalSettings::clicked_return() {
+     case Response::No:
+         close_screen();
+         return;
+-    default:
+-        return; // do nothing
++    default: // Back to the menu
++        return;
+     }
+ }
+ 
+diff --git a/src/gui/screen_menu_experimental_settings.hpp b/src/gui/screen_menu_experimental_settings.hpp
+index 1569f5d..3198165 100644
+--- a/src/gui/screen_menu_experimental_settings.hpp
++++ b/src/gui/screen_menu_experimental_settings.hpp
+@@ -1,6 +1,8 @@
+ /// @file
+ #pragma once
+ 
++#include <array>
++
+ #include <option/has_extra_experimental_settings.h>
+ 
+ #include <screen_menu.hpp>
+@@ -70,6 +72,13 @@ class ScreenMenuExperimentalSettings : public ScreenMenuExperimentalSettings__ {
+     static constexpr const char *const save_and_reboot = N_("Do you want to save changes and reboot the printer?");
+     constexpr static const char *label = "EXPERIMENTAL SETTINGS";
+ 
++    using Values = std::array<float, item_count>;
++
++    /// What is set in the menu now, to know whether there is anything to save
++    Values values() const;
++
++    const Values stored_values = values();
++
+     void clicked_return();
+ 
+ #if PRINTER_IS_PRUSA_MINI()
+diff --git a/src/gui/screen_menu_hardware.hpp b/src/gui/screen_menu_hardware.hpp
+index ed2c66b..4f1cf32 100644
+--- a/src/gui/screen_menu_hardware.hpp
++++ b/src/gui/screen_menu_hardware.hpp
+@@ -41,10 +41,6 @@ using ScreenMenuHardwareBase = BasicScreenMenu<
+ #if HAS_SIDE_FSENSOR_REMAP()
+     MI_SIDE_FSENSOR_REMAP,
+ #endif
+-#if PRINTER_IS_PRUSA_MINI()
+-    MI_BUZA_EXPERIMENTAL_SETTINGS, // BUZA
+-    MI_BUZA_IGNORE_CALIBRATION, // BUZA
+-#endif
+ 
+ // ================================
+ // Motion related
+@@ -82,6 +78,11 @@ using ScreenMenuHardwareBase = BasicScreenMenu<
+ #endif
+ #if HAS_NOZZLE_CLEANER_LITE()
+     MI_NOZZLE_CLEANER_LITE,
++#endif
++#if PRINTER_IS_PRUSA_MINI()
++    // The risky ones last
++    MI_BUZA_IGNORE_CALIBRATION,
++    MI_BUZA_EXPERIMENTAL_SETTINGS,
+ #endif
+     MI_ALWAYS_HIDDEN>;
+ 
+diff --git a/src/gui/screen_menu_info.hpp b/src/gui/screen_menu_info.hpp
+index 9964530..0c7d8c3 100644
+--- a/src/gui/screen_menu_info.hpp
++++ b/src/gui/screen_menu_info.hpp
+@@ -10,6 +10,7 @@ using ScreenMenuInfo__ = BasicScreenMenu<
+     MI_NETWORK_STATUS,
+     MI_SENSOR_INFO,
+     MI_VERSION_INFO,
++    MI_MESSAGES,
+     MI_HELP_FW_UPDATE>;
+ 
+ class ScreenMenuInfo final : public ScreenMenuInfo__ {
+diff --git a/src/gui/screen_menu_move.cpp b/src/gui/screen_menu_move.cpp
+index 832dfd1..a74256b 100644
+--- a/src/gui/screen_menu_move.cpp
++++ b/src/gui/screen_menu_move.cpp
+@@ -171,7 +171,7 @@ void ScreenMenuMove::loop() {
+     Item<DUMMY_AXIS_E>().set_state(state);
+ 
+     // Update whether MI_COOLDOWN is enabled
+-    Item<screen_menu_move::MI_COOLDOWN>().set_enabled(is_temp_set
++    Item<screen_menu_move::MI_COOLDOWN>().set_enabled(is_temp_set || marlin_vars().target_bed > 0
+ #if HAS_TOOLCHANGER()
+         || prusa_toolchanger.is_toolchanger_enabled() // MI_COOLDOWN is always visible on multitool
+ #endif
+diff --git a/src/gui/screen_menu_settings.cpp b/src/gui/screen_menu_settings.cpp
+index 55731f7..9851a94 100644
+--- a/src/gui/screen_menu_settings.cpp
++++ b/src/gui/screen_menu_settings.cpp
+@@ -1,21 +1,12 @@
+ /// @file
+ #include "screen_menu_settings.hpp"
+ 
+-#include "screen_menu_experimental_settings.hpp"
+-#include "ScreenHandler.hpp"
+-#include "knob_event.hpp"
+ #include "img_resources.hpp"
+ 
+ ScreenMenuSettings::ScreenMenuSettings()
+     : ScreenMenuSettingsBase {
+         _("SETTINGS"),
+         &img::settings_16x16,
+-    }
+-    , old_action(gui::knob::GetLongPressScreenAction()) { // backup hold action
+-    gui::knob::RegisterLongPressScreenAction([]() { Screens::Access()->Open(ScreenFactory::Screen<ScreenMenuExperimentalSettings>); }); // new hold action
++    } {
+     EnableLongHoldScreenAction();
+ }
+-
+-ScreenMenuSettings::~ScreenMenuSettings() {
+-    gui::knob::RegisterLongPressScreenAction(old_action); // restore hold action
+-}
+diff --git a/src/gui/screen_menu_settings.hpp b/src/gui/screen_menu_settings.hpp
+index 251bce9..ac73079 100644
+--- a/src/gui/screen_menu_settings.hpp
++++ b/src/gui/screen_menu_settings.hpp
+@@ -70,9 +70,6 @@ using ScreenMenuSettingsBase = BasicScreenMenu<
+     MI_SYSTEM>;
+ 
+ class ScreenMenuSettings final : public ScreenMenuSettingsBase {
+-    gui::knob::screen_action_cb old_action;
+-
+ public:
+     ScreenMenuSettings();
+-    ~ScreenMenuSettings();
+ };
+diff --git a/src/gui/screen_menu_steel_sheets.cpp b/src/gui/screen_menu_steel_sheets.cpp
+index 94e4116..e89aaae 100644
+--- a/src/gui/screen_menu_steel_sheets.cpp
++++ b/src/gui/screen_menu_steel_sheets.cpp
+@@ -1,4 +1,6 @@
+ #include "screen_menu_steel_sheets.hpp"
++#include <img_resources.hpp>
++#include <window_msgbox.hpp>
+ #include <type_traits>
+ #include <logging/log.hpp>
+ #include <guiconfig/GuiDefaults.hpp>
+@@ -95,7 +97,7 @@ void SheetProfileMenuScreen::windowEvent(window_t *sender, GUI_event_t ev, void
+     switch (action) {
+ 
+     case profile_action::Reset:
+-        if (SteelSheets::ResetSheet(value)) {
++        if (MsgBoxQuestion(_("Reset the sheet?\nIt will need a new first layer calibration."), Responses_YesNo, 1) == Response::Yes && SteelSheets::ResetSheet(value)) {
+             Item<MI_SHEET_RESET>().set_enabled(false);
+             Item<MI_SHEET_SELECT>().set_enabled(false);
+             Item<MI_SHEET_OFFSET>().Reset();
+@@ -104,6 +106,7 @@ void SheetProfileMenuScreen::windowEvent(window_t *sender, GUI_event_t ev, void
+ 
+     case profile_action::Select:
+         SteelSheets::SelectSheet(value);
++        close_screen(); // the list marks the selected sheet
+         break;
+ 
+     case profile_action::Calibrate: {
+@@ -130,7 +133,7 @@ void SheetProfileMenuScreen::windowEvent(window_t *sender, GUI_event_t ev, void
+ }
+ 
+ MI_SHEET_PROFILE::MI_SHEET_PROFILE(uint8_t sheet_index)
+-    : IWindowMenuItem({}, Rect16::W_t(16), nullptr, is_enabled_t::yes, is_hidden_t::no)
++    : IWindowMenuItem({}, Rect16::W_t(16), sheet_index == SteelSheets::GetActiveSheetIndex() ? &img::ok_16x16 : nullptr, is_enabled_t::yes, is_hidden_t::no)
+     , sheet_index(sheet_index) {
+ 
+     SteelSheets::SheetName(sheet_index, label_str);
+diff --git a/src/gui/screen_menu_tune.hpp b/src/gui/screen_menu_tune.hpp
+index d4b507f..d077801 100644
+--- a/src/gui/screen_menu_tune.hpp
++++ b/src/gui/screen_menu_tune.hpp
+@@ -59,7 +59,9 @@ using ScreenMenuTune__ = ScreenMenu<EFooter::On, MI_RETURN,
+     MI_NOZZLE_TARGET_TEMP,
+     MI_HEATBED,
+     MI_PRINTFAN,
++#if !BUZA_ROT90 // nothing but the three rows above
+     MI_TEMPERATURE_AND_FANS,
++#endif
+ #if HAS_CHAMBER_FILTRATION_API()
+     MI_CHAMBER_FILTRATION,
+ #endif
+diff --git a/src/gui/screen_menu_user_interface.hpp b/src/gui/screen_menu_user_interface.hpp
+index 13fab2b..93577a9 100644
+--- a/src/gui/screen_menu_user_interface.hpp
++++ b/src/gui/screen_menu_user_interface.hpp
+@@ -20,6 +20,11 @@ using ScreenMenuUserInterface__ = BasicScreenMenu<
+ #endif
+     MI_FOOTER_SETTINGS,
+     MI_SOUND_MODE,
++#if HAS_ST7789_DISPLAY()
++    // We could potentionally have MINI display without buzzer.
++    // So we only allow sound control for ST7789
++    MI_SOUND_VOLUME,
++#endif
+     MI_SORT_FILES,
+     MI_PRINT_PROGRESS_TIME,
+     MI_TIMEOUT,
+@@ -28,11 +33,6 @@ using ScreenMenuUserInterface__ = BasicScreenMenu<
+     MI_TOOL_MAPPING_PRESET,
+ #endif
+     MI_ASK_COLOR_ON_LOAD,
+-#if HAS_ST7789_DISPLAY()
+-    // We could potentionally have MINI display without buzzer.
+-    // So we only allow sound control for ST7789
+-    MI_SOUND_VOLUME,
+-#endif
+ #if HAS_ILI9488_DISPLAY()
+     MI_DISPLAY_BAUDRATE,
+ #endif
+diff --git a/src/gui/screen_messages.cpp b/src/gui/screen_messages.cpp
+index 76809c3..8773e4b 100644
+--- a/src/gui/screen_messages.cpp
++++ b/src/gui/screen_messages.cpp
+@@ -19,6 +19,15 @@ screen_messages_data_t::screen_messages_data_t()
+     header.SetText(_("MESSAGES"));
+     ClrMenuTimeoutClose();
+     ClrOnSerialClose();
++
++    bool is_empty = true;
++    print_status_message().walk_history([&is_empty](const PrintStatusMessageManager::Record &) {
++        is_empty = false;
++        return false;
++    });
++    if (is_empty) {
++        term.Printf("No messages yet.\nClick to go back.\n");
++    }
+ }
+ 
+ void screen_messages_data_t::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 25c4f60..d4a4c1b 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -120,12 +120,6 @@ void screen_printing_data_t::pauseAction() {
+     }
+ }
+ 
+-#if BUZA_ROT90
+-static constexpr const char *txt_stop_question = N_("Stop the print?");
+-#else
+-static constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
+-#endif
+-
+ void screen_printing_data_t::stopAction() {
+     if (buttons[std::to_underlying(BtnSocket::Right)].IsShadowed()) {
+         return;
+@@ -888,7 +882,7 @@ void screen_printing_data_t::set_pause_icon_and_label() {
+         header.SetText(_("Paused"));
+         break;
+     case printing_state_t::ABORTING:
+-        header.SetText(_("Aborting..."));
++        header.SetText(_("Stopping..."));
+         break;
+     case printing_state_t::STOPPED:
+         header.SetText(_("Stopped"));
+diff --git a/src/gui/screen_printing_serial.cpp b/src/gui/screen_printing_serial.cpp
+index ab78e43..9a2e53c 100644
+--- a/src/gui/screen_printing_serial.cpp
++++ b/src/gui/screen_printing_serial.cpp
+@@ -78,12 +78,6 @@ void screen_printing_serial_data_t::pauseAction() {
+     }
+ }
+ 
+-#if BUZA_ROT90
+-static constexpr const char *txt_stop_question = N_("Stop the print?");
+-#else
+-static constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
+-#endif
+-
+ void screen_printing_serial_data_t::stopAction() {
+     if (MsgBoxWarning(_(txt_stop_question), Responses_YesNo, 1)
+         != Response::Yes) {
+-- 
+2.56.1.windows.1
+

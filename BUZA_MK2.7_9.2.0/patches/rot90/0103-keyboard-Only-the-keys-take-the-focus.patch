@@ -1,0 +1,48 @@
+From 4bac2f43579c0c35e08726f99523a7e8783bffe5 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 03:19:10 +0100
+Subject: [PATCH] keyboard: Only the keys take the focus
+
+A turn to the left of the first key put the focus on the text and a click
+there went round between the text and the dialog for ever. A frame does not
+return a click to the child that has just refused it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/dialogs/dialog_text_input.cpp | 2 ++
+ src/guiapi/src/window_frame.cpp       | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index db0533a..919cfa3 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -222,10 +222,12 @@ void DialogTextInput::setup_ui() {
+ #if BUZA_ROT90
+     ui.prompt_line.SetRect(GuiDefaults::DialogLineRect);
+     ui.prompt_line.SetBackColor(COLOR_DARK_GRAY);
++    ui.prompt_line.set_enabled(false);
+     RegisterSubWin(ui.prompt_line);
+ #endif
+ 
+     ui.txt_edited.SetRect(text_rect);
++    ui.txt_edited.set_enabled(false); // only the keys take the focus
+     RegisterSubWin(ui.txt_edited);
+ 
+     // Setup buttons matrix
+diff --git a/src/guiapi/src/window_frame.cpp b/src/guiapi/src/window_frame.cpp
+index d8f632e..b0a3bb9 100644
+--- a/src/guiapi/src/window_frame.cpp
++++ b/src/guiapi/src/window_frame.cpp
+@@ -266,7 +266,7 @@ void window_frame_t::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t
+         break;
+ 
+     case GUI_event_t::CLICK:
+-        if (pWin) {
++        if (pWin && pWin != sender) { // a child that does not want the click sends it back here
+             pWin->WindowEvent(this, GUI_event_t::CLICK, nullptr);
+             // pWin->SetCapture(); //item must do this - only some of them
+         } else {
+-- 
+2.56.1.windows.1
+

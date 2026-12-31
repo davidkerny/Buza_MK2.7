@@ -1,0 +1,347 @@
+From 4d9adc0fc3e6a818610eb55a03c4d15a62be4235 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:26:25 +0100
+Subject: [PATCH] gui: One full screen list and one busy window for everybody
+
+The list of G-code commands becomes buza_pick(), the saving window gets
+its title from outside, so it can say what else takes so long.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/CMakeLists.txt                        |  2 +-
+ ...saving_dialog.hpp => buza_busy_dialog.hpp} | 10 +--
+ src/gui/buza_gcode_commands.cpp               | 68 ++--------------
+ src/gui/buza_pick_list.cpp                    | 77 +++++++++++++++++++
+ src/gui/buza_pick_list.hpp                    | 14 ++++
+ src/gui/screen/initial/screen_crash_dump.cpp  |  4 +-
+ src/gui/screen_gcode_editor.cpp               |  4 +-
+ src/gui/window_filebrowser.cpp                |  4 +-
+ 8 files changed, 108 insertions(+), 75 deletions(-)
+ rename src/gui/{buza_saving_dialog.hpp => buza_busy_dialog.hpp} (86%)
+ create mode 100644 src/gui/buza_pick_list.cpp
+ create mode 100644 src/gui/buza_pick_list.hpp
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index f809288..f1607eb 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_gcode_text.cpp buza_gcode_commands.cpp screen_gcode_editor.cpp dialogs/buza_item_dialog.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_gcode_text.cpp buza_gcode_commands.cpp buza_pick_list.cpp screen_gcode_editor.cpp dialogs/buza_item_dialog.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_saving_dialog.hpp b/src/gui/buza_busy_dialog.hpp
+similarity index 86%
+rename from src/gui/buza_saving_dialog.hpp
+rename to src/gui/buza_busy_dialog.hpp
+index d463666..b187916 100644
+--- a/src/gui/buza_saving_dialog.hpp
++++ b/src/gui/buza_busy_dialog.hpp
+@@ -1,5 +1,5 @@
+ /// @file
+-/// Covers the screen while the GUI writes to the USB drive and can't do anything else. Looks like the other dialogs.
++/// Covers the screen while the GUI works with the USB drive and can't do anything else. Looks like the other dialogs.
+ #pragma once
+ 
+ #include <ScreenHandler.hpp>
+@@ -9,16 +9,16 @@
+ #include <window_msgbox.hpp>
+ #include <window_numb.hpp>
+ 
+-class BuzaSavingDialog final : public MsgBoxTitled {
++class BuzaBusyDialog final : public MsgBoxTitled {
+ public:
+     enum class Progress : bool {
+         unknown, ///< only the hourglass
+         shown, ///< with percent and the button Abort
+     };
+ 
+-    explicit BuzaSavingDialog(Progress progress)
++    BuzaBusyDialog(const string_view_utf8 &title, Progress progress)
+         : MsgBoxTitled(GuiDefaults::DialogFrameRect, progress == Progress::shown ? PhaseResponses { Response::Abort } : Responses_NONE, 0,
+-            string_view_utf8::MakeNULLSTR(), is_multiline::no, _("Saving to USB"), nullptr)
++            string_view_utf8::MakeNULLSTR(), is_multiline::no, title, nullptr)
+         , hourglass(this, point_i16_t(progress == Progress::shown ? content_left : (GuiDefaults::ScreenWidth - hourglass_width) / 2, content_middle - hourglass_height / 2))
+         , percent(this, Rect16(content_left + hourglass_width + gap, content_middle - height(Font::normal) / 2, 5 * width(Font::normal), height(Font::normal)), 0, "%.0f %%", Font::normal) {
+         text.set_visible(false);
+@@ -26,7 +26,7 @@ public:
+         Show();
+         draw_now();
+     }
+-    ~BuzaSavingDialog() {
++    ~BuzaBusyDialog() {
+         Hide();
+     }
+ 
+diff --git a/src/gui/buza_gcode_commands.cpp b/src/gui/buza_gcode_commands.cpp
+index b331220..e03f43b 100644
+--- a/src/gui/buza_gcode_commands.cpp
++++ b/src/gui/buza_gcode_commands.cpp
+@@ -3,25 +3,14 @@
+ #include "buza_gcode_commands.hpp"
+ 
+ #include <array>
+-#include <string_view>
+ 
+-#include <IDialog.hpp>
+-#include <ScreenHandler.hpp>
+-#include <WindowMenuInfo.hpp>
+-#include <guiconfig/GuiDefaults.hpp>
+ #include <i18n.h>
+-#include <img_resources.hpp>
+-#include <window_menu_adv.hpp>
+-#include <window_menu_virtual.hpp>
+ 
+-namespace {
+-struct Command {
+-    const char *name;
+-    const char *lines;
+-};
++#include "buza_pick_list.hpp"
+ 
++namespace {
+ /// The values are there to be changed, a click on the new line does it
+-constexpr auto commands = std::to_array<Command>({
++constexpr auto commands = std::to_array<BuzaPickItem>({
+     { N_("Heat bed"), "M140 S60" },
+     { N_("Heat bed, wait"), "M190 S60" },
+     { N_("Heat nozzle"), "M104 S170" },
+@@ -41,56 +30,9 @@ constexpr auto commands = std::to_array<Command>({
+     { N_("Change filament"), "M600" },
+     { N_("Motors off"), "M84" },
+ });
+-
+-class CommandList final : public WindowMenuVirtualSized<WindowMenuVirtualBase::default_item_buffer_size, sizeof(WiInfoString)> {
+-public:
+-    CommandList(window_t *parent, Rect16 rect)
+-        : WindowMenuVirtualSized(parent, rect, CloseScreenReturnBehavior::yes) {
+-        setup_items();
+-    }
+-
+-    int item_count() const final {
+-        return 1 + commands.size();
+-    }
+-
+-    const char *picked = nullptr;
+-
+-protected:
+-    void setup_item(ItemVariant &variant, int index) final {
+-        if (index == 0) {
+-            variant.emplace<WindowMenuItem>(_("Back"), &img::folder_up_16x16);
+-            return;
+-        }
+-        const Command &command = commands[index - 1];
+-        const std::string_view lines(command.lines);
+-        variant.emplace<WiInfoString>(string_view_utf8::MakeCPUFLASH(lines.substr(0, lines.find_first_of(" \n"))), _(command.name));
+-    }
+-
+-    void windowEvent(window_t *sender, GUI_event_t event, void *param) final {
+-        const auto index = focused_item_index();
+-        if (event == GUI_event_t::CLICK && index) {
+-            picked = *index == 0 ? nullptr : commands[*index - 1].lines;
+-            Screens::Access()->close_dialog();
+-            return;
+-        }
+-        WindowMenuVirtualSized::windowEvent(sender, event, param);
+-    }
+-};
+-
+-class CommandDialog final : public IDialog {
+-public:
+-    CommandDialog()
+-        : IDialog(GuiDefaults::RectScreenNoHeader)
+-        , list(this, GetRect()) {
+-        CaptureNormalWindow(list);
+-    }
+-
+-    WindowExtendedMenu<CommandList> list;
+-};
+ } // namespace
+ 
+ const char *buza_pick_gcode_command() {
+-    CommandDialog dialog;
+-    Screens::Access()->gui_loop_until_dialog_closed();
+-    return dialog.list.menu.picked;
++    const auto picked = buza_pick(commands);
++    return picked ? commands[*picked].note : nullptr;
+ }
+diff --git a/src/gui/buza_pick_list.cpp b/src/gui/buza_pick_list.cpp
+new file mode 100644
+index 0000000..6e7bf27
+--- /dev/null
++++ b/src/gui/buza_pick_list.cpp
+@@ -0,0 +1,77 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: a list over the whole screen, see buza_pick_list.hpp.
++#include "buza_pick_list.hpp"
++
++#include <string_view>
++
++#include <IDialog.hpp>
++#include <ScreenHandler.hpp>
++#include <WindowMenuInfo.hpp>
++#include <guiconfig/GuiDefaults.hpp>
++#include <i18n.h>
++#include <img_resources.hpp>
++#include <window_menu_adv.hpp>
++#include <window_menu_virtual.hpp>
++
++namespace {
++class List final : public WindowMenuVirtualSized<WindowMenuVirtualBase::default_item_buffer_size, sizeof(WiInfoString)> {
++public:
++    List(window_t *parent, Rect16 rect)
++        : WindowMenuVirtualSized(parent, rect, CloseScreenReturnBehavior::yes) {}
++
++    void set_items(std::span<const BuzaPickItem> set) {
++        items = set;
++        setup_items();
++    }
++
++    int item_count() const final {
++        return 1 + items.size();
++    }
++
++    std::optional<int> picked;
++
++protected:
++    void setup_item(ItemVariant &variant, int index) final {
++        if (index == 0) {
++            variant.emplace<WindowMenuItem>(_("Back"), &img::folder_up_16x16);
++            return;
++        }
++        const BuzaPickItem &item = items[index - 1];
++        const std::string_view note(item.note);
++        variant.emplace<WiInfoString>(string_view_utf8::MakeRAM(note.substr(0, note.find_first_of(" \n"))), _(item.label));
++    }
++
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final {
++        const auto index = focused_item_index();
++        if (event == GUI_event_t::CLICK && index) {
++            if (*index > 0) {
++                picked = *index - 1;
++            }
++            Screens::Access()->close_dialog();
++            return;
++        }
++        WindowMenuVirtualSized::windowEvent(sender, event, param);
++    }
++
++private:
++    std::span<const BuzaPickItem> items;
++};
++
++class ListDialog final : public IDialog {
++public:
++    explicit ListDialog(std::span<const BuzaPickItem> items)
++        : IDialog(GuiDefaults::RectScreenNoHeader)
++        , list(this, GetRect()) {
++        list.menu.set_items(items);
++        CaptureNormalWindow(list);
++    }
++
++    WindowExtendedMenu<List> list;
++};
++} // namespace
++
++std::optional<int> buza_pick(std::span<const BuzaPickItem> items) {
++    ListDialog dialog(items);
++    Screens::Access()->gui_loop_until_dialog_closed();
++    return dialog.list.menu.picked;
++}
+diff --git a/src/gui/buza_pick_list.hpp b/src/gui/buza_pick_list.hpp
+new file mode 100644
+index 0000000..1f713ad
+--- /dev/null
++++ b/src/gui/buza_pick_list.hpp
+@@ -0,0 +1,14 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: a list over the whole screen, the user picks one row of it.
++#pragma once
++
++#include <optional>
++#include <span>
++
++struct BuzaPickItem {
++    const char *label; ///< marked with N_()
++    const char *note = ""; ///< its first word stands on the right
++};
++
++/// Blocks until the user picks something. \returns its index, nothing after Back
++std::optional<int> buza_pick(std::span<const BuzaPickItem> items);
+diff --git a/src/gui/screen/initial/screen_crash_dump.cpp b/src/gui/screen/initial/screen_crash_dump.cpp
+index 78f4b43..1b3a500 100644
+--- a/src/gui/screen/initial/screen_crash_dump.cpp
++++ b/src/gui/screen/initial/screen_crash_dump.cpp
+@@ -7,7 +7,7 @@
+ #include <lang/i18n.h>
+ #include <window_msgbox.hpp>
+ #if BUZA_ROT90
+-    #include <buza_saving_dialog.hpp>
++    #include <buza_busy_dialog.hpp>
+ #endif
+ 
+ bool ScreenCrashDump::should_show() {
+@@ -30,7 +30,7 @@ ScreenCrashDump::ScreenCrashDump()
+                     Responses_YesNo)
+                 == Response::Yes) {
+ #if BUZA_ROT90
+-                BuzaSavingDialog box(BuzaSavingDialog::Progress::unknown);
++                BuzaBusyDialog box(_("Saving to USB"), BuzaBusyDialog::Progress::unknown);
+ #else
+                 MsgBoxIconned box { GuiDefaults::DialogFrameRect, Responses_NONE, 0, _("Saving to USB"), is_multiline::yes, &img::info_58x58 };
+                 box.Show();
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+index c42ffe0..ac5f321 100644
+--- a/src/gui/screen_gcode_editor.cpp
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -25,7 +25,7 @@
+ #include "buza_file_thumbs.hpp"
+ #include "buza_gcode_commands.hpp"
+ #include "buza_item_menu.hpp"
+-#include "buza_saving_dialog.hpp"
++#include "buza_busy_dialog.hpp"
+ #include "dialog_text_input.hpp"
+ 
+ namespace {
+@@ -433,7 +433,7 @@ bool ScreenGcodeEditor::save() {
+     bool saved;
+     bool cancelled;
+     {
+-        BuzaSavingDialog dialog(BuzaSavingDialog::Progress::shown);
++        BuzaBusyDialog dialog(_("Saving to USB"), BuzaBusyDialog::Progress::shown);
+         errno = 0;
+         saved = text_.save(path_, name.data(), [&dialog](unsigned percent) { return dialog.set_progress(percent); });
+         cancelled = !saved && errno == ECANCELED;
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index df6768a..7f36d8c 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -15,11 +15,11 @@
+     #include "ScreenHandler.hpp"
+     #include "buza_item_menu.hpp"
+     #include <usb_host.h>
++    #include "buza_busy_dialog.hpp"
+     #include "buza_file_thumbs.hpp"
+     #include "buza_file_title.hpp"
+     #include "buza_gcode_text.hpp"
+     #include "buza_item_dialog.hpp"
+-    #include "buza_saving_dialog.hpp"
+     #include "dialog_text_input.hpp"
+     #include "print_utils.hpp"
+     #include "screen_gcode_editor.hpp"
+@@ -444,7 +444,7 @@ void WindowFileBrowser::copy_file_here() {
+         int why;
+         {
+             const std::unique_ptr<BuzaGcodeText> file(new (std::nothrow) BuzaGcodeText); // too big for the stack
+-            BuzaSavingDialog dialog(BuzaSavingDialog::Progress::shown);
++            BuzaBusyDialog dialog(_("Saving to USB"), BuzaBusyDialog::Progress::shown);
+             copied = file && file->open(moving_from.data()) && file->write_to(path, [&dialog](unsigned percent) { return dialog.set_progress(percent); });
+             why = errno;
+         }
+-- 
+2.56.1.windows.1
+

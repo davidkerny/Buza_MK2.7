@@ -1,0 +1,191 @@
+From 7cd5f4f64948405a88daec7827888ec8e75cf640 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:26:26 +0100
+Subject: [PATCH] files: Properties say the type and work on folders, darker
+ slicer's data
+
+The second row with the slicer's data was white by mistake. Its grey is
+one constant now, a bit darker: nobody has to read it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/guiconfig/GuiDefaults.hpp     |  1 +
+ src/gui/buza_item_menu.cpp            |  2 +-
+ src/gui/dialogs/buza_item_dialog.cpp  | 27 ++++++++++----------
+ src/gui/window_filebrowser.cpp        | 36 +++++++++++++++++++--------
+ src/guiapi/src/i_window_menu_item.cpp |  2 +-
+ src/guiapi/src/window_roll_text.cpp   |  2 +-
+ 6 files changed, 44 insertions(+), 26 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index db02eac..aa4a3ea 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -133,6 +133,7 @@ struct GuiDefaults {
+     static constexpr Color MenuColorBack = ColorBack;
+ #if BUZA_ROT90
+     static constexpr Color ColorButtonBack = Color::from_raw(0x3A3A3A); ///< grey of the buttons, keys and tiles
++    static constexpr Color ColorSlicerData = COLOR_GRAY; ///< in names of files: nozzle, layer, material... Nobody has to read them.
+     // landscape GUI v2: focused row = Prusa orange bar with white text and white values
+     static constexpr Color MenuColorFocusedBack = COLOR_ORANGE;
+     static constexpr Color MenuColorFocusedText = COLOR_WHITE;
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index 56dc1be..b433f8d 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -188,7 +188,7 @@ namespace {
+             }
+ 
+             render_text_with_tail(Rect16(card_left + text_inset, rc.Top() + text_inset, card_width - 2 * text_inset, height(Font::small)),
+-                title, 0, title_tail_from, Font::small, card_color, COLOR_WHITE, COLOR_LIGHT_GRAY, {}, Align_t::LeftTop());
++                title, 0, title_tail_from, Font::small, card_color, COLOR_WHITE, GuiDefaults::ColorSlicerData, {}, Align_t::LeftTop());
+         }
+ 
+     private:
+diff --git a/src/gui/dialogs/buza_item_dialog.cpp b/src/gui/dialogs/buza_item_dialog.cpp
+index 00b5568..5760991 100644
+--- a/src/gui/dialogs/buza_item_dialog.cpp
++++ b/src/gui/dialogs/buza_item_dialog.cpp
+@@ -61,9 +61,13 @@ public:
+         , picture(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop + (line_height - picture_size) / 2, picture_size, picture_size), item.name, item.is_file)
+         , first_line(this, name_rect(0))
+         , second_line(this, name_rect(1)) {
+-        const size_t split = second_line_start(item);
+-        const char *const rest = item.name + split;
+-        strlcpy(first_text.data(), item.name, split + 1);
++        const size_t data = slicer_data_start(item);
++        const bool has_data = item.name[data];
++        const char *const rest = item.name + (has_data ? data : second_line_start(item.name));
++        if (has_data) {
++            second_line.SetTextColor(GuiDefaults::ColorSlicerData);
++        }
++        strlcpy(first_text.data(), item.name, rest - item.name + 1);
+         show(first_line, first_text.data());
+         show(second_line, rest);
+ 
+@@ -88,17 +92,14 @@ private:
+         return Rect16(name_left, GuiDefaults::DialogTextTop + line * line_height, name_width, line_height);
+     }
+ 
+-    /// The slicer's data have their own line. Without them a name breaks only when it is too long, after a separator if possible.
+-    static size_t second_line_start(const Item &item) {
+-        const std::string_view name(item.name);
+-        if (item.is_file) {
+-            const size_t data = byte_offset(name, buza_title_data_start(print_file_title(item.name)));
+-            if (data < name.size()) {
+-                return data;
+-            }
+-        }
++    /// The slicer's data have their own line. \returns the end of the name if there are none
++    static size_t slicer_data_start(const Item &item) {
++        return item.is_file ? byte_offset(item.name, buza_title_data_start(print_file_title(item.name))) : strlen(item.name);
++    }
+ 
+-        const size_t length = string_view_utf8::MakeRAM(item.name).computeNumUtf8Chars();
++    /// Breaks a name that is too long, after a separator if possible
++    static size_t second_line_start(std::string_view name) {
++        const size_t length = string_view_utf8::MakeRAM(name).computeNumUtf8Chars();
+         const std::string_view head = name.substr(0, byte_offset(name, columns(length <= 2 * columns(Font::normal) ? Font::normal : Font::small)));
+         if (head.size() == name.size()) {
+             return name.size();
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 7f36d8c..caf1d91 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -24,6 +24,7 @@
+     #include "print_utils.hpp"
+     #include "screen_gcode_editor.hpp"
+     #include <cerrno>
++    #include <dirent.h>
+     #include <fcntl.h>
+     #include <filename_type.hpp>
+     #include <lfn.h>
+@@ -32,6 +33,7 @@
+     #include <sys/stat.h>
+     #include <time.h>
+     #include <unistd.h>
++    #include <utils/string_builder.hpp>
+ #endif
+ 
+ LOG_COMPONENT_REF(GUI);
+@@ -229,7 +231,7 @@ void WindowFileBrowser::open_menu() {
+     using enum buza_item_menu::Action;
+     static constexpr std::array gcode_actions { return_, edit, properties, rename, move, remove };
+     static constexpr std::array file_actions { return_, properties, rename, move, remove };
+-    static constexpr std::array folder_actions { return_, rename, remove, new_folder, new_gcode };
++    static constexpr std::array folder_actions { return_, properties, rename, remove, new_folder, new_gcode };
+     static constexpr std::array return_actions { return_, new_folder, new_gcode, sort };
+     static constexpr std::array moving_actions { return_, move_here, copy_here, new_folder, cancel_move };
+ 
+@@ -329,19 +331,33 @@ void WindowFileBrowser::show_properties(const char *path) {
+     struct stat st;
+     struct tm changed;
+     if (stat(path, &st) != 0 || !localtime_r(&st.st_mtime, &changed)) {
+-        MsgBoxError(_("The file can't be read."), Responses_Ok);
++        MsgBoxError(_("It can't be read."), Responses_Ok);
+         return;
+     }
+ 
+-    const bool is_big = st.st_size >= 1'000'000;
+-    const unsigned tenth = is_big ? 100'000 : 100;
+-    const unsigned tenths = (st.st_size + tenth - 1) / tenth;
+-    std::array<char, 64> details;
+-    snprintf(details.data(), details.size(), "\nSize     %u.%u %s\nChanged  %d.%d.%d %02d:%02d",
+-        tenths / 10, tenths % 10, is_big ? "MB" : "kB",
+-        changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
++    bool is_file;
++    const char *const name = current_display(&is_file);
++    ArrayStringBuilder<96> details;
++    if (is_file) {
++        const bool is_big = st.st_size >= 1'000'000;
++        const unsigned tenth = is_big ? 100'000 : 100;
++        const unsigned tenths = (st.st_size + tenth - 1) / tenth;
++        details.append_printf("\nType     %s\nSize     %u.%u %s", filename_is_bgcode(name) ? "Binary G-code" : "G-code",
++            tenths / 10, tenths % 10, is_big ? "MB" : "kB");
++    } else {
++        unsigned files = 0;
++        unsigned folders = 0;
++        if (DIR *const dir = opendir(path)) {
++            while (const dirent *const entry = readdir(dir)) {
++                ++(entry->d_type == DT_DIR ? folders : files);
++            }
++            closedir(dir);
++        }
++        details.append_printf("\nFolders  %u\nFiles    %u", folders, files);
++    }
++    details.append_printf("\nChanged  %d.%d.%d %02d:%02d", changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
+ 
+-    buza_item_dialog(_("Properties"), { Response::Back }, current_display(), true, string_view_utf8::MakeRAM(details.data()));
++    buza_item_dialog(_("Properties"), { Response::Back }, name, is_file, string_view_utf8::MakeRAM(details.str()));
+ }
+ 
+ /// Not allowed in names on FAT
+diff --git a/src/guiapi/src/i_window_menu_item.cpp b/src/guiapi/src/i_window_menu_item.cpp
+index 2e6db02..c744528 100644
+--- a/src/guiapi/src/i_window_menu_item.cpp
++++ b/src/guiapi/src/i_window_menu_item.cpp
+@@ -371,7 +371,7 @@ void IWindowMenuItem::Print(Rect16 rect) {
+         } else {
+             // Not focused -> render without roll
+ #if BUZA_ROT90
+-            render_text_with_tail(label_rect, label, 0, label_tail_from(), label_font, mi_color_back, mi_color_text, COLOR_LIGHT_GRAY, label_padding, Align_t::LeftTop());
++            render_text_with_tail(label_rect, label, 0, label_tail_from(), label_font, mi_color_back, mi_color_text, GuiDefaults::ColorSlicerData, label_padding, Align_t::LeftTop());
+ #else
+             render_text_align(label_rect, label, label_font, mi_color_back, mi_color_text, label_padding, text_flags(Align_t::LeftTop(), is_multiline::no, check_overflow::no), true);
+ #endif
+diff --git a/src/guiapi/src/window_roll_text.cpp b/src/guiapi/src/window_roll_text.cpp
+index 192d155..be070cc 100644
+--- a/src/guiapi/src/window_roll_text.cpp
++++ b/src/guiapi/src/window_roll_text.cpp
+@@ -11,7 +11,7 @@
+ void window_roll_text_t::unconditionalDraw() {
+ #if BUZA_ROT90
+     if (tail_from != UINT16_MAX) {
+-        roll.render_text(GetRect(), text, get_font(), GetBackColor(), GetTextColor(), padding, GetAlignment(), tail_from, COLOR_LIGHT_GRAY);
++        roll.render_text(GetRect(), text, get_font(), GetBackColor(), GetTextColor(), padding, GetAlignment(), tail_from, GuiDefaults::ColorSlicerData);
+         return;
+     }
+ #endif
+-- 
+2.56.1.windows.1
+

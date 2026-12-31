@@ -1,0 +1,475 @@
+From edea50b3043f62d9926f968922bf5152c8129e79 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:26:24 +0100
+Subject: [PATCH] editor: Count lines, search and undo in the text engine
+
+The number of a line and of all lines stays valid through changes, so it
+is counted once. A long reading has a progress and can be aborted.
+Undo takes back the last change of one line, no more.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_gcode_text.cpp | 260 +++++++++++++++++++++++++++++-------
+ src/gui/buza_gcode_text.hpp |  67 +++++++++-
+ 2 files changed, 273 insertions(+), 54 deletions(-)
+
+diff --git a/src/gui/buza_gcode_text.cpp b/src/gui/buza_gcode_text.cpp
+index b30082f..1565b0e 100644
+--- a/src/gui/buza_gcode_text.cpp
++++ b/src/gui/buza_gcode_text.cpp
+@@ -3,13 +3,17 @@
+ #include "buza_gcode_text.hpp"
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <cerrno>
+ #include <cstdio>
+ #include <cstring>
+ #include <fcntl.h>
+ #include <memory>
+ #include <new>
++#include <optional>
++#include <strings.h>
+ #include <unistd.h>
++#include <utility>
+ 
+ #include <buddy/filename_defs.hpp>
+ #include <common/lfn.h>
+@@ -21,6 +25,14 @@ bool write_all(int file, const char *data, size_t size) {
+     return ::write(file, data, size) == static_cast<ssize_t>(size);
+ }
+ 
++bool goes_on(const BuzaGcodeText::Progress &progress, uint32_t done, uint32_t all) {
++    if (!progress || progress(done / (all / 100 + 1))) {
++        return true;
++    }
++    errno = ECANCELED;
++    return false;
++}
++
+ /// \returns path of the file \p name in the folder of \p path
+ template <size_t size>
+ std::array<char, size> beside(const char *path, const char *name) {
+@@ -30,11 +42,51 @@ std::array<char, size> beside(const char *path, const char *name) {
+ }
+ } // namespace
+ 
++class BuzaGcodeText::BigBlock {
++public:
++    explicit BigBlock(BuzaGcodeText &text)
++        : text_(text) {
++        // The network allocates meanwhile, too, and it gets a redscreen if nothing is left
++        static constexpr size_t left_for_others = 12 * 1024;
++        for (size_t size = 8 * 1024; size > sector_size && !memory_; size /= 2) {
++            if (xPortGetFreeHeapSize() >= size + left_for_others) {
++                memory_.reset(new (std::nothrow) char[size]);
++                if (memory_) {
++                    text_.use_block({ memory_.get(), size });
++                }
++            }
++        }
++    }
++    BigBlock(const BigBlock &) = delete;
++    ~BigBlock() {
++        if (memory_) {
++            text_.use_block(text_.sector_);
++        }
++    }
++
++private:
++    BuzaGcodeText &text_;
++    std::unique_ptr<char[]> memory_;
++};
++
++void BuzaGcodeText::use_block(std::span<char> block) {
++    block_ = block;
++    block_start_ = none;
++    block_length_ = 0;
++}
++
+ bool BuzaGcodeText::open(const char *path) {
++    counted_ = {};
++    newlines_ = none;
++    return load(path);
++}
++
++bool BuzaGcodeText::load(const char *path) {
+     pieces_.clear();
+     typed_.clear();
+     changed_ = false;
+     size_ = 0;
++    before_.position = none;
+     if (!open_file(path)) {
+         return false;
+     }
+@@ -68,8 +120,7 @@ void BuzaGcodeText::close_file() {
+         ::close(file_);
+         file_ = -1;
+     }
+-    sector_start_ = none;
+-    sector_length_ = 0;
++    use_block(sector_);
+ }
+ 
+ size_t BuzaGcodeText::find(uint32_t &position) const {
+@@ -91,14 +142,14 @@ size_t BuzaGcodeText::cut(uint32_t position) {
+     return i + 1;
+ }
+ 
+-size_t BuzaGcodeText::load_sector(uint32_t offset) {
+-    const uint32_t start = offset - offset % sector_size;
+-    if (start != sector_start_) {
+-        const ssize_t length = lseek(file_, start, SEEK_SET) >= 0 ? ::read(file_, sector_.data(), sector_.size()) : 0;
+-        sector_length_ = std::max<ssize_t>(length, 0);
+-        sector_start_ = sector_length_ > 0 ? start : none;
+-    }
+-    return std::min<size_t>(offset - start, sector_length_);
++size_t BuzaGcodeText::load_block(uint32_t offset) {
++    const uint32_t start = offset - offset % block_.size();
++    if (start != block_start_) {
++        const ssize_t length = lseek(file_, start, SEEK_SET) >= 0 ? ::read(file_, block_.data(), block_.size()) : 0;
++        block_length_ = std::max<ssize_t>(length, 0);
++        block_start_ = block_length_ > 0 ? start : none;
++    }
++    return std::min<size_t>(offset - start, block_length_);
+ }
+ 
+ std::string_view BuzaGcodeText::bytes_from(uint32_t position) {
+@@ -112,8 +163,8 @@ std::string_view BuzaGcodeText::bytes_from(uint32_t position) {
+     if (piece.typed) {
+         return { &typed_[offset], left };
+     }
+-    const size_t in_sector = load_sector(offset);
+-    return { sector_.data() + in_sector, std::min(left, sector_length_ - in_sector) };
++    const size_t in_block = load_block(offset);
++    return { block_.data() + in_block, std::min(left, block_length_ - in_block) };
+ }
+ 
+ std::string_view BuzaGcodeText::bytes_before(uint32_t position) {
+@@ -129,12 +180,12 @@ std::string_view BuzaGcodeText::bytes_before(uint32_t position) {
+     if (piece.typed) {
+         return { &typed_[piece.start], last + 1 };
+     }
+-    const size_t in_sector = load_sector(piece.start + last);
+-    if (in_sector == sector_length_) {
++    const size_t in_block = load_block(piece.start + last);
++    if (in_block == block_length_) {
+         return {};
+     }
+-    const size_t length = std::min<size_t>(in_sector, last) + 1;
+-    return { sector_.data() + in_sector + 1 - length, length };
++    const size_t length = std::min<size_t>(in_block, last) + 1;
++    return { block_.data() + in_block + 1 - length, length };
+ }
+ 
+ BuzaGcodeText::Line BuzaGcodeText::line_at(uint32_t start) {
+@@ -187,6 +238,9 @@ bool BuzaGcodeText::replace(uint32_t position, uint32_t length, std::string_view
+     if (typed_.size() + text.size() > typed_.capacity() || pieces_.size() + 3 > pieces_.capacity()) {
+         return false;
+     }
++    const bool is_one_line = std::ranges::count(text, '\n') <= 1;
++    before_ = { .pieces = pieces_, .size = size_, .newlines = newlines_, .changed = changed_, .position = is_one_line ? position : none };
++    recount(position, length, text);
+ 
+     const size_t first = cut(position);
+     const size_t last = cut(position + length);
+@@ -207,6 +261,17 @@ bool BuzaGcodeText::replace(uint32_t position, uint32_t length, std::string_view
+     return true;
+ }
+ 
++uint32_t BuzaGcodeText::undo() {
++    pieces_ = before_.pieces;
++    size_ = before_.size;
++    newlines_ = before_.newlines;
++    changed_ = before_.changed;
++    if (counted_.position > before_.position) {
++        counted_ = {};
++    }
++    return std::exchange(before_.position, none);
++}
++
+ bool BuzaGcodeText::only_overwrites() const {
+     uint32_t position = 0;
+     for (const Piece &piece : pieces_) {
+@@ -220,7 +285,7 @@ bool BuzaGcodeText::only_overwrites() const {
+ 
+ bool BuzaGcodeText::save(std::span<char> path, const char *name, const Progress &progress) {
+     if (only_overwrites() ? overwrite(path.data()) : write_copy(path, name, progress)) {
+-        return open(path.data());
++        return load(path.data()); // the same text, so the numbers of lines are still right
+     }
+     // Nothing is lost: the pieces are as they were and the file too
+     if (!is_open()) {
+@@ -291,44 +356,145 @@ bool BuzaGcodeText::write_copy(std::span<char> path, const char *name, const Pro
+ }
+ 
+ bool BuzaGcodeText::write_pieces(int target, const Progress &progress) {
+-    // One sector at a time would take ages. But the network allocates meanwhile, too, and it gets a redscreen if nothing is left.
+-    static constexpr size_t left_for_others = 12 * 1024;
+-    size_t block_size = 8 * 1024;
+-    while (block_size > sector_size && xPortGetFreeHeapSize() < block_size + left_for_others) {
+-        block_size /= 2;
+-    }
+-    std::unique_ptr<char[]> block;
+-    while (!(block = std::unique_ptr<char[]>(new (std::nothrow) char[block_size]))) {
+-        block_size /= 2;
+-        if (block_size < sector_size) {
++    const BigBlock block(*this);
++    for (uint32_t done = 0; done < size_;) {
++        const std::string_view bytes = bytes_from(done);
++        if (bytes.empty() || !write_all(target, bytes.data(), bytes.size())) {
++            return false;
++        }
++        done += bytes.size();
++        if (!goes_on(progress, done, size_)) {
+             return false;
+         }
+     }
++    return true;
++}
+ 
+-    uint32_t done = 0;
+-    for (const Piece &piece : pieces_) {
+-        if (piece.typed) {
+-            if (!write_all(target, &typed_[piece.start], piece.length)) {
+-                return false;
+-            }
+-            done += piece.length;
+-            continue;
++uint32_t BuzaGcodeText::count_newlines(uint32_t from, uint32_t to, const Progress &progress) {
++    std::optional<BigBlock> block;
++    if (to - from > sector_size) {
++        block.emplace(*this);
++    }
++    uint32_t count = 0;
++    for (uint32_t position = from; position < to;) {
++        const std::string_view bytes = bytes_from(position).substr(0, to - position);
++        if (bytes.empty()) {
++            return none;
+         }
+-        if (lseek(file_, piece.start, SEEK_SET) < 0) {
+-            return false;
++        count += std::ranges::count(bytes, '\n');
++        position += bytes.size();
++        if (!goes_on(progress, position - from, to - from)) {
++            return none;
+         }
+-        for (uint32_t left = piece.length; left > 0;) {
+-            const size_t amount = std::min<uint32_t>(left, block_size);
+-            if (::read(file_, block.get(), amount) != static_cast<ssize_t>(amount) || !write_all(target, block.get(), amount)) {
+-                return false;
++    }
++    return count;
++}
++
++uint32_t BuzaGcodeText::counting_distance(uint32_t start) const {
++    return std::min(start, start > counted_.position ? start - counted_.position : counted_.position - start);
++}
++
++uint32_t BuzaGcodeText::line_number(uint32_t start, const Progress &progress) {
++    if (start < counted_.position && start < counted_.position - start) {
++        counted_ = {}; // the beginning is nearer
++    }
++    const auto [from, to] = std::minmax(start, counted_.position);
++    const uint32_t count = count_newlines(from, to, progress);
++    if (count == none) {
++        return none;
++    }
++    counted_ = { .position = start, .newlines = start < counted_.position ? counted_.newlines - count : counted_.newlines + count };
++    return counted_.newlines + 1;
++}
++
++uint32_t BuzaGcodeText::line_count(const Progress &progress) {
++    if (newlines_ == none) {
++        const uint32_t count = count_newlines(counted_.position, size_, progress);
++        if (count == none) {
++            return none;
++        }
++        newlines_ = counted_.newlines + count;
++    }
++    return newlines_ + 1;
++}
++
++uint32_t BuzaGcodeText::start_of_line(uint32_t number, const Progress &progress) {
++    if (number <= counted_.newlines) {
++        counted_ = {};
++    }
++    uint32_t position = counted_.position;
++    {
++        const BigBlock block(*this);
++        const uint32_t from = position;
++        for (uint32_t left = number - 1 - counted_.newlines; left > 0;) {
++            const std::string_view bytes = bytes_from(position);
++            const uint32_t here = std::ranges::count(bytes, '\n');
++            if (bytes.empty() || (here < left && !goes_on(progress, position - from, size_ - from))) {
++                return none;
++            }
++            if (here < left) {
++                left -= here;
++                position += bytes.size();
++                continue;
+             }
+-            left -= amount;
+-            done += amount;
+-            if (!progress(done / (size_ / 100 + 1))) {
+-                errno = ECANCELED;
+-                return false;
++            size_t next = 0;
++            for (; left > 0; --left) {
++                next = bytes.find('\n', next) + 1;
+             }
++            position += next;
+         }
+     }
+-    return true;
++    counted_ = { .position = position, .newlines = number - 1 };
++    return line_before(position + 1); // after a change the last known position can be in the middle of a line
++}
++
++uint32_t BuzaGcodeText::find_text(uint32_t start, std::string_view what, const Progress &progress) {
++    what = what.substr(0, longest_found_text);
++    const char first[] = { static_cast<char>(tolower(what[0])), static_cast<char>(toupper(what[0])), '\0' };
++    std::array<char, longest_found_text + 1> candidate;
++
++    const BigBlock block(*this);
++    for (uint32_t done = 0; done < size_;) {
++        const uint32_t position = (start + done) % size_;
++        const std::string_view bytes = bytes_from(position);
++        if (bytes.empty()) {
++            return none;
++        }
++        const size_t skipped = bytes.find_first_of(first);
++        if (skipped == bytes.npos) {
++            done += bytes.size();
++            if (!goes_on(progress, std::min(done, size_), size_)) {
++                return none;
++            }
++            continue;
++        }
++        read(position + skipped, what.size(), candidate); // can load another block, so the bytes are read again then
++        if (strncasecmp(candidate.data(), what.data(), what.size()) == 0) {
++            return position + skipped;
++        }
++        done += skipped + 1;
++    }
++    return none;
++}
++
++void BuzaGcodeText::recount(uint32_t position, uint32_t length, std::string_view text) {
++    if (newlines_ == none && counted_.position <= position) {
++        return;
++    }
++    const uint32_t removed = count_newlines(position, position + length, {});
++    if (removed == none || (counted_.position > position && counted_.position < position + length)) {
++        counted_ = {};
++    }
++    if (removed == none) {
++        newlines_ = none;
++        return;
++    }
++    const uint32_t difference = std::ranges::count(text, '\n') - removed;
++    if (counted_.position > position) {
++        counted_.position += text.size() - length;
++        counted_.newlines += difference;
++    }
++    if (newlines_ != none) {
++        newlines_ += difference;
++    }
+ }
+diff --git a/src/gui/buza_gcode_text.hpp b/src/gui/buza_gcode_text.hpp
+index 1e9853d..8d93b04 100644
+--- a/src/gui/buza_gcode_text.hpp
++++ b/src/gui/buza_gcode_text.hpp
+@@ -52,9 +52,33 @@ public:
+     /// \returns false if there is no room for another change. After save() there is, and all positions stay the same.
+     bool replace(uint32_t position, uint32_t length, std::string_view text);
+ 
+-    /// \returns false to give up; save() and write_to() fail with ECANCELED then and leave no half of a file
++    /// Takes the last replace() back, only once, only if it was about one line and not over save().
++    /// \returns the position of the change
++    uint32_t undo();
++    bool can_undo() const { return before_.position != none; }
++
++    /// \returns false to give up; everything fails with ECANCELED then, save() and write_to() leave no half of a file
+     using Progress = stdext::inplace_function<bool(unsigned percent)>;
+ 
++    /// Number of the line that starts at \p start, 1 = the first one. The lines are counted from the last known number,
++    /// see counting_distance(). \returns \p none if it fails
++    uint32_t line_number(uint32_t start, const Progress &progress = {});
++
++    /// How many bytes line_number() would have to read
++    uint32_t counting_distance(uint32_t start) const;
++
++    /// All lines. Reads the whole text for the first time. \returns \p none if it fails
++    uint32_t line_count(const Progress &progress = {});
++    bool is_line_count_known() const { return newlines_ != none; }
++
++    /// \returns start of the line \p number (at most line_count()), \p none if it fails
++    uint32_t start_of_line(uint32_t number, const Progress &progress = {});
++
++    /// Looks for \p what from \p start to the end and then from the beginning, small and capital letters are the same.
++    /// \returns its position, \p none if it is not there or if it fails
++    uint32_t find_text(uint32_t start, std::string_view what, const Progress &progress = {});
++    static constexpr size_t longest_found_text = 31;
++
+     /// A change of the same length is written into the file. Otherwise the file is replaced by a new one, the old one
+     /// is deleted only when the new one is complete.
+     /// \param path buffer with the short names, gets the short name of the new file
+@@ -84,8 +108,20 @@ private:
+     std::string_view bytes_from(uint32_t position);
+     std::string_view bytes_before(uint32_t position);
+ 
+-    /// Reads the sector of the file with the byte \p offset. \returns index of the byte in \p sector_, or its size if it failed
+-    size_t load_sector(uint32_t offset);
++    /// Reads the block of the file with the byte \p offset. \returns index of the byte in \p block_, or its length if it failed
++    size_t load_block(uint32_t offset);
++
++    /// Lends the text a big block while it exists. One sector at a time would take ages.
++    class BigBlock;
++    void use_block(std::span<char> block);
++
++    uint32_t count_newlines(uint32_t from, uint32_t to, const Progress &progress);
++
++    /// Keeps the numbers of lines right, before \p length bytes are replaced by \p text
++    void recount(uint32_t position, uint32_t length, std::string_view text);
++
++    /// The text from the file, without what was typed
++    bool load(const char *path);
+ 
+     bool only_overwrites() const;
+     bool overwrite(const char *path);
+@@ -99,10 +135,27 @@ private:
+     uint32_t size_ = 0;
+     bool changed_ = false;
+ 
+-    stdext::inplace_vector<Piece, 48> pieces_;
+-    stdext::inplace_vector<char, 1536> typed_; ///< only grows
++    using Pieces = stdext::inplace_vector<Piece, 48>;
++    Pieces pieces_;
++    stdext::inplace_vector<char, 1536> typed_; ///< only grows, so older pieces stay right
+ 
+     alignas(4) std::array<char, sector_size> sector_; ///< the USB driver would copy an unaligned one
+-    uint32_t sector_start_ = none;
+-    size_t sector_length_ = 0;
++    std::span<char> block_ = sector_;
++    uint32_t block_start_ = none;
++    size_t block_length_ = 0;
++
++    struct Counted {
++        uint32_t position = 0;
++        uint32_t newlines = 0; ///< in front of \p position
++    } counted_;
++    uint32_t newlines_ = none; ///< in the whole text
++
++    /// The text before the last change
++    struct Before {
++        Pieces pieces;
++        uint32_t size;
++        uint32_t newlines;
++        bool changed;
++        uint32_t position = none; ///< of the change
++    } before_;
+ };
+-- 
+2.56.1.windows.1
+

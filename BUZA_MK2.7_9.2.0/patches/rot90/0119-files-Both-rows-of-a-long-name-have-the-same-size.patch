@@ -1,0 +1,54 @@
+From 450b02fc7e26bf8e2337a36c4140cd6914e668d4 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:36:58 +0100
+Subject: [PATCH] files: Both rows of a long name have the same size
+
+A name of 50 to 76 characters had one row small and the other one big.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/dialogs/buza_item_dialog.cpp | 19 +++++++++++++------
+ 1 file changed, 13 insertions(+), 6 deletions(-)
+
+diff --git a/src/gui/dialogs/buza_item_dialog.cpp b/src/gui/dialogs/buza_item_dialog.cpp
+index 5760991..5b4b1fd 100644
+--- a/src/gui/dialogs/buza_item_dialog.cpp
++++ b/src/gui/dialogs/buza_item_dialog.cpp
+@@ -68,8 +68,12 @@ public:
+             second_line.SetTextColor(GuiDefaults::ColorSlicerData);
+         }
+         strlcpy(first_text.data(), item.name, rest - item.name + 1);
+-        show(first_line, first_text.data());
+-        show(second_line, rest);
++        const Font first_font = biggest_font(first_text.data());
++        const Font second_font = biggest_font(rest);
++        // One name has one size, only the slicer's data may differ from it
++        const bool is_small = !has_data && (first_font == Font::small || second_font == Font::small);
++        show(first_line, first_text.data(), is_small ? Font::small : first_font);
++        show(second_line, rest, is_small ? Font::small : second_font);
+ 
+         const int16_t name_height = (rest[0] ? 2 : 1) * line_height;
+         Rect16 below = getTextRect();
+@@ -108,12 +112,15 @@ private:
+         return separator != head.npos && separator > head.size() / 2 ? separator + 1 : head.size();
+     }
+ 
++    static Font biggest_font(const char *text) {
++        return string_view_utf8::MakeRAM(text).computeNumUtf8Chars() <= columns(Font::normal) ? Font::normal : Font::small;
++    }
++
+     /// Rolls only if it does not fit even in the small font
+-    static void show(window_roll_text_t &line, const char *text) {
+-        const auto view = string_view_utf8::MakeRAM(text);
+-        line.set_font(view.computeNumUtf8Chars() <= columns(Font::normal) ? Font::normal : Font::small);
++    static void show(window_roll_text_t &line, const char *text, Font font) {
++        line.set_font(font);
+         line.set_roll_wait_before(4000);
+-        line.SetText(view);
++        line.SetText(string_view_utf8::MakeRAM(text));
+     }
+ 
+     std::array<char, filename_defs::filename_buffer_size> first_text;
+-- 
+2.56.1.windows.1
+

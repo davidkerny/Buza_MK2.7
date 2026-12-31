@@ -1,0 +1,28 @@
+From b70c0c7a839394d0710d38e1a85e5c89e8c9f6f2 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 07:24:43 +0100
+Subject: [PATCH] editor: Move the cursor behind an inserted command
+
+It stayed on the first line, so the next command cut the one before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_gcode_editor.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+index b618bb5..c42ffe0 100644
+--- a/src/gui/screen_gcode_editor.cpp
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -394,7 +394,7 @@ void ScreenGcodeEditor::insert(std::string_view lines) {
+         snprintf(whole.data(), whole.size(), "\n%.*s", static_cast<int>(lines.size()), lines.data());
+     }
+     if (replace(position, 0, whole.data())) {
+-        lines_.show(focus);
++        lines_.show(focus + lines.rfind('\n') + 1); // the last one, the next insert follows it (npos + 1 = 0)
+     }
+ }
+ 
+-- 
+2.56.1.windows.1
+

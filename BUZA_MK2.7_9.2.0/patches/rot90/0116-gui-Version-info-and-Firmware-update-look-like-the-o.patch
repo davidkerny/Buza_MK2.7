@@ -1,0 +1,405 @@
+From ac458619b9eacf6be9e811ef9243fb35efc4bfa5 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:26:26 +0100
+Subject: [PATCH] gui: Version info and Firmware update look like the other
+ screens
+
+Both stand on BuzaTitledScreen, Back is at the bottom. The files for the
+other printers are again as Prusa wrote them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/CMakeLists.txt                    |  2 +-
+ src/gui/buza_info_screens.cpp             | 53 +++++++++++++++++++++++
+ src/gui/buza_info_screens.hpp             | 26 +++++++++++
+ src/gui/buza_titled_screen.cpp            | 23 ++++++++++
+ src/gui/buza_titled_screen.hpp            | 19 ++++----
+ src/gui/screen_help_fw_update.cpp         | 38 ++--------------
+ src/gui/screen_help_fw_update.hpp         | 15 +++----
+ src/gui/screen_menu_version_info.hpp      |  4 +-
+ src/gui/screen_menu_version_info_mini.hpp |  6 ---
+ src/gui/version_info_ST7789V.cpp          |  7 ++-
+ 10 files changed, 127 insertions(+), 66 deletions(-)
+ create mode 100644 src/gui/buza_info_screens.cpp
+ create mode 100644 src/gui/buza_info_screens.hpp
+ create mode 100644 src/gui/buza_titled_screen.cpp
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index f1607eb..ee13fe1 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_gcode_text.cpp buza_gcode_commands.cpp buza_pick_list.cpp screen_gcode_editor.cpp dialogs/buza_item_dialog.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_gcode_text.cpp buza_gcode_commands.cpp buza_pick_list.cpp buza_titled_screen.cpp buza_info_screens.cpp screen_gcode_editor.cpp dialogs/buza_item_dialog.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_info_screens.cpp b/src/gui/buza_info_screens.cpp
+new file mode 100644
+index 0000000..f9575d0
+--- /dev/null
++++ b/src/gui/buza_info_screens.cpp
+@@ -0,0 +1,53 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: screens of the menu Info, see buza_info_screens.hpp.
++#include "buza_info_screens.hpp"
++
++#include <cstring>
++#include <string_view>
++
++#include <common/otp.hpp>
++#include <i18n.h>
++#include <shared_config.h> // BOOTLOADER_VERSION_ADDRESS
++#include <version/version.hpp>
++
++namespace {
++constexpr std::string_view release_page = "github.com/davidkerny/Buza_MK2.7/releases";
++constexpr int16_t two_lines = 2 * height(Font::normal);
++constexpr int16_t gap = 10; ///< around the address
++
++constexpr Rect16 part(Rect16 whole, int16_t top, int16_t part_height) {
++    return Rect16(whole.Left(), whole.Top() + top, whole.Width(), part_height);
++}
++} // namespace
++
++ScreenMenuVersionInfo::ScreenMenuVersionInfo()
++    : BuzaTitledScreen(_("Info"), &img::info_16x16, _("Version info"))
++    , text(this, content_rect, is_multiline::yes) {
++
++    // "9.2.0+17496.buzaR4b13-200" is too long for one line
++    const std::string_view version(version::project_version_full);
++    const size_t build = version.find('+');
++    const std::string_view number = version.substr(0, build == version.npos ? build : version.find('.', build));
++    const std::string_view name = version.substr(std::min(number.size() + 1, version.size()));
++
++    const auto &bootloader = *reinterpret_cast<const version_t *>(BOOTLOADER_VERSION_ADDRESS);
++    serial_nr_t serial;
++    otp_get_serial_nr(serial);
++
++    snprintf(content.data(), content.size(), "FW     %.*s\n       %.*s\nBoot   %d.%d.%d\nBoard  %d\nSerial %s",
++        static_cast<int>(number.size()), number.data(), static_cast<int>(name.size()), name.data(),
++        bootloader.major, bootloader.minor, bootloader.patch, otp_get_board_revision().value_or(0), serial.data());
++    text.SetText(string_view_utf8::MakeRAM(content.data()));
++    EnableLongHoldScreenAction();
++}
++
++ScreenHelpFWUpdate::ScreenHelpFWUpdate()
++    : BuzaTitledScreen(_("Info"), &img::info_16x16, _("Firmware update"))
++    , download(this, part(content_rect, 0, two_lines), is_multiline::yes, is_closed_on_click_t::no, _("Download the firmware (.bbf) to a USB stick:"))
++    , link(this, part(content_rect, two_lines + gap, height(Font::small)), is_multiline::no, is_closed_on_click_t::no, string_view_utf8::MakeCPUFLASH(release_page))
++    , install(this, part(content_rect, two_lines + 2 * gap + height(Font::small), two_lines), is_multiline::yes, is_closed_on_click_t::no, _("Insert it, restart the printer and confirm.")) {
++    static_assert(release_page.size() * width(Font::small) <= content_rect.Width());
++    link.set_font(Font::small);
++    link.SetTextColor(COLOR_BRAND);
++    EnableLongHoldScreenAction();
++}
+diff --git a/src/gui/buza_info_screens.hpp b/src/gui/buza_info_screens.hpp
+new file mode 100644
+index 0000000..47aa31b
+--- /dev/null
++++ b/src/gui/buza_info_screens.hpp
+@@ -0,0 +1,26 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: screens of the menu Info that only say something, so they have Back at the bottom like dialogs.
++#pragma once
++
++#include <array>
++
++#include "buza_titled_screen.hpp"
++
++class ScreenMenuVersionInfo final : public BuzaTitledScreen {
++public:
++    ScreenMenuVersionInfo();
++
++private:
++    std::array<char, 128> content;
++    window_text_t text;
++};
++
++class ScreenHelpFWUpdate final : public BuzaTitledScreen {
++public:
++    ScreenHelpFWUpdate();
++
++private:
++    window_text_t download;
++    window_text_t link;
++    window_text_t install;
++};
+diff --git a/src/gui/buza_titled_screen.cpp b/src/gui/buza_titled_screen.cpp
+new file mode 100644
+index 0000000..893d4e9
+--- /dev/null
++++ b/src/gui/buza_titled_screen.cpp
+@@ -0,0 +1,23 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: a whole screen that looks like the dialogs, see buza_titled_screen.hpp.
++#include "buza_titled_screen.hpp"
++
++BuzaTitledScreen::BuzaTitledScreen(const string_view_utf8 &header_text, const img::Resource *header_icon, const string_view_utf8 &title_text)
++    : header(this, header_text)
++    , title(this, GuiDefaults::DialogTitleRect, is_multiline::no, is_closed_on_click_t::no, title_text)
++    , title_line(this, GuiDefaults::DialogLineRect)
++    , back(this, GuiDefaults::GetButtonRect(GuiDefaults::RectScreen), PhaseResponses { Response::Back }) {
++    header.SetIcon(header_icon);
++    title.set_font(Font::normal);
++    title.SetAlignment(Align_t::LeftBottom());
++    title.SetTextColor(COLOR_BRAND);
++    title_line.SetBackColor(COLOR_DARK_GRAY);
++}
++
++void BuzaTitledScreen::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    if (event == GUI_event_t::CLICK) {
++        close_screen();
++        return;
++    }
++    screen_t::windowEvent(sender, event, param);
++}
+diff --git a/src/gui/buza_titled_screen.hpp b/src/gui/buza_titled_screen.hpp
+index 50ea44b..974449d 100644
+--- a/src/gui/buza_titled_screen.hpp
++++ b/src/gui/buza_titled_screen.hpp
+@@ -11,18 +11,15 @@
+ #include <window_text.hpp>
+ 
+ class BuzaTitledScreen : public screen_t {
++public:
++    /// Between the title and Back
++    static constexpr Rect16 content_rect = Rect16::fromLTRB(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop,
++        GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin, GuiDefaults::GetButtonRect(GuiDefaults::RectScreen).Top());
++
+ protected:
+-    BuzaTitledScreen(const string_view_utf8 &header_text, const img::Resource *header_icon, const string_view_utf8 &title_text)
+-        : header(this, header_text)
+-        , title(this, GuiDefaults::DialogTitleRect, is_multiline::no, is_closed_on_click_t::no, title_text)
+-        , title_line(this, GuiDefaults::DialogLineRect)
+-        , back(this, GuiDefaults::GetButtonRect(GuiDefaults::RectScreen), PhaseResponses { Response::Back }) {
+-        header.SetIcon(header_icon);
+-        title.set_font(Font::normal);
+-        title.SetAlignment(Align_t::LeftBottom());
+-        title.SetTextColor(COLOR_BRAND);
+-        title_line.SetBackColor(COLOR_DARK_GRAY);
+-    }
++    BuzaTitledScreen(const string_view_utf8 &header_text, const img::Resource *header_icon, const string_view_utf8 &title_text);
++
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ 
+     window_header_t header;
+ 
+diff --git a/src/gui/screen_help_fw_update.cpp b/src/gui/screen_help_fw_update.cpp
+index 23cad80..f3b74da 100644
+--- a/src/gui/screen_help_fw_update.cpp
++++ b/src/gui/screen_help_fw_update.cpp
+@@ -3,6 +3,8 @@
+  */
+ 
+ #include "screen_help_fw_update.hpp"
++
++#if !BUZA_ROT90 // see buza_info_screens.hpp
+ #include "ScreenHandler.hpp"
+ #include "sound.hpp"
+ #include <config_store/store_instance.hpp>
+@@ -28,19 +30,6 @@ static const constexpr Rect16 descr_rect = Rect16(col_0, row_0, col_0_w, descr_h
+ static const constexpr Rect16 QR_rect = Rect16(col_1, row_0, GuiDefaults::QRSize, GuiDefaults::QRSize);
+ static const constexpr Rect16 help_rect = Rect16(col_0, row_1, tot_w, height(Font::normal) * 4);
+ static constexpr const char *txt_descr = N_("Download and copy the firmware (.bbf) file to the USB flash drive. Insert the drive into the printer and turn it on or restart it. Confirm the installation of the new firmware.");
+-#elif HAS_MINI_DISPLAY() && BUZA_ROT90
+-// GUI v2: two steps of two lines, the address of the MK2.7 firmware between them, Back button at the bottom
+-constexpr size_t text_x = 10;
+-constexpr size_t text_w = 300;
+-constexpr size_t text_h = height(Font::normal) * 2;
+-constexpr size_t row_link = row_0 + text_h + 10;
+-static const constexpr Rect16 descr_rect = Rect16(text_x, row_0, text_w, text_h);
+-static const constexpr Rect16 link_rect = Rect16(text_x, row_link, text_w, height(Font::small));
+-static const constexpr Rect16 descr_rect2 = Rect16(text_x, row_link + height(Font::small) + 10, text_w, text_h);
+-static constexpr const char *txt_descr = N_("Download the MK2.7 firmware (.bbf) to a USB stick:");
+-static constexpr const char *txt_link = "github.com/davidkerny/Buza_MK2.7/releases";
+-static constexpr const char *txt_descr2 = N_("Insert it, restart the printer and confirm.");
+-static_assert(std::char_traits<char>::length(txt_link) * width(Font::small) <= text_w);
+ #elif HAS_MINI_DISPLAY()
+ constexpr size_t col_0 = 10;
+ constexpr size_t col_0_w = 120;
+@@ -59,11 +48,7 @@ static constexpr const char *txt_descr = N_("Download the firmware (.bbf) file t
+ static constexpr const char *txt_descr2 = N_("Insert the drive into the printer and turn it on or restart it. Confirm the installation.");
+ #endif
+ 
+-#if BUZA_ROT90
+-static constexpr const char *txt_header = N_("Firmware Update");
+-#else
+ static constexpr const char *txt_header = N_("How to update firmware?");
+-#endif
+ 
+ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+     : screen_t()
+@@ -72,24 +57,12 @@ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+ #if HAS_MINI_DISPLAY()
+     , description2(this, descr_rect2, is_multiline::yes)
+ #endif
+-#if BUZA_ROT90
+-    , link(this, link_rect, is_multiline::no)
+-#else
+     , help(this, help_rect, is_multiline::yes)
+     , qr(this, QR_rect, Align_t::RightTop())
+-#endif
+     , radio(this, GuiDefaults::GetButtonRect(GetRect()), Responses_Back) {
+     CaptureNormalWindow(radio);
+ 
+-#if BUZA_ROT90
+-    for (window_text_t *t : { &description, &link, &description2 }) {
+-        t->SetPadding({ 0, 0, 0, 0 });
+-    }
+-    link.set_font(Font::small);
+-    link.SetTextColor(COLOR_ORANGE);
+-    link.SetText(string_view_utf8::MakeCPUFLASH(txt_link));
+-    description2.SetText(_(txt_descr2));
+-#elif HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY()
+     description.set_font(Font::special);
+     help.set_font(Font::special);
+     description2.set_font(Font::special);
+@@ -99,14 +72,11 @@ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+     header.SetIcon(&img::info_16x16);
+     header.SetText(_(txt_header));
+ 
+-#if !BUZA_ROT90
+     qr.get_string_builder().append_printf("prusa.io/%s-firmware", PrinterModelInfo::current().help_url);
+-#endif
+ 
+     description.SetAlignment(Align_t::LeftTop());
+     description.SetText(_(txt_descr));
+ 
+-#if !BUZA_ROT90
+     help.SetAlignment(Align_t::LeftTop());
+     {
+         StringBuilder sb(help_text);
+@@ -115,7 +85,6 @@ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+         sb.append_string(qr);
+         help.SetText(string_view_utf8::MakeRAM(help_text.data()));
+     }
+-#endif
+ }
+ 
+ void ScreenHelpFWUpdate::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t event, [[maybe_unused]] void *param) {
+@@ -137,3 +106,4 @@ void ScreenHelpFWUpdate::windowEvent([[maybe_unused]] window_t *sender, GUI_even
+         break;
+     }
+ }
++#endif
+diff --git a/src/gui/screen_help_fw_update.hpp b/src/gui/screen_help_fw_update.hpp
+index de7f62c..5d7bbc1 100644
+--- a/src/gui/screen_help_fw_update.hpp
++++ b/src/gui/screen_help_fw_update.hpp
+@@ -2,6 +2,10 @@
+  * @file screen_help_fw_update.hpp
+  */
+ #pragma once
++#include <guiconfig/guiconfig.h>
++#if BUZA_ROT90
++    #include "buza_info_screens.hpp"
++#else
+ #include "gui.hpp"
+ #include "screen.hpp"
+ #include "window_text.hpp"
+@@ -9,9 +13,7 @@
+ #include "status_footer.hpp"
+ #include "radio_button.hpp"
+ #include <guiconfig/guiconfig.h>
+-#if !BUZA_ROT90
+-    #include <gui/qr.hpp>
+-#endif
++#include <gui/qr.hpp>
+ 
+ class ScreenHelpFWUpdate : public screen_t {
+     window_header_t header;
+@@ -19,17 +21,11 @@ class ScreenHelpFWUpdate : public screen_t {
+ #if HAS_MINI_DISPLAY()
+     window_text_t description2;
+ #endif
+-#if BUZA_ROT90
+-    window_text_t link;
+-#else
+     window_text_t help;
+     QRDynamicStringWindow<32> qr;
+-#endif
+     RadioButton radio;
+ 
+-#if !BUZA_ROT90
+     std::array<char, 128> help_text;
+-#endif
+ 
+ public:
+     ScreenHelpFWUpdate();
+@@ -37,3 +33,4 @@ public:
+ protected:
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ };
++#endif
+diff --git a/src/gui/screen_menu_version_info.hpp b/src/gui/screen_menu_version_info.hpp
+index ca062df..58742b5 100644
+--- a/src/gui/screen_menu_version_info.hpp
++++ b/src/gui/screen_menu_version_info.hpp
+@@ -7,7 +7,9 @@
+ #include "printers.h"
+ 
+ // conditional parent alias include
+-#if PRINTER_IS_PRUSA_MINI()
++#if BUZA_ROT90
++    #include "buza_info_screens.hpp"
++#elif PRINTER_IS_PRUSA_MINI()
+     #include "screen_menu_version_info_mini.hpp"
+ #else
+     #include "screen_menu_version_info_non_mini.hpp"
+diff --git a/src/gui/screen_menu_version_info_mini.hpp b/src/gui/screen_menu_version_info_mini.hpp
+index 5b9029d..934b083 100644
+--- a/src/gui/screen_menu_version_info_mini.hpp
++++ b/src/gui/screen_menu_version_info_mini.hpp
+@@ -15,14 +15,8 @@ class ScreenMenuVersionInfo : public screen_t {
+     static constexpr uint8_t blank_space_h = 10; // Visual bottom padding for HELP string
+     std::array<char, VERSION_INFO_STR_MAXLEN> version_info_str;
+     constexpr static const char *label = N_("VERSION INFO");
+-#if BUZA_ROT90
+-    // landscape: Return row 24..66, the 9 info lines below it in Font::small (10 x 14 px + 10 px pad up to the footer)
+-    static constexpr size_t helper_lines = 10;
+-    static constexpr Font helper_font = Font::small;
+-#else
+     static constexpr size_t helper_lines = 10;
+     static constexpr Font helper_font = Font::normal;
+-#endif
+ 
+     MenuInfoContainer container;
+     window_menu_t menu;
+diff --git a/src/gui/version_info_ST7789V.cpp b/src/gui/version_info_ST7789V.cpp
+index 27ba4e9..4f2508a 100644
+--- a/src/gui/version_info_ST7789V.cpp
++++ b/src/gui/version_info_ST7789V.cpp
+@@ -3,6 +3,8 @@
+  */
+ 
+ #include "screen_menu_version_info.hpp"
++
++#if !BUZA_ROT90 // see buza_info_screens.hpp
+ #include "config.h"
+ #include <version/version.hpp>
+ #include "shared_config.h" //BOOTLOADER_VERSION_ADDRESS
+@@ -40,11 +42,7 @@ ScreenMenuVersionInfo::ScreenMenuVersionInfo()
+     }
+ 
+     // TODO: Oh, this is bad. Someone really has to fix text wrapping.
+-#if BUZA_ROT90
+-    const int max_chars_per_line = (GuiDefaults::ScreenWidth - 2 * GuiDefaults::MenuPaddingItems.left) / width(helper_font); // 320 px, not 240
+-#else
+     const int max_chars_per_line = 18;
+-#endif
+     int project_version_full_len = strlen(version::project_version_full);
+ 
+     for (int i = 0; i < project_version_full_len; i += max_chars_per_line) {
+@@ -74,3 +72,4 @@ ScreenMenuVersionInfo::ScreenMenuVersionInfo()
+     help.SetText(string_view_utf8::MakeRAM(version_info_str.data()));
+     EnableLongHoldScreenAction();
+ }
++#endif
+-- 
+2.56.1.windows.1
+

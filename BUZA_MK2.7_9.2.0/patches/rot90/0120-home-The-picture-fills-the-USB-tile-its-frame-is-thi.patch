@@ -1,0 +1,142 @@
+From 288d7b7fca9c87d88326662e294856e2a40ebc2a Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 12:20:36 +0100
+Subject: [PATCH] home: The picture fills the USB tile, its frame is thin
+
+The frame is orange with the focus and black without it. The button under the
+picture then stands alone with four round corners like the other tiles.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_printing_widgets.cpp | 11 +++++------
+ src/gui/buza_text_button.cpp      | 29 ++++++++++++++++++-----------
+ src/gui/buza_text_button.hpp      | 15 +++++++++------
+ 3 files changed, 32 insertions(+), 23 deletions(-)
+
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 0200ed0..ef540f8 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -110,12 +110,11 @@ void BuzaHomePicture::update(bool usb_inserted) {
+ }
+ 
+ void BuzaHomePicture::draw_picture(Rect16 slot) {
+-    const Color back = tile.fill_color();
+-    if (content != no_usb && buza_big_thumb::draw(nullptr, slot, back, GuiDefaults::BuzaCornerRadius)) {
+-        return;
++    static constexpr uint8_t radius = GuiDefaults::BuzaCornerRadius;
++    if (content == no_usb || !buza_big_thumb::draw(nullptr, slot, COLOR_BLACK, radius)) {
++        buza_draw_placeholder(slot, buza_big_thumb::placeholder(), COLOR_BLACK, ropfn { .buza_grey = content == no_usb });
+     }
+-    buza_draw_placeholder(slot, buza_big_thumb::placeholder(), COLOR_BLACK, ropfn { .buza_grey = content == no_usb });
+-    display::round_corners(slot, back, GuiDefaults::BuzaCornerRadius);
++    display::round_corners(slot, tile.frame_color(), radius);
+ }
+ 
+ bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_t height, Color back, uint8_t corner_radius) {
+@@ -139,7 +138,7 @@ bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_
+ }
+ 
+ void buza_draw_placeholder(Rect16 slot, uint8_t pick, Color back, ropfn rop) {
+-    // 136x124 on black, drawn 1:1 and centred; the slot of the home screen is smaller
++    // 136x124 on black, drawn 1:1 and centred; the slot of the home screen is not so high
+     static constexpr const img::Resource *pictures[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
+     const img::Resource &picture = *pictures[pick];
+     display::fill_rect(slot, COLOR_BLACK);
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index 8d0c087..667bcc5 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -87,8 +87,12 @@ void BuzaHomeTile::set_look(Look set) {
+     Invalidate();
+ }
+ 
++Color BuzaHomeTile::frame_color() const {
++    return is_highlighted() ? COLOR_ORANGE : screen_color();
++}
++
+ Color BuzaHomeTile::fill_color() const {
+-    return IsFocused() && !IsShadowed() ? COLOR_ORANGE : btn_fill;
++    return is_highlighted() ? COLOR_ORANGE : btn_fill;
+ }
+ 
+ const img::Resource &BuzaHomeTile::glyph() const {
+@@ -138,22 +142,25 @@ void BuzaHomeTile::draw_line(Rect16 rc, int16_t label_middle) const {
+ }
+ 
+ void BuzaHomeTile::draw_around_picture() const {
+-    // The picture stays on the display when the focus comes or goes, only the tile around it changes its colour
++    // The picture stays on the display when the focus comes or goes, only its frame and the button change their colour
+     static constexpr uint8_t radius = GuiDefaults::BuzaCornerRadius;
+     const Rect16 rc = GetRect();
+     const Rect16 picture = picture_rect(rc);
+-    const Rect16 bottom(rc.Left(), picture.Top() + picture.Height(), rc.Width(), margin + label_height);
++    const Color around = frame_color();
++    display::fill_rect(Rect16(rc.Left(), rc.Top(), rc.Width(), frame), around);
++    display::fill_rect(Rect16(rc.Left(), picture.Top(), frame, picture.Height()), around);
++    display::fill_rect(Rect16(picture.Left() + picture.Width(), picture.Top(), frame, picture.Height()), around);
++    display::round_corners(rc, screen_color(), radius, MIC_TOP_LEFT | MIC_TOP_RIGHT, around); // no pixel of them is in the picture
++    display::round_corners(picture, around, radius);
++
++    // With the focus the button grows out of the frame, without it stands alone like the other tiles
++    const Rect16 button(rc.Left(), picture.Top() + picture.Height(), rc.Width(), button_height);
+     const Color fill = fill_color();
+-    display::draw_rounded_rect(Rect16(rc.Left(), rc.Top(), rc.Width(), margin), screen_color(), fill, radius, MIC_TOP_LEFT | MIC_TOP_RIGHT);
+-    display::fill_rect(Rect16(rc.Left(), picture.Top(), margin, picture.Height()), fill);
+-    display::fill_rect(Rect16(picture.Left() + picture.Width(), picture.Top(), margin, picture.Height()), fill);
+-    display::draw_rounded_rect(bottom, screen_color(), fill, radius, MIC_BOT_LEFT | MIC_BOT_RIGHT);
+-    display::round_corners(picture, fill, radius);
+-
++    display::draw_rounded_rect(button, screen_color(), fill, radius, is_highlighted() ? MIC_BOT_LEFT | MIC_BOT_RIGHT : MIC_ALL_CORNERS);
+     if (IsShadowed()) {
+-        draw_glyph_and_text(bottom, nullptr, fill, label_color()); // "No USB" alone in the middle
++        draw_glyph_and_text(button, nullptr, fill, label_color()); // "No USB" alone in the middle
+     } else {
+-        draw_line(bottom, 88);
++        draw_line(button, 88);
+     }
+ }
+ 
+diff --git a/src/gui/buza_text_button.hpp b/src/gui/buza_text_button.hpp
+index d0e0be7..0b24702 100644
+--- a/src/gui/buza_text_button.hpp
++++ b/src/gui/buza_text_button.hpp
+@@ -47,26 +47,29 @@ public:
+ 
+     enum class Look : uint8_t {
+         classic, ///< 96x80: glyph above a small label
+-        picture, ///< a picture (BuzaHomePicture draws it) above the glyph and a big label
++        picture, ///< a picture (BuzaHomePicture draws it) above a button with the glyph and a big label
+         row, ///< glyph left, big label centred in the rest
+         glyph, ///< glyph only
+     };
+     void set_look(Look set);
+ 
+-    Color fill_color() const;
+-
+     /// Place for the picture in a tile with Look::picture
+     static constexpr Rect16 picture_rect(Rect16 tile) {
+-        return Rect16(tile.Left() + margin, tile.Top() + margin, tile.Width() - 2 * margin, tile.Height() - 2 * margin - label_height);
++        return Rect16(tile.Left() + frame, tile.Top() + frame, tile.Width() - 2 * frame, tile.Height() - frame - button_height);
+     }
+ 
++    /// Around the picture: orange with the focus, else it can't be told from the screen
++    Color frame_color() const;
++
+ protected:
+     void unconditionalDraw() override;
+ 
+ private:
+-    static constexpr int16_t margin = 8; ///< inside the tile, the same as between the tiles
+-    static constexpr int16_t label_height = 44; ///< under the picture, the same as the row of small tiles
++    static constexpr int16_t frame = 2; ///< around the picture
++    static constexpr int16_t button_height = 52; ///< under the picture
+ 
++    bool is_highlighted() const { return IsFocused() && !IsShadowed(); }
++    Color fill_color() const;
+     void draw_around_picture() const;
+     /// Glyph left, big label with its middle \p label_middle px from the left edge of \p rc
+     void draw_line(Rect16 rc, int16_t label_middle) const;
+-- 
+2.56.1.windows.1
+

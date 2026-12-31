@@ -1,0 +1,1771 @@
+From 42aa438174da496c2d536a3ba338eae7ea0c0455 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 09:26:26 +0100
+Subject: [PATCH] editor: A cursor in the line, the keyboard keeps the lines
+ around
+
+Lines, a click = the cursor in the line, a click = the keyboard. Enter
+splits the line, backspace at its start joins it with the one above.
+The menu says the number of the line and Go to knows ten places: a line
+number, the next layer, a text... An arrow marks what opens a list.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/ScreenFactory.hpp                     |   2 +-
+ src/gui/buza_item_menu.cpp                    |  17 +-
+ src/gui/buza_item_menu.hpp                    |   4 +-
+ src/gui/dialogs/CMakeLists.txt                |   1 +
+ src/gui/dialogs/dialog_text_input.cpp         | 212 ++++++---
+ src/gui/dialogs/dialog_text_input.hpp         |  54 ++-
+ .../dialogs/dialog_text_input_layout.in.cpp   |   1 +
+ src/gui/dialogs/edited_text.cpp               |  82 ++++
+ src/gui/dialogs/edited_text.hpp               |  57 +++
+ src/gui/dialogs/window_edited_text.cpp        |  94 +---
+ src/gui/dialogs/window_edited_text.hpp        |  41 +-
+ src/gui/screen_gcode_editor.cpp               | 449 +++++++++++++++---
+ src/gui/screen_gcode_editor.hpp               |  89 +++-
+ 13 files changed, 808 insertions(+), 295 deletions(-)
+ create mode 100644 src/gui/dialogs/edited_text.cpp
+ create mode 100644 src/gui/dialogs/edited_text.hpp
+
+diff --git a/src/gui/ScreenFactory.hpp b/src/gui/ScreenFactory.hpp
+index 92c1249..572a207 100644
+--- a/src/gui/ScreenFactory.hpp
++++ b/src/gui/ScreenFactory.hpp
+@@ -14,7 +14,7 @@ class ScreenFactory {
+ #if PRINTER_IS_PRUSA_XL()
+     using Storage = std::array<uint8_t, 4280>;
+ #elif PRINTER_IS_PRUSA_MINI() && defined(BUZA_FOOTER_1X4)
+-    using Storage = std::array<uint8_t, 3416>; // BUZA: 4 footer items per line make screen_printing 40 B bigger
++    using Storage = std::array<uint8_t, 4040>; // BUZA: ScreenGcodeEditor is the biggest one
+ #elif PRINTER_IS_PRUSA_MINI()
+     using Storage = std::array<uint8_t, 3368>;
+ #elif HAS_INDX()
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index be3218f..56dc1be 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -31,6 +31,12 @@ namespace {
+     constexpr int16_t left = 116; ///< the arrow starts here, the names in the list stay readable
+     constexpr int16_t right = GuiDefaults::ScreenWidth - 8;
+ 
++    constexpr Rect16::Width_t submenu_arrow_width = 12; ///< "Insert command" and the arrow just fit
++
++    constexpr bool opens_another_menu(Action action) {
++        return action == Action::insert_command || action == Action::go_to;
++    }
++
+     constexpr IWindowMenuItemColorScheme card_scheme {
+         .back { .focused = GuiDefaults::MenuColorFocusedBack, .unfocused = card_color },
+         .behind = card_color,
+@@ -62,10 +68,10 @@ namespace {
+             return N_("New line");
+         case Action::insert_command:
+             return N_("Insert command");
+-        case Action::go_to_start:
+-            return N_("Go to start");
+-        case Action::go_to_end:
+-            return N_("Go to end");
++        case Action::undo:
++            return N_("Undo");
++        case Action::go_to:
++            return N_("Go to");
+         case Action::save_file:
+             return N_("Save");
+         case Action::edit:
+@@ -128,7 +134,8 @@ namespace {
+                 item.SetLabel(_("Sort by")); // the long one of the settings does not fit
+                 item.set_behavior(MenuItemSelectMenu::Behavior::quick_cycle);
+             } else {
+-                variant.emplace<CardItem<WindowMenuItem>>(_(label(action)), action == Action::return_ ? &img::folder_up_16x16 : nullptr);
++                variant.emplace<CardItem<WindowMenuItem>>(_(label(action)), opens_another_menu(action) ? submenu_arrow_width : Rect16::Width_t(0),
++                    action == Action::return_ ? &img::folder_up_16x16 : nullptr);
+             }
+         }
+ 
+diff --git a/src/gui/buza_item_menu.hpp b/src/gui/buza_item_menu.hpp
+index 356c617..38a2db0 100644
+--- a/src/gui/buza_item_menu.hpp
++++ b/src/gui/buza_item_menu.hpp
+@@ -38,8 +38,8 @@ enum class Action : uint8_t {
+     // lines of a G-code
+     new_line,
+     insert_command,
+-    go_to_start,
+-    go_to_end,
++    undo,
++    go_to,
+     save_file,
+ 
+     // filaments
+diff --git a/src/gui/dialogs/CMakeLists.txt b/src/gui/dialogs/CMakeLists.txt
+index d03d32c..3df5da7 100644
+--- a/src/gui/dialogs/CMakeLists.txt
++++ b/src/gui/dialogs/CMakeLists.txt
+@@ -4,6 +4,7 @@ target_sources(
+   firmware
+   PRIVATE dialog_menu_virtual.cpp
+           dialog_text_input.cpp
++          edited_text.cpp
+           DialogHandler.cpp
+           DialogTimed.cpp
+           i_radio_button.cpp
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index 919cfa3..23d644d 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -5,6 +5,7 @@
+ #include <sound.hpp>
+ #include <img_resources.hpp>
+ #include <gui/event/knob_event.hpp>
++#include <window_edited_text.hpp>
+ #include <utility>
+ #include "timing.h"
+ #include <bsod/bsod.h>
+@@ -90,6 +91,7 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+         { SpecialButton::clear, &img::clear_24x18 },
+         { SpecialButton::backspace, &img::backspace_24x18 },
+         { SpecialButton::space, &img::space_24x18 },
++        { SpecialButton::enter, "Ent" },
+ #else
+     { SpecialButton::ok, &img::ok_44x33 },
+         { SpecialButton::cancel, &img::cancel_44x33 },
+@@ -98,6 +100,9 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+         { SpecialButton::space, &img::space_44x33 },
+ #endif
+ 
++#if !BUZA_ROT90
++        { SpecialButton::enter, "" }, // no layout has it
++#endif
+         { SpecialButton::uppercase, "ABC" },
+         { SpecialButton::lowercase, "abc" },
+         { SpecialButton::symbols, "!&$" },
+@@ -106,22 +111,31 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+ 
+ } // namespace
+ 
+-DialogTextInput::DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys)
+-    : forbidden_(forbidden)
+-    , keys_(keys)
+-    , ui { .txt_edited { buffer } } {
+-    ui.txt_prompt.SetText(prompt);
+-    setup_ui();
++DialogTextInput::DialogTextInput(Rect16 rect, EditedText &text, std::string_view forbidden, Keys keys, uint8_t focused_key)
++    : IDialog(rect)
++    , text_(text)
++    , forbidden_(forbidden)
++    , keys_(keys) {
++    setup_buttons();
++    switch (keys) {
++    case Keys::text:
++        set_keyboard_layout(layout_text_lowercase);
++        break;
+ #if BUZA_ROT90
+-    set_keyboard_layout(keys == Keys::gcode ? layout_gcode : layout_text_lowercase);
+-#else
+-    set_keyboard_layout(layout_text_lowercase);
++    case Keys::numbers:
++        set_keyboard_layout(layout_numbers);
++        break;
++    case Keys::gcode:
++    case Keys::gcode_lines:
++        set_keyboard_layout(layout_gcode);
++        break;
+ #endif
++    }
+ 
+     CaptureNormalWindow(*this);
+ 
+     // We need to set focus to something, otherwise touch wouldn't work
+-    ui.btn_matrix[0].SetFocus();
++    buttons_[focused_key].SetFocus();
+ }
+ 
+ uint16_t DialogTextInput::get_max_prompt_length() {
+@@ -129,9 +143,62 @@ uint16_t DialogTextInput::get_max_prompt_length() {
+ };
+ 
+ bool DialogTextInput::exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys) {
+-    DialogTextInput dlg(prompt, buffer, forbidden, keys);
++    EditedText text(buffer);
++    DialogTextInput dialog(GuiDefaults::DialogFrameRect, text, forbidden, keys);
++
++    // Only the keys take the focus
++    window_text_t title(&dialog, prompt_rect, is_multiline::no, is_closed_on_click_t::no, prompt);
++    title.SetTextColor(COLOR_BRAND);
++    title.auto_select_font(GuiDefaults::FontBig);
++    title.SetAlignment(Align_t::LeftBottom());
++    title.set_enabled(false);
++#if BUZA_ROT90
++    BasicWindow line(&dialog, GuiDefaults::DialogLineRect);
++    line.SetBackColor(COLOR_DARK_GRAY);
++    line.set_enabled(false);
++#endif
++    WindowEditedText view(&dialog, text_rect, text);
++    view.set_enabled(false);
++
++    return dialog.run(view) == Result::ok;
++}
++
++#if BUZA_ROT90
++int16_t DialogTextInput::keys_top() {
++    return buttons_rect.Top() - button_padding;
++}
++
++DialogTextInput::Result DialogTextInput::exec_keys(EditedText &text, window_t &view, uint8_t &focused_key) {
++    DialogTextInput dialog(Rect16::fromLTRB(0, keys_top(), GuiDefaults::ScreenWidth, GuiDefaults::ScreenHeight), text, {}, Keys::gcode_lines, focused_key);
++    const Result result = dialog.run(view);
++    for (uint8_t i = 0; i < button_count; ++i) {
++        if (dialog.buttons_[i].IsFocused()) {
++            focused_key = i;
++        }
++    }
++    return result;
++}
++#endif
++
++DialogTextInput::Result DialogTextInput::run(window_t &view) {
++    view_ = &view;
+     Screens::Access()->gui_loop_until_dialog_closed();
+-    return !dlg.cancelled_;
++    text_.finish();
++    text_.is_cursor_highlighted = false;
++    return result_;
++}
++
++bool DialogTextInput::writes_lines() const {
++#if BUZA_ROT90
++    return keys_ == Keys::gcode_lines;
++#else
++    return false;
++#endif
++}
++
++void DialogTextInput::close(Result result) {
++    result_ = result;
++    close_dialog();
+ }
+ 
+ void DialogTextInput::screenEvent([[maybe_unused]] window_t *sender, GUI_event_t event, [[maybe_unused]] void *const param) {
+@@ -145,14 +212,14 @@ void DialogTextInput::screenEvent([[maybe_unused]] window_t *sender, GUI_event_t
+         }
+ 
+         sound::play(SoundType::button_echo);
+-        cancelled_ = true;
+-        close_dialog();
++        close(Result::cancelled);
+         return;
+ 
+     case GUI_event_t::LOOP:
+         // If the user has not edited the char for some time, flush it
+-        if (ui.txt_edited.unfinished() && ticks_diff(ticks_ms(), last_char_edit_ms_) > 1000) {
+-            ui.txt_edited.finish();
++        if (text_.unfinished() && ticks_diff(ticks_ms(), last_char_edit_ms_) > 1000) {
++            text_.finish();
++            view_->Invalidate();
+             update_ui_enabled();
+         }
+         break;
+@@ -174,16 +241,20 @@ void DialogTextInput::windowEvent(window_t *sender, GUI_event_t event, void *par
+             key_to_return_to_ = GetFocusedWindow();
+             ResetFocusedWindow();
+             key_to_return_to_->Invalidate();
+-            ui.txt_edited.finish();
+-            ui.txt_edited.highlight_cursor(true);
++            text_.finish();
++            text_.is_cursor_highlighted = true;
++            view_->Invalidate();
+             update_ui_enabled();
++        } else if (writes_lines()) {
++            close(Result::hold);
+         }
+         return;
+ 
+     case GUI_event_t::CLICK:
+         if (moves_cursor) {
+             std::exchange(key_to_return_to_, nullptr)->SetFocus();
+-            ui.txt_edited.highlight_cursor(false);
++            text_.is_cursor_highlighted = false;
++            view_->Invalidate();
+             return;
+         }
+         break;
+@@ -191,7 +262,8 @@ void DialogTextInput::windowEvent(window_t *sender, GUI_event_t event, void *par
+     case GUI_event_t::KNOB:
+         if (moves_cursor) {
+             auto &ctx = *static_cast<GuiEventContext *>(param);
+-            if (ui.txt_edited.move_cursor(ctx.event.value<gui_event::KnobEvent>().diff)) {
++            if (text_.move_cursor(ctx.event.value<gui_event::KnobEvent>().diff)) {
++                view_->Invalidate();
+                 ctx.accept();
+                 sound::play(SoundType::encoder_move);
+             }
+@@ -206,59 +278,33 @@ void DialogTextInput::windowEvent(window_t *sender, GUI_event_t event, void *par
+     IDialog::windowEvent(sender, event, param);
+ }
+ 
+-void DialogTextInput::setup_ui() {
+-    // Setup prompt text
+-    {
+-        auto &wnd = ui.txt_prompt;
+-        wnd.SetRect(prompt_rect);
+-        wnd.SetTextColor(COLOR_BRAND);
+-        wnd.auto_select_font(GuiDefaults::FontBig);
+-        wnd.SetAlignment(Align_t::LeftBottom());
+-        wnd.set_enabled(false);
+-
+-        RegisterSubWin(wnd);
+-    }
+-
+-#if BUZA_ROT90
+-    ui.prompt_line.SetRect(GuiDefaults::DialogLineRect);
+-    ui.prompt_line.SetBackColor(COLOR_DARK_GRAY);
+-    ui.prompt_line.set_enabled(false);
+-    RegisterSubWin(ui.prompt_line);
+-#endif
++void DialogTextInput::setup_buttons() {
++    const auto button_callback = [this](window_t &button) { this->button_callback(button); };
+ 
+-    ui.txt_edited.SetRect(text_rect);
+-    ui.txt_edited.set_enabled(false); // only the keys take the focus
+-    RegisterSubWin(ui.txt_edited);
+-
+-    // Setup buttons matrix
+-    {
+-        const auto button_callback = [this](window_t &button) { this->button_callback(button); };
+-
+-        for (int i = 0; i < button_count; i++) {
+-            const auto col = i % button_cols;
+-            const auto row = i / button_cols;
+-            auto &btn = ui.btn_matrix[i];
++    for (int i = 0; i < button_count; i++) {
++        const auto col = i % button_cols;
++        const auto row = i / button_cols;
++        auto &btn = buttons_[i];
+ 
+-            btn.callback = button_callback;
++        btn.callback = button_callback;
+ 
+-            btn.SetRect(Rect16(buttons_rect.Left() + col * button_grid_item_size.w + button_padding, buttons_rect.Top() + row * button_grid_item_size.h + button_padding, button_size.w, button_size.h));
+-            btn.SetRoundCorners();
+-            btn.SetAlignment(Align_t::Center());
+-            btn.set_font(Font::big);
+-            btn.SetTextColor(button_text_color_scheme);
++        btn.SetRect(Rect16(buttons_rect.Left() + col * button_grid_item_size.w + button_padding, buttons_rect.Top() + row * button_grid_item_size.h + button_padding, button_size.w, button_size.h));
++        btn.SetRoundCorners();
++        btn.SetAlignment(Align_t::Center());
++        btn.set_font(Font::big);
++        btn.SetTextColor(button_text_color_scheme);
+ 
+-            RegisterSubWin(btn);
+-        }
++        RegisterSubWin(btn);
+     }
+ 
+     Invalidate();
+ }
+ 
+ void DialogTextInput::update_ui_enabled() {
+-    const bool is_full = ui.txt_edited.is_full();
++    const bool is_full = text_.is_full();
+ 
+     for (int i = 0; i < button_count; i++) {
+-        auto &btn = ui.btn_matrix[i];
++        auto &btn = buttons_[i];
+         const ButtonRec &rec = (*current_layout_)[i / button_cols][i % button_cols];
+ 
+         // We're using shadowing instead of disabling because it would screw up focusing & knob control
+@@ -270,7 +316,7 @@ void DialogTextInput::set_keyboard_layout(const ButtonsLayout &layout) {
+     current_layout_ = &layout;
+ 
+     for (int i = 0; i < button_count; i++) {
+-        auto &btn = ui.btn_matrix[i];
++        auto &btn = buttons_[i];
+         const ButtonRec &rec = layout[i / button_cols][i % button_cols];
+         const bool is_special = rec.is_special();
+ 
+@@ -278,7 +324,8 @@ void DialogTextInput::set_keyboard_layout(const ButtonsLayout &layout) {
+         btn.SetBackColor(is_special ? special_button_background_color_scheme : button_background_color_scheme);
+ 
+         if (is_special) {
+-            const auto &label = special_button_labels[rec.to_special_button()];
++            const auto button = rec.to_special_button();
++            const auto &label = special_button_labels[button == SpecialButton::cancel && writes_lines() ? SpecialButton::enter : button];
+             if (std::holds_alternative<const img::Resource *>(label)) {
+                 btn.set_icon(std::get<const img::Resource *>(label));
+             } else {
+@@ -305,35 +352,40 @@ void dialog_text_input::DialogTextInput::button_callback(window_t &button) {
+     }
+ 
+     // Determine which button from the array the user pressed
+-    int button_ix = reinterpret_cast<window_text_button_t *>(&button) - ui.btn_matrix;
++    int button_ix = static_cast<WindowButton *>(&button) - buttons_;
+     debug_assert(button_ix >= 0 && button_ix < button_count);
+ 
+     const ButtonRec &rec = (*current_layout_)[button_ix / button_cols][button_ix % button_cols];
+-    auto &text = ui.txt_edited;
+ 
+     switch (rec.to_special_button()) {
+ 
+     case SpecialButton::ok:
+-        cancelled_ = false;
+-        close_dialog();
++        close(Result::ok);
+         return;
+ 
+     case SpecialButton::cancel:
+-        cancelled_ = true;
+-        close_dialog();
++        close(writes_lines() ? Result::enter : Result::cancelled);
+         return;
+ 
+     case SpecialButton::clear:
+-        text.clear();
++        if (writes_lines()) {
++            close(Result::clear);
++            return;
++        }
++        text_.clear();
+         break;
+ 
+     case SpecialButton::backspace:
+-        text.backspace();
++        if (writes_lines() && text_.cursor() == 0) {
++            close(Result::backspace);
++            return;
++        }
++        text_.backspace();
+         break;
+ 
+     case SpecialButton::space:
+-        text.type(' ');
+-        text.finish();
++        text_.type(' ');
++        text_.finish();
+         break;
+ 
+     case SpecialButton::lowercase:
+@@ -350,37 +402,41 @@ void dialog_text_input::DialogTextInput::button_callback(window_t &button) {
+ 
+     case SpecialButton::numbers:
+ #if BUZA_ROT90
+-        set_keyboard_layout(keys_ == Keys::gcode ? layout_gcode : layout_numbers);
++        set_keyboard_layout(keys_ == Keys::gcode || writes_lines() ? layout_gcode : layout_numbers);
+ #elif HAS_NUMBERS_LAYOUT()
+         set_keyboard_layout(layout_numbers);
+ #endif
+         break;
+ 
++    case SpecialButton::enter: // stands in for cancel, no layout has it
++        break;
++
+     // Not a special button - typing procedure
+     case SpecialButton::_cnt: {
+         last_char_edit_ms_ = ticks_ms();
+ 
+         const auto &characters = key_characters_[button_ix];
+-        const char unfinished = text.unfinished();
++        const char unfinished = text_.unfinished();
+         const auto found = std::ranges::find(characters, unfinished);
+ 
+         // The unfinished character is not of this key -> write a new one
+         if (unfinished == '\0' || found == characters.end()) {
+-            text.type(characters[0]);
++            text_.type(characters[0]);
+         }
+ 
+         // Otherwise cycle. All keys are zero-terminated, so if we hit \0, wrap and start from the first
+         else {
+-            text.retype(found[1] ? found[1] : characters[0]);
++            text_.retype(found[1] ? found[1] : characters[0]);
+         }
+ 
+         // The button has only one char assigned -> no alternating
+         if (characters[1] == '\0') {
+-            text.finish();
++            text_.finish();
+         }
+         break;
+     }
+     }
+ 
++    view_->Invalidate();
+     update_ui_enabled();
+ }
+diff --git a/src/gui/dialogs/dialog_text_input.hpp b/src/gui/dialogs/dialog_text_input.hpp
+index e3292c5..aa1c80d 100644
+--- a/src/gui/dialogs/dialog_text_input.hpp
++++ b/src/gui/dialogs/dialog_text_input.hpp
+@@ -5,7 +5,7 @@
+ #include <string_view>
+ #include <window_text.hpp>
+ #include <window_icon.hpp>
+-#include <window_edited_text.hpp>
++#include <edited_text.hpp>
+ #include <IDialog.hpp>
+ #include <option/has_touch.h>
+ 
+@@ -32,10 +32,24 @@ public:
+     enum class Keys : uint8_t {
+         text,
+ #if BUZA_ROT90
++        numbers,
+         gcode,
++        gcode_lines, ///< with Enter in place of Cancel
+ #endif
+     };
+ 
++    /// The key that ended it
++    enum class Result : uint8_t {
++        cancelled,
++        ok,
++
++        // Only Keys::gcode_lines
++        enter,
++        clear, ///< the whole line, only with \p Keys::gcode_lines
++        backspace, ///< but there was nothing to delete before the cursor
++        hold, ///< of the knob while it was moving the cursor
++    };
++
+     /**
+      * Executes the text input dialog on the provided text buffer.
+      * \param buffer is taken for initial value and for storing the result.
+@@ -45,26 +59,43 @@ public:
+      * The buffer can get changed even if the user pressed cancel!
+      * After holding the knob it moves the cursor in the text, a click returns it to the keys.
+      */
+-    static bool exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden = {}, Keys keys = Keys::text);
++    [[gnu::noinline]] static bool exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden = {}, Keys keys = Keys::text);
++
++#if BUZA_ROT90
++    /// Only the keys on the lower part of the screen, everything above keys_top() stays visible.
++    /// \param view shows \p text there
++    /// \param focused_key index of the key, for the next call
++    [[gnu::noinline]] static Result exec_keys(EditedText &text, window_t &view, uint8_t &focused_key);
++    static int16_t keys_top();
++#endif
+ 
+ protected:
+-    DialogTextInput(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys);
++    DialogTextInput(Rect16 rect, EditedText &text, std::string_view forbidden, Keys keys, uint8_t focused_key = 0);
++
++    Result run(window_t &view);
+ 
+ protected:
+     void screenEvent(window_t *sender, GUI_event_t event, void *const param) final;
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
+-    void setup_ui();
++    void setup_buttons();
+ 
+     /// Updates what buttons are enabled and disabled
+     void update_ui_enabled();
+ 
+     void set_keyboard_layout(const ButtonsLayout &layout);
+ 
++    bool writes_lines() const;
++
++    void close(Result result);
++
+     void button_callback(window_t &button);
+ 
+ private:
++    EditedText &text_;
++    window_t *view_ = nullptr;
++
+     const std::string_view forbidden_;
+     const Keys keys_;
+ 
+@@ -79,7 +110,7 @@ private:
+     /// Time of the last typed character (for char timeout purposes)
+     uint32_t last_char_edit_ms_ = 0;
+ 
+-    bool cancelled_ = false;
++    Result result_ = Result::cancelled;
+ 
+ #if HAS_TOUCH()
+     /// Don't be as strict for detecting touch clicks on this keyboard
+@@ -87,18 +118,7 @@ private:
+ #endif
+ 
+ private:
+-    struct UI {
+-
+-    public:
+-        window_text_t txt_prompt;
+-#if BUZA_ROT90
+-        BasicWindow prompt_line;
+-#endif
+-        WindowEditedText txt_edited;
+-
+-        WindowButton btn_matrix[button_count];
+-
+-    } ui;
++    WindowButton buttons_[button_count];
+ };
+ } // namespace dialog_text_input
+ 
+diff --git a/src/gui/dialogs/dialog_text_input_layout.in.cpp b/src/gui/dialogs/dialog_text_input_layout.in.cpp
+index 9cf8af9..ca37f0f 100644
+--- a/src/gui/dialogs/dialog_text_input_layout.in.cpp
++++ b/src/gui/dialogs/dialog_text_input_layout.in.cpp
+@@ -16,6 +16,7 @@ enum class SpecialButton : uint8_t {
+     clear,
+     backspace,
+     space,
++    enter,
+ 
+     uppercase,
+     lowercase,
+diff --git a/src/gui/dialogs/edited_text.cpp b/src/gui/dialogs/edited_text.cpp
+new file mode 100644
+index 0000000..688de6e
+--- /dev/null
++++ b/src/gui/dialogs/edited_text.cpp
+@@ -0,0 +1,82 @@
++/// @file
++#include "edited_text.hpp"
++
++#include <algorithm>
++#include <cstring>
++
++#include <string_view_utf8.hpp>
++
++namespace {
++int count_characters(const char *text, size_t bytes) {
++    return std::count_if(text, text + bytes, [](char c) { return !UTF8_IS_CONT(c); });
++}
++} // namespace
++
++EditedText::EditedText(std::span<char> buffer, size_t cursor)
++    : buffer_(buffer)
++    , cursor_(std::min(cursor, strlen(buffer.data()))) {
++}
++
++int EditedText::length() const {
++    return count_characters(data(), strlen(data()));
++}
++
++int EditedText::cursor_column() const {
++    return count_characters(data(), cursor_);
++}
++
++void EditedText::type(char ch) {
++    finish();
++    if (is_full()) {
++        return;
++    }
++    char *const at_cursor = &buffer_[cursor_];
++    memmove(at_cursor + 1, at_cursor, strlen(at_cursor) + 1);
++    *at_cursor = ch;
++    ++cursor_;
++    unfinished_ = true;
++    changed_ = true;
++}
++
++void EditedText::retype(char ch) {
++    buffer_[cursor_ - 1] = ch;
++}
++
++bool EditedText::is_full() const {
++    return !unfinished_ && strlen(data()) + 1 >= buffer_.size();
++}
++
++size_t EditedText::previous_size() const {
++    size_t start = cursor_;
++    while (start > 0 && UTF8_IS_CONT(buffer_[--start])) {
++    }
++    return cursor_ - start;
++}
++
++void EditedText::backspace() {
++    const size_t end = cursor_;
++    cursor_ -= previous_size();
++    memmove(&buffer_[cursor_], &buffer_[end], strlen(&buffer_[end]) + 1);
++    unfinished_ = false;
++    changed_ = true;
++}
++
++void EditedText::clear() {
++    buffer_[0] = '\0';
++    cursor_ = 0;
++    unfinished_ = false;
++    changed_ = true;
++}
++
++bool EditedText::move_cursor(int characters) {
++    finish();
++    const size_t old = cursor_;
++    for (; characters < 0 && cursor_ > 0; ++characters) {
++        cursor_ -= previous_size();
++    }
++    for (; characters > 0 && buffer_[cursor_]; --characters) {
++        while (UTF8_IS_CONT(buffer_[++cursor_])) {
++        }
++    }
++    return cursor_ != old;
++}
+diff --git a/src/gui/dialogs/edited_text.hpp b/src/gui/dialogs/edited_text.hpp
+new file mode 100644
+index 0000000..058cfc9
+--- /dev/null
++++ b/src/gui/dialogs/edited_text.hpp
+@@ -0,0 +1,57 @@
++/// @file
++/// Text written on the on-screen keyboard (DialogTextInput), with a cursor. How it looks is not its business.
++/// Pepik Cajzl remembers the first letter only after the last one; now he can go back for it.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <span>
++
++class EditedText {
++public:
++    /// \param buffer the text, zero-terminated
++    /// \param cursor in bytes, behind the last character if it is not given
++    explicit EditedText(std::span<char> buffer, size_t cursor = SIZE_MAX);
++
++    const char *data() const { return buffer_.data(); }
++    size_t cursor() const { return cursor_; }
++
++    /// The same in characters
++    int length() const;
++    int cursor_column() const;
++
++    /// Since the constructor, also if the text is the same again
++    bool is_changed() const { return changed_; }
++
++    /// Writes \p ch at the cursor. It stays unfinished until finish(), so the same key can still change it.
++    void type(char ch);
++
++    /// Writes \p ch instead of the unfinished character
++    void retype(char ch);
++
++    /// \returns '\0' if there is none
++    char unfinished() const { return unfinished_ ? buffer_[cursor_ - 1] : '\0'; }
++    void finish() { unfinished_ = false; }
++
++    /// Counts only finished characters, the key of the unfinished one still works
++    bool is_full() const;
++
++    /// Deletes the character before the cursor
++    void backspace();
++    void clear();
++
++    /// \returns false if there is nowhere to go
++    bool move_cursor(int characters);
++
++    /// Set while the knob moves the cursor, so everybody sees it
++    bool is_cursor_highlighted = false;
++
++private:
++    /// Bytes of the character before the cursor, 0 at the start of the text
++    size_t previous_size() const;
++
++    std::span<char> buffer_;
++    size_t cursor_; ///< new characters go here, never inside of an UTF-8 character
++    bool unfinished_ = false;
++    bool changed_ = false;
++};
+diff --git a/src/gui/dialogs/window_edited_text.cpp b/src/gui/dialogs/window_edited_text.cpp
+index 99b124e..b4899e1 100644
+--- a/src/gui/dialogs/window_edited_text.cpp
++++ b/src/gui/dialogs/window_edited_text.cpp
+@@ -2,7 +2,6 @@
+ #include "window_edited_text.hpp"
+ 
+ #include <algorithm>
+-#include <cstring>
+ 
+ #include <display_helper.h>
+ #include <string_view_utf8.hpp>
+@@ -11,91 +10,15 @@ namespace {
+ constexpr int cursor_width = 2;
+ }
+ 
+-WindowEditedText::WindowEditedText(std::span<char> buffer)
+-    : buffer_(buffer)
+-    , cursor_(strlen(buffer.data())) {
++WindowEditedText::WindowEditedText(window_t *parent, Rect16 rect, const EditedText &text)
++    : window_t(parent, rect)
++    , text_(text) {
+     flags.paints_whole_rect = true;
+ }
+ 
+-void WindowEditedText::type(char ch) {
+-    finish();
+-    if (is_full()) {
+-        return;
+-    }
+-    char *const at_cursor = &buffer_[cursor_];
+-    memmove(at_cursor + 1, at_cursor, strlen(at_cursor) + 1);
+-    *at_cursor = ch;
+-    ++cursor_;
+-    unfinished_ = true;
+-    Invalidate();
+-}
+-
+-void WindowEditedText::retype(char ch) {
+-    buffer_[cursor_ - 1] = ch;
+-    Invalidate();
+-}
+-
+-void WindowEditedText::finish() {
+-    if (unfinished_) {
+-        unfinished_ = false;
+-        Invalidate();
+-    }
+-}
+-
+-bool WindowEditedText::is_full() const {
+-    return !unfinished_ && strlen(buffer_.data()) + 1 >= buffer_.size();
+-}
+-
+-size_t WindowEditedText::previous_size() const {
+-    size_t start = cursor_;
+-    while (start > 0 && UTF8_IS_CONT(buffer_[--start])) {
+-    }
+-    return cursor_ - start;
+-}
+-
+-void WindowEditedText::backspace() {
+-    const size_t end = cursor_;
+-    cursor_ -= previous_size();
+-    memmove(&buffer_[cursor_], &buffer_[end], strlen(&buffer_[end]) + 1);
+-    unfinished_ = false;
+-    Invalidate();
+-}
+-
+-void WindowEditedText::clear() {
+-    buffer_[0] = '\0';
+-    cursor_ = 0;
+-    unfinished_ = false;
+-    Invalidate();
+-}
+-
+-bool WindowEditedText::move_cursor(int characters) {
+-    finish();
+-    const size_t old = cursor_;
+-    for (; characters < 0 && cursor_ > 0; ++characters) {
+-        cursor_ -= previous_size();
+-    }
+-    for (; characters > 0 && buffer_[cursor_]; --characters) {
+-        while (UTF8_IS_CONT(buffer_[++cursor_])) {
+-        }
+-    }
+-    if (cursor_ == old) {
+-        return false;
+-    }
+-    Invalidate();
+-    return true;
+-}
+-
+-void WindowEditedText::highlight_cursor(bool set) {
+-    cursor_highlighted_ = set;
+-    Invalidate();
+-}
+-
+ void WindowEditedText::unconditionalDraw() {
+-    const auto count = [this](size_t bytes) {
+-        return static_cast<int>(std::count_if(buffer_.begin(), buffer_.begin() + bytes, [](char c) { return !UTF8_IS_CONT(c); }));
+-    };
+-    const int length = count(strlen(buffer_.data()));
+-    const int cursor = count(cursor_);
++    const int length = text_.length();
++    const int cursor = text_.cursor_column();
+ 
+     // The cursor needs a place behind the last character too. One row is enough for the big font, it would break words.
+     const int text_width = Width() - cursor_width;
+@@ -115,7 +38,7 @@ void WindowEditedText::unconditionalDraw() {
+         return Rect16(left + character % columns * column_width, Top() + (character / columns - first_row) * row_height, cell_width, row_height);
+     };
+ 
+-    const auto text = string_view_utf8::MakeRAM(buffer_.data());
++    const auto text = string_view_utf8::MakeRAM(text_.data());
+     for (int row = 0; row < rows; ++row) {
+         const int start = (first_row + row) * columns;
+         render_text_align(cell(start, Width() - cursor_width / 2), StringReaderUtf8(text).skip(std::min(start, length)), font,
+@@ -124,10 +47,9 @@ void WindowEditedText::unconditionalDraw() {
+     render_rect(Rect16(Left(), Top(), cursor_width / 2, Height()), GetBackColor());
+     render_rect(Rect16(Left(), Top() + rows * row_height, Width(), Height() - rows * row_height), GetBackColor());
+ 
+-    if (unfinished_) {
+-        const char last[] = { buffer_[cursor_ - 1], '\0' };
++    if (const char last[] = { text_.unfinished(), '\0' }; last[0]) {
+         render_text_align(cell(cursor - 1, column_width), string_view_utf8::MakeRAM(last), font, GetBackColor(), COLOR_ORANGE);
+     }
+     const Rect16 place = cell(cursor, cursor_width);
+-    render_rect(Rect16(place.Left() - cursor_width / 2, place.Top(), cursor_width, row_height), cursor_highlighted_ ? COLOR_ORANGE : COLOR_GRAY);
++    render_rect(Rect16(place.Left() - cursor_width / 2, place.Top(), cursor_width, row_height), text_.is_cursor_highlighted ? COLOR_ORANGE : COLOR_GRAY);
+ }
+diff --git a/src/gui/dialogs/window_edited_text.hpp b/src/gui/dialogs/window_edited_text.hpp
+index 92d22e4..c808dee 100644
+--- a/src/gui/dialogs/window_edited_text.hpp
++++ b/src/gui/dialogs/window_edited_text.hpp
+@@ -1,50 +1,19 @@
+ /// @file
+-/// Text written on the on-screen keyboard (DialogTextInput), with a cursor.
+-/// Pepik Cajzl remembers the first letter only after the last one; now he can go back for it.
++/// Window with the text written on the on-screen keyboard (DialogTextInput).
+ #pragma once
+ 
+-#include <span>
+-
+ #include <window.hpp>
+ 
++#include "edited_text.hpp"
++
+ /// Shows the whole text in the largest font it fits in, wrapped after any character
+ class WindowEditedText final : public window_t {
+ public:
+-    /// \param buffer the text, zero-terminated; the cursor starts at its end
+-    WindowEditedText(std::span<char> buffer);
+-
+-    /// Writes \p ch at the cursor. It stays unfinished until finish(), so the same key can still change it.
+-    void type(char ch);
+-
+-    /// Writes \p ch instead of the unfinished character
+-    void retype(char ch);
+-
+-    /// \returns '\0' if there is none
+-    char unfinished() const { return unfinished_ ? buffer_[cursor_ - 1] : '\0'; }
+-    void finish();
+-
+-    /// Counts only finished characters, the key of the unfinished one still works
+-    bool is_full() const;
+-
+-    /// Deletes the character before the cursor
+-    void backspace();
+-    void clear();
+-
+-    /// \returns false if there is nowhere to go
+-    bool move_cursor(int characters);
+-
+-    /// Shows that the knob moves the cursor
+-    void highlight_cursor(bool set);
++    WindowEditedText(window_t *parent, Rect16 rect, const EditedText &text);
+ 
+ protected:
+     void unconditionalDraw() override;
+ 
+ private:
+-    /// Bytes of the character before the cursor, 0 at the start of the text
+-    size_t previous_size() const;
+-
+-    std::span<char> buffer_;
+-    size_t cursor_; ///< new characters go here, never inside of an UTF-8 character
+-    bool unfinished_ = false;
+-    bool cursor_highlighted_ = false;
++    const EditedText &text_;
+ };
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+index ac5f321..c433d6f 100644
+--- a/src/gui/screen_gcode_editor.cpp
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -5,6 +5,9 @@
+ #include <algorithm>
+ #include <cctype>
+ #include <cerrno>
++#include <cstdlib>
++#include <functional>
++#include <optional>
+ 
+ #include <inplace_vector.hpp>
+ 
+@@ -19,13 +22,15 @@
+ #include <img_resources.hpp>
+ #include <lfn.h>
+ #include <sound.hpp>
++#include <timing.h>
+ #include <usb_host.h>
+ #include <window_msgbox.hpp>
+ 
++#include "buza_busy_dialog.hpp"
+ #include "buza_file_thumbs.hpp"
+ #include "buza_gcode_commands.hpp"
+ #include "buza_item_menu.hpp"
+-#include "buza_busy_dialog.hpp"
++#include "buza_pick_list.hpp"
+ #include "dialog_text_input.hpp"
+ 
+ namespace {
+@@ -34,9 +39,40 @@ constexpr int16_t row_height = 18;
+ constexpr int16_t row_ends = 6; ///< left and right of the text, round when focused
+ constexpr int16_t text_width = GuiDefaults::ScreenWidth - GuiDefaults::MenuScrollbarWidth - 2 * row_ends;
+ constexpr int columns = text_width / width(font);
++constexpr padding_ui8_t text_padding(0, 3, 0, 2);
++
++constexpr Color edited_color = GuiDefaults::ColorButtonBack;
++
++/// A long edited line moves to the side by this many characters
++constexpr int side_step = 16;
++
++/// This much of the file nobody notices
++constexpr uint32_t quickly_read = 64 * 1024;
++
++/// Draws the round ends of a row. \returns the place for its text
++Rect16 draw_row_ends(Rect16 row, Color back, Color color) {
++    render_rounded_rect(Rect16(row.Left(), row.Top(), row_ends, row_height), back, color, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
++    render_rounded_rect(Rect16(row.Left() + row_ends + text_width, row.Top(), row_ends, row_height), back, color, GuiDefaults::BuzaCornerRadius, MIC_TOP_RIGHT | MIC_BOT_RIGHT);
++    return Rect16(row.Left() + row_ends, row.Top(), text_width, row_height);
++}
++
++/// Progress of a long reading. Its window comes only if it really is long.
++class ReadingProgress {
++public:
++    bool operator()(unsigned percent) {
++        if (!dialog_) {
++            if (ticks_diff(ticks_ms(), start_) < 500) {
++                return true;
++            }
++            dialog_.emplace(_("Reading the file"), BuzaBusyDialog::Progress::shown);
++        }
++        return dialog_->set_progress(percent);
++    }
+ 
+-/// Longer ones are comments of slicers, the printer takes 96 characters
+-constexpr size_t longest_typed_line = 128;
++private:
++    const uint32_t start_ = ticks_ms();
++    std::optional<BuzaBusyDialog> dialog_;
++};
+ 
+ /// The printer does not understand small letters of commands. Words, texts for the display and comments stay as they are.
+ void capitalize(std::span<char> line) {
+@@ -67,21 +103,37 @@ void BuzaGcodeLines::fill_below_first() {
+     }
+ }
+ 
+-void BuzaGcodeLines::show(uint32_t start) {
++void BuzaGcodeLines::show(uint32_t start, int lowest_row) {
+     fill_below_first();
+-    auto found = std::ranges::find(rows_, start);
+-    if (found == rows_.end()) {
++    focus_ = std::ranges::find(rows_, start) - rows_.begin();
++    const bool misses_back = start == 0 && focus_ == 0;
++    if (focus_ > lowest_row || misses_back) {
+         rows_[0] = start;
+-        for (int i = 0; i < row_count - 2 && rows_[0] != back; ++i) {
++        fill_below_first();
++        const int rows_to_end = std::ranges::find(rows_, BuzaGcodeText::none) - rows_.begin();
++        const int row = std::clamp(row_count - rows_to_end, reading_row, lowest_row); // nothing empty below the last line
++        for (focus_ = 0; focus_ < row && rows_[0] != back; ++focus_) {
+             rows_[0] = row_before(rows_[0]);
+         }
+         fill_below_first();
+-        found = std::ranges::find(rows_, start);
+     }
+-    focus_ = found - rows_.begin();
+     Invalidate();
+ }
+ 
++void BuzaGcodeLines::set_behind_edited_line(bool set) {
++    behind_edited_line_ = set;
++    Invalidate();
++}
++
++void BuzaGcodeLines::set_visible_rows(int rows) {
++    const Rect16 rect = GetRect();
++    SetRect(Rect16(rect.Left(), rect.Top(), rect.Width(), rows * row_height));
++}
++
++int BuzaGcodeLines::visible_rows() const {
++    return Height() / row_height;
++}
++
+ bool BuzaGcodeLines::move_focus(int rows) {
+     const uint32_t old_first = rows_[0];
+     const int old_focus = focus_;
+@@ -152,8 +204,9 @@ Rect16 BuzaGcodeLines::row_rect(int row) const {
+ }
+ 
+ void BuzaGcodeLines::unconditionalDraw() {
+-    for (int i = 0; i < row_count; ++i) {
+-        if (flags.invalid_background || (moved_rows_ & 1 << i)) {
++    for (int i = 0; i < visible_rows(); ++i) {
++        const bool is_covered = behind_edited_line_ && i == focus_;
++        if (!is_covered && (flags.invalid_background || (moved_rows_ & 1 << i))) {
+             draw_row(i);
+         }
+     }
+@@ -173,10 +226,7 @@ void BuzaGcodeLines::draw_row(int row) {
+ 
+     const bool focused = row == focus_;
+     const Color color = focused ? GuiDefaults::MenuColorFocusedBack : GetBackColor();
+-    const int16_t top = rect.Top();
+-    render_rounded_rect(Rect16(rect.Left(), top, row_ends, row_height), GetBackColor(), color, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
+-    render_rounded_rect(Rect16(rect.Left() + row_ends + text_width, top, row_ends, row_height), GetBackColor(), color, GuiDefaults::BuzaCornerRadius, MIC_TOP_RIGHT | MIC_BOT_RIGHT);
+-    rect = Rect16(rect.Left() + row_ends, top, text_width, row_height);
++    rect = draw_row_ends(rect, GetBackColor(), color);
+ 
+     std::array<char, columns + 1> line;
+     string_view_utf8 text = string_view_utf8::MakeRAM(line.data());
+@@ -184,7 +234,7 @@ void BuzaGcodeLines::draw_row(int row) {
+     if (start == back) {
+         constexpr int16_t icon_width = 16;
+         constexpr int16_t gap = 6;
+-        const Rect16 icon(rect.Left(), top, icon_width + gap, row_height);
++        const Rect16 icon(rect.Left(), rect.Top(), icon_width + gap, row_height);
+         render_rect(icon, color);
+         render_icon_align(icon, &img::folder_up_16x16, color, Align_t::LeftCenter());
+         rect += Rect16::Left_t(icon_width + gap);
+@@ -199,7 +249,7 @@ void BuzaGcodeLines::draw_row(int row) {
+         grey_from = std::string_view(line.data()).find(';');
+         grey_from = std::min<size_t>(grey_from, columns);
+     }
+-    render_text_with_tail(rect, text, 0, grey_from, font, color, COLOR_WHITE, focused ? COLOR_WHITE : COLOR_LIGHT_GRAY, padding_ui8_t(0, 3, 0, 2), Align_t::LeftTop());
++    render_text_with_tail(rect, text, 0, grey_from, font, color, behind_edited_line_ ? COLOR_LIGHT_GRAY : COLOR_WHITE, focused ? COLOR_WHITE : COLOR_LIGHT_GRAY, text_padding, Align_t::LeftTop());
+ }
+ 
+ void BuzaGcodeLines::draw_scrollbar() {
+@@ -209,7 +259,8 @@ void BuzaGcodeLines::draw_scrollbar() {
+     // By bytes: nobody knows how many lines a big file has
+     const uint32_t size = text_.size();
+     const uint32_t first = rows_[0] == back ? 0 : rows_[0];
+-    const uint32_t last = rows_.back() == BuzaGcodeText::none ? size : std::min(row_after(rows_.back()), size);
++    const uint32_t last_row = rows_[visible_rows() - 1];
++    const uint32_t last = last_row == BuzaGcodeText::none ? size : std::min(row_after(last_row), size);
+     if (last - first >= size) {
+         render_rect(track, GetBackColor());
+         return;
+@@ -221,6 +272,50 @@ void BuzaGcodeLines::draw_scrollbar() {
+     render_rect(Rect16(track.Left(), track.Top() + bar_top + bar_height, track.Width(), track.Height() - bar_top - bar_height), GetBackColor());
+ }
+ 
++BuzaEditedLine::BuzaEditedLine(window_t *parent, EditedText &text)
++    : window_t(parent, Rect16())
++    , text_(text) {
++    flags.paints_whole_rect = true;
++    set_visible(false);
++}
++
++void BuzaEditedLine::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    switch (event) {
++
++    case GUI_event_t::KNOB: {
++        auto &ctx = *static_cast<GuiEventContext *>(param);
++        if (text_.move_cursor(ctx.event.value<gui_event::KnobEvent>().diff)) {
++            Invalidate();
++            ctx.accept();
++            sound::play(SoundType::encoder_move);
++        }
++        return;
++    }
++
++    case GUI_event_t::CLICK:
++    case GUI_event_t::HOLD:
++        GetParent()->WindowEvent(this, event, param);
++        return;
++
++    default:
++        window_t::windowEvent(sender, event, param);
++    }
++}
++
++void BuzaEditedLine::unconditionalDraw() {
++    const Rect16 rect = draw_row_ends(GetRect(), GetBackColor(), edited_color);
++    const int cursor = text_.cursor_column();
++    const int skipped = cursor < columns ? 0 : ((cursor - columns) / side_step + 1) * side_step;
++    render_text_with_tail(rect, string_view_utf8::MakeRAM(text_.data()), skipped, UINT16_MAX, font, edited_color, COLOR_WHITE, COLOR_WHITE, text_padding, Align_t::LeftTop());
++
++    const int16_t cursor_left = rect.Left() + (cursor - skipped) * width(font);
++    if (const char last[] = { text_.unfinished(), '\0' }; last[0] && cursor > skipped) {
++        render_text_align(Rect16(cursor_left - width(font), rect.Top() + text_padding.top, width(font), height(font)),
++            string_view_utf8::MakeRAM(last), font, edited_color, COLOR_ORANGE);
++    }
++    render_rect(Rect16(cursor_left - 1, rect.Top() + 1, 2, row_height - 2), text_.is_cursor_highlighted ? COLOR_ORANGE : COLOR_WHITE);
++}
++
+ void ScreenGcodeEditor::open(const char *path, const char *name) {
+     GCodeInfo::getInstance().set_gcode_file(path, name);
+     Screens::Access()->Open<ScreenGcodeEditor>();
+@@ -229,7 +324,8 @@ void ScreenGcodeEditor::open(const char *path, const char *name) {
+ ScreenGcodeEditor::ScreenGcodeEditor()
+     : screen_t(nullptr, win_type_t::normal, is_closed_on_timeout_t::no)
+     , header_(this)
+-    , lines_(this, GuiDefaults::RectScreenNoHeader, text_) {
++    , lines_(this, GuiDefaults::RectScreenNoHeader, text_)
++    , edited_line_(this, edited_) {
+     strlcpy(path_.data(), GCodeInfo::getInstance().GetGcodeFilepath(), path_.size());
+     header_.SetIcon(&img::buza_nothumb_16x16);
+     update_header();
+@@ -256,11 +352,18 @@ void ScreenGcodeEditor::windowEvent([[maybe_unused]] window_t *sender, GUI_event
+     switch (event) {
+     case GUI_event_t::LOOP:
+         check_drive();
++        if (wants_menu_ && !GetFirstDialog()) {
++            wants_menu_ = false;
++            open_menu();
++        }
+         break;
+     case GUI_event_t::CLICK:
+         click();
+         break;
+     case GUI_event_t::HOLD:
++        if (mode_ == Mode::cursor) {
++            set_mode(Mode::lines);
++        }
+         open_menu();
+         break;
+     default:
+@@ -283,65 +386,154 @@ void ScreenGcodeEditor::check_drive() {
+ }
+ 
+ void ScreenGcodeEditor::update_header() {
+-    title_[0] = '*';
+-    strlcpy(&title_[1], GCodeInfo::getInstance().GetGcodeFilename(), title_.size() - 1);
+-    header_.buza_set_text_raw(string_view_utf8::MakeRAM(&title_[text_.is_changed() ? 0 : 1]));
++    if (mode_ != Mode::lines) {
++        header_.buza_set_text_raw(mode_ == Mode::cursor ? _("Turn: cursor  Click: keys") : _("Hold: move the cursor"));
++        return;
++    }
++    snprintf(title_.data(), title_.size(), "Edit: %s%s", text_.is_changed() ? "*" : "", GCodeInfo::getInstance().GetGcodeFilename());
++    header_.buza_set_text_raw(string_view_utf8::MakeRAM(title_.data()));
+ }
+ 
+-bool ScreenGcodeEditor::type_line(const string_view_utf8 &prompt, std::span<char> line) {
+-    if (!DialogTextInput::exec(prompt, line, {}, DialogTextInput::Keys::gcode)) {
+-        return false;
+-    }
+-    capitalize(line);
+-    return true;
++void ScreenGcodeEditor::set_mode(Mode mode) {
++    const bool was_in_line = mode_ != Mode::lines;
++    mode_ = mode;
++    const bool in_line = mode != Mode::lines;
++
++    lines_.set_visible_rows(mode == Mode::keyboard ? (DialogTextInput::keys_top() - lines_.Top()) / row_height : BuzaGcodeLines::row_count);
++    lines_.set_behind_edited_line(in_line);
++    if (in_line || was_in_line) {
++        lines_.show(edited_start_, mode == Mode::keyboard ? BuzaGcodeLines::reading_row : BuzaGcodeLines::row_count - 1);
++    }
++    edited_.is_cursor_highlighted = mode == Mode::cursor;
++    edited_line_.SetRect(lines_.focused_rect());
++    edited_line_.set_visible(in_line);
++    edited_line_.Invalidate();
++    CaptureNormalWindow(mode == Mode::cursor ? static_cast<window_t &>(edited_line_) : lines_);
++    update_header();
+ }
+ 
+ void ScreenGcodeEditor::click() {
++    if (mode_ == Mode::cursor) {
++        write();
++        return;
++    }
+     if (lines_.focused() == BuzaGcodeLines::back) {
+         leave();
+         return;
+     }
+-
+-    const BuzaGcodeText::Line line = text_.line_at(lines_.focused());
+-    if (line.length > longest_typed_line) {
++    if (!edit_line(lines_.focused())) {
+         MsgBoxInfo(_("This line is too long for the keyboard. It can only be deleted."), Responses_Ok);
+         return;
+     }
++    if (typed_[0]) {
++        set_mode(Mode::cursor);
++    } else {
++        write(); // there is nothing to move in
++    }
++}
+ 
+-    std::array<char, longest_typed_line + 1> before;
+-    text_.read(line.start, line.length, before);
+-    std::array<char, longest_typed_line + 1> after = before;
+-    if (type_line(_("Edit line"), after) && strcmp(before.data(), after.data()) != 0 && replace(line.start, line.length, after.data())) {
+-        lines_.show(line.start);
++void ScreenGcodeEditor::write() {
++    uint8_t focused_key = 0;
++    for (bool goes_on = true; goes_on;) {
++        set_mode(Mode::keyboard);
++        const auto result = DialogTextInput::exec_keys(edited_, edited_line_, focused_key);
++        goes_on = store_line();
++        switch (result) {
++        case DialogTextInput::Result::enter:
++            goes_on = goes_on && split_line();
++            break;
++        case DialogTextInput::Result::backspace:
++            goes_on = goes_on && join_lines();
++            break;
++        case DialogTextInput::Result::clear:
++            goes_on = goes_on && clear_line();
++            break;
++        case DialogTextInput::Result::hold:
++            wants_menu_ = true;
++            [[fallthrough]];
++        case DialogTextInput::Result::ok:
++        case DialogTextInput::Result::cancelled:
++            goes_on = false;
++            break;
++        }
+     }
++    set_mode(Mode::lines);
++}
++
++bool ScreenGcodeEditor::edit_line(uint32_t start, size_t cursor) {
++    const BuzaGcodeText::Line line = text_.line_at(start);
++    if (line.length > longest_typed_line) {
++        return false;
++    }
++    text_.read(line.start, line.length, typed_);
++    edited_ = EditedText(typed_, cursor);
++    edited_start_ = line.start;
++    edited_length_ = line.length;
++    return true;
++}
++
++bool ScreenGcodeEditor::store_line() {
++    if (!edited_.is_changed()) {
++        return true;
++    }
++    capitalize(typed_);
++    const std::string_view line(typed_.data());
++    if (!replace(edited_start_, edited_length_, line)) {
++        return false;
++    }
++    edited_ = EditedText(typed_, edited_.cursor());
++    edited_length_ = line.size();
++    return true;
++}
++
++bool ScreenGcodeEditor::split_line() {
++    const uint32_t position = edited_start_ + edited_.cursor();
++    return replace(position, 0, "\n") && edit_line(position + 1, 0);
++}
++
++bool ScreenGcodeEditor::join_lines() {
++    if (edited_start_ == 0) {
++        return true;
++    }
++    const BuzaGcodeText::Line above = text_.line_at(text_.line_before(edited_start_));
++    if (above.next != edited_start_ || above.length + edited_length_ > longest_typed_line) {
++        return true; // one line would be too long
++    }
++    const uint32_t end = above.start + above.length;
++    return replace(end, edited_start_ - end, {}) && edit_line(above.start, above.length);
++}
++
++bool ScreenGcodeEditor::clear_line() {
++    return edited_length_ == 0 || (replace(edited_start_, edited_length_, {}) && edit_line(edited_start_));
+ }
+ 
+ void ScreenGcodeEditor::open_menu() {
+     using enum buza_item_menu::Action;
+     const uint32_t row = lines_.focused();
+-    const bool is_line = row != BuzaGcodeLines::back;
+ 
+     stdext::inplace_vector<buza_item_menu::Action, buza_item_menu::max_actions> actions { return_, new_line, insert_command };
+-    if (is_line) {
++    if (row != BuzaGcodeLines::back) {
+         actions.push_back(remove);
+-        actions.push_back(go_to_start);
+     }
+-    actions.push_back(go_to_end);
++    if (text_.can_undo()) {
++        actions.push_back(undo);
++    }
++    actions.push_back(go_to);
+     if (text_.is_changed()) {
+         actions.push_back(save_file);
+     }
+ 
+-    std::array<char, 24> title {};
+-    if (is_line) {
+-        text_.read(row, text_.line_at(row).length, title);
+-    }
+-
+-    std::array<char, longest_typed_line + 1> typed {};
+-    switch (buza_item_menu::exec(lines_.focused_rect(), is_line ? string_view_utf8::MakeRAM(title.data()) : _("G-code"), UINT16_MAX, actions)) {
++    Screens::Access()->Draw(); // the bubble leaves around it what is on the display
++    StringViewUtf8Parameters<24> params;
++    switch (buza_item_menu::exec(lines_.focused_rect(), place_of_line(row, params), UINT16_MAX, actions)) {
+     case new_line:
+-        if (type_line(_("New line"), typed)) {
+-            insert(typed.data());
++        if (text_.size() == 0) {
++            lines_.show(0); // its only line is empty already
++        } else if (!insert({})) {
++            break;
+         }
++        edit_line(lines_.focused());
++        write();
+         break;
+     case insert_command:
+         if (const char *lines = buza_pick_gcode_command()) {
+@@ -351,11 +543,11 @@ void ScreenGcodeEditor::open_menu() {
+     case remove:
+         delete_line();
+         break;
+-    case go_to_start:
+-        lines_.show(BuzaGcodeLines::back);
++    case undo:
++        this->undo();
+         break;
+-    case go_to_end:
+-        lines_.show(text_.line_before(text_.size() + 1));
++    case go_to:
++        this->go_to();
+         break;
+     case save_file:
+         save();
+@@ -365,6 +557,131 @@ void ScreenGcodeEditor::open_menu() {
+     }
+ }
+ 
++string_view_utf8 ScreenGcodeEditor::place_of_line(uint32_t start, StringViewUtf8ParamBase &params) {
++    if (start == BuzaGcodeLines::back) {
++        return _("G-code");
++    }
++
++    // The menu must come at once, so the lines of a big file are counted only near the last known number
++    if (text_.counting_distance(start) > quickly_read) {
++        return _("%u %% of the file").formatted(params, static_cast<unsigned>(start / (text_.size() / 100 + 1)));
++    }
++    const unsigned number = text_.line_number(start);
++    if (!text_.is_line_count_known() && text_.size() > quickly_read) {
++        return _("Line %u").formatted(params, number);
++    }
++    return _("Line %u of %u").formatted(params, number, static_cast<unsigned>(text_.line_count()));
++}
++
++void ScreenGcodeEditor::go_to() {
++    enum Place {
++        start,
++        end,
++        line_number,
++        first_command_,
++        next_layer,
++        find_text,
++        find_next,
++        quarter,
++        half,
++        three_quarters,
++        count,
++    };
++    const std::array<BuzaPickItem, count> places { {
++        { N_("Start") },
++        { N_("End") },
++        { N_("Line number") },
++        { N_("First command") },
++        { N_("Next layer") },
++        { N_("Find text") },
++        { N_("Find next"), searched_.data() },
++        { "25 %" },
++        { "50 %" },
++        { "75 %" },
++    } };
++
++    const auto picked = buza_pick(places);
++    if (!picked) {
++        return;
++    }
++    switch (static_cast<Place>(*picked)) {
++    case start:
++        lines_.show(0);
++        break;
++    case end:
++        lines_.show(text_.line_before(text_.size() + 1));
++        break;
++    case line_number:
++        go_to_line();
++        break;
++    case first_command_:
++        lines_.show(first_command());
++        break;
++    case next_layer:
++        go_to_text(";LAYER"); // PrusaSlicer writes ;LAYER_CHANGE, Cura ;LAYER:5
++        break;
++    case find_next:
++        if (searched_[0]) {
++            go_to_text(searched_.data());
++            break;
++        }
++        [[fallthrough]];
++    case find_text:
++        if (DialogTextInput::exec(_("Find text"), searched_, {}, DialogTextInput::Keys::gcode) && searched_[0]) {
++            go_to_text(searched_.data());
++        }
++        break;
++    case quarter:
++    case half:
++    case three_quarters:
++        lines_.show(text_.line_before(text_.size() / 4 * (*picked - quarter + 1) + 1));
++        break;
++    case count:
++        break;
++    }
++}
++
++void ScreenGcodeEditor::go_to_line() {
++    uint32_t count;
++    {
++        ReadingProgress progress;
++        count = text_.line_count(std::ref(progress));
++    }
++    if (count == BuzaGcodeText::none) {
++        return;
++    }
++
++    StringViewUtf8Parameters<12> params;
++    std::array<char, 9> number {};
++    if (!DialogTextInput::exec(_("Line 1 to %u").formatted(params, static_cast<unsigned>(count)), number, {}, DialogTextInput::Keys::numbers)) {
++        return;
++    }
++    const uint32_t line = strtoul(number.data(), nullptr, 10);
++    if (line == 0) {
++        return;
++    }
++    ReadingProgress progress;
++    if (const uint32_t start = text_.start_of_line(std::min(line, count), std::ref(progress)); start != BuzaGcodeText::none) {
++        lines_.show(start);
++    }
++}
++
++void ScreenGcodeEditor::go_to_text(std::string_view text) {
++    const uint32_t row = lines_.focused();
++    const uint32_t from = row == BuzaGcodeLines::back ? 0 : std::min(text_.line_at(row).next, text_.size());
++    uint32_t found;
++    errno = 0;
++    {
++        ReadingProgress progress;
++        found = text_.find_text(from, text, std::ref(progress));
++    }
++    if (found != BuzaGcodeText::none) {
++        lines_.show(text_.line_before(found + 1));
++    } else if (errno != ECANCELED) {
++        MsgBoxInfo(_("It is not in the file."), Responses_Ok);
++    }
++}
++
+ void ScreenGcodeEditor::leave() {
+     if (text_.is_changed()) {
+         const Response response = MsgBoxQuestion(_("Save the changes?"), { Response::Back, Response::No, Response::Yes }, 2);
+@@ -375,27 +692,33 @@ void ScreenGcodeEditor::leave() {
+     close_screen();
+ }
+ 
+-void ScreenGcodeEditor::insert(std::string_view lines) {
++bool ScreenGcodeEditor::insert(std::string_view lines) {
+     const uint32_t row = lines_.focused();
+     const auto line = row == BuzaGcodeLines::back ? BuzaGcodeText::Line { .start = 0, .length = 0, .next = 0 } : text_.line_at(row);
+ 
+     std::array<char, longest_typed_line + 2> whole;
++    size_t length = 0;
++    const auto add = [&](std::string_view text) { length += text.copy(whole.data() + length, whole.size() - length); };
+     uint32_t position;
+     uint32_t focus;
+     if (row != BuzaGcodeLines::back && line.length == 0 && !lines.empty()) {
+         position = focus = line.start; // an empty line is waiting for it
+-        snprintf(whole.data(), whole.size(), "%.*s", static_cast<int>(lines.size()), lines.data());
++        add(lines);
+     } else if (line.next != BuzaGcodeText::none) {
+         position = focus = line.next;
+-        snprintf(whole.data(), whole.size(), "%.*s\n", static_cast<int>(lines.size()), lines.data());
++        add(lines);
++        add("\n");
+     } else {
+         position = text_.size(); // the last line has no end yet
+         focus = position + 1;
+-        snprintf(whole.data(), whole.size(), "\n%.*s", static_cast<int>(lines.size()), lines.data());
++        add("\n");
++        add(lines);
+     }
+-    if (replace(position, 0, whole.data())) {
+-        lines_.show(focus + lines.rfind('\n') + 1); // the last one, the next insert follows it (npos + 1 = 0)
++    if (!replace(position, 0, std::string_view(whole.data(), length))) {
++        return false;
+     }
++    lines_.show(focus + lines.rfind('\n') + 1); // the last one, the next insert follows it (npos + 1 = 0)
++    return true;
+ }
+ 
+ void ScreenGcodeEditor::delete_line() {
+@@ -415,6 +738,12 @@ void ScreenGcodeEditor::delete_line() {
+     }
+ }
+ 
++void ScreenGcodeEditor::undo() {
++    const uint32_t position = text_.undo();
++    lines_.show(text_.line_before(position + 1));
++    update_header();
++}
++
+ bool ScreenGcodeEditor::replace(uint32_t position, uint32_t length, std::string_view text) {
+     if (!text_.replace(position, length, text)
+         && (MsgBoxQuestion(_("There is no room for more changes.\nSave the file and go on?"), Responses_YesNo) != Response::Yes
+@@ -428,7 +757,7 @@ bool ScreenGcodeEditor::replace(uint32_t position, uint32_t length, std::string_
+ bool ScreenGcodeEditor::save() {
+     buza_file_thumbs::release_files();
+     std::array<char, filename_defs::filename_buffer_size> name;
+-    strlcpy(name.data(), &title_[1], name.size());
++    strlcpy(name.data(), GCodeInfo::getInstance().GetGcodeFilename(), name.size());
+ 
+     bool saved;
+     bool cancelled;
+diff --git a/src/gui/screen_gcode_editor.hpp b/src/gui/screen_gcode_editor.hpp
+index e29fa4a..f458bcb 100644
+--- a/src/gui/screen_gcode_editor.hpp
++++ b/src/gui/screen_gcode_editor.hpp
+@@ -1,6 +1,8 @@
+ /// @file
+-/// Editor of plain G-codes on the printer. The knob walks over the lines, a click opens the focused one on the keyboard,
+-/// holding shows a menu: new line, ready-made commands, delete, jumps, save. The text itself: buza_gcode_text.hpp.
++/// Editor of plain G-codes on the printer. The text itself: buza_gcode_text.hpp.
++///
++/// A click goes deeper: the knob walks over the lines -> moves the cursor in one of them -> picks keys of the keyboard.
++/// Holding shows a menu of the line, only on the keyboard it moves the cursor first. Then the knob is on the lines again.
+ /// Pepik Cajzl wrote a G-code too: "go there, make it hot, and don't tell the foreman".
+ #pragma once
+ 
+@@ -10,9 +12,11 @@
+ 
+ #include <buddy/filename_defs.hpp>
+ #include <screen.hpp>
++#include <string_view_utf8.hpp>
+ #include <window_header.hpp>
+ 
+ #include "buza_gcode_text.hpp"
++#include "edited_text.hpp"
+ 
+ /// Visible lines of the text, one row has the focus. The row above the first line is Back.
+ /// A click and a hold are passed to the parent.
+@@ -26,16 +30,26 @@ public:
+     uint32_t focused() const { return rows_[focus_]; }
+     Rect16 focused_rect() const { return row_rect(focus_); }
+ 
+-    /// Reads the text again and gives the focus to the line that starts at \p start (or to \p back)
+-    void show(uint32_t start);
++    static constexpr int row_count = 12;
++
++    /// Here stands the line the user came for, so he sees also what is above and below it
++    static constexpr int reading_row = 3;
++
++    /// Reads the text again and gives the focus to the line that starts at \p start (or to \p back).
++    /// If it is not among the visible ones down to \p lowest_row, the text is moved to have it in the \p reading_row.
++    void show(uint32_t start, int lowest_row = row_count - 1);
++
++    /// The focused row is covered by BuzaEditedLine, the others are grey
++    void set_behind_edited_line(bool set);
++
++    /// How many rows are not under the keyboard
++    void set_visible_rows(int rows);
+ 
+ protected:
+     void unconditionalDraw() final;
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
+-    static constexpr int row_count = 12;
+-
+     uint32_t row_after(uint32_t row) { return row == back ? 0 : text_.line_at(row).next; }
+     uint32_t row_before(uint32_t row) { return row == 0 ? back : text_.line_before(row); }
+     void fill_below_first();
+@@ -43,6 +57,7 @@ private:
+     /// \returns false if there was nowhere to go
+     bool move_focus(int rows);
+ 
++    int visible_rows() const;
+     Rect16 row_rect(int row) const;
+     void draw_row(int row);
+     void draw_scrollbar();
+@@ -51,6 +66,21 @@ private:
+     std::array<uint32_t, row_count> rows_; ///< starts of the lines, \p back or BuzaGcodeText::none = empty
+     int focus_ = 0;
+     uint16_t moved_rows_ = 0; ///< bit = row to draw when the whole window is not invalid
++    bool behind_edited_line_ = false;
++};
++
++/// The line with the cursor, lies on its row of BuzaGcodeLines. A long one moves to the side.
++/// The knob moves the cursor, a click and a hold are passed to the parent.
++class BuzaEditedLine final : public window_t {
++public:
++    BuzaEditedLine(window_t *parent, EditedText &text);
++
++protected:
++    void unconditionalDraw() final;
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
++
++private:
++    EditedText &text_;
+ };
+ 
+ class ScreenGcodeEditor final : public screen_t {
+@@ -65,6 +95,18 @@ protected:
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
++    enum class Mode : uint8_t {
++        lines, ///< the knob walks over them
++        cursor, ///< in the edited line
++        keyboard,
++    };
++
++    /// Longer ones are comments of slicers, the printer takes 96 characters
++    static constexpr size_t longest_typed_line = 128;
++
++    /// Follows the edited line, so also when it is another one in the same mode
++    void set_mode(Mode mode);
++
+     /// Slicers put pictures and notes in front of the G-code.
+     /// \returns the first line that does something, 0 when it is not near
+     uint32_t first_command();
+@@ -73,12 +115,29 @@ private:
+     void open_menu();
+     void leave();
+ 
+-    /// One line on the keyboard. \returns false if the user has cancelled it
+-    static bool type_line(const string_view_utf8 &prompt, std::span<char> line);
++    /// "Line 12 of 38", or percent if counting would take too long
++    string_view_utf8 place_of_line(uint32_t start, StringViewUtf8ParamBase &params);
++
++    void go_to();
++    void go_to_line();
++    void go_to_text(std::string_view text);
++
++    /// Shows the keyboard for the edited line until the user is done
++    void write();
++
++    /// Takes a line of the text to edit. \returns false if it is too long
++    bool edit_line(uint32_t start, size_t cursor = SIZE_MAX);
++
++    // They return false if there is no room for the change
++    bool store_line(); ///< writes the edited line to the text
++    bool split_line(); ///< at the cursor
++    bool join_lines(); ///< the edited one goes behind the one above
++    bool clear_line();
+ 
+     /// Puts \p lines below the focused row
+-    void insert(std::string_view lines);
++    bool insert(std::string_view lines);
+     void delete_line();
++    void undo();
+ 
+     /// Asks to save the file when there is no room for another change
+     bool replace(uint32_t position, uint32_t length, std::string_view text);
+@@ -88,9 +147,19 @@ private:
+     void check_drive();
+     void update_header();
+ 
++    Mode mode_ = Mode::lines;
++    bool wants_menu_ = false;
++
+     BuzaGcodeText text_;
++    std::array<char, longest_typed_line + 1> typed_ {};
++    EditedText edited_ { typed_ };
++    uint32_t edited_start_ = 0;
++    uint32_t edited_length_ = 0; ///< in the text, before the changes
++    std::array<char, BuzaGcodeText::longest_found_text + 1> searched_ {};
++
+     window_header_t header_;
+     BuzaGcodeLines lines_;
++    BuzaEditedLine edited_line_;
+     std::array<char, filename_defs::path_buffer_size> path_;
+-    std::array<char, filename_defs::filename_buffer_size> title_;
++    std::array<char, filename_defs::filename_buffer_size + 7> title_; ///< "Edit: *" and the name
+ };
+-- 
+2.56.1.windows.1
+

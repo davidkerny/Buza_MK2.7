@@ -1,0 +1,72 @@
+From dd5af65ad9cf38bfc6aeb14015d0d19ce94ecb69 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 07:24:41 +0100
+Subject: [PATCH] heap: Return null from a nothrow new, copy files in smaller
+ blocks
+
+A copy of a file asked for 16 kB in one piece. With Connect connecting
+there is not that much, and nothrow did not help: libstdc++ passes it to
+the ordinary malloc, which ends with the redscreen "Out of heap memory".
+Now 8 kB or less, 12 kB stay for the others. 9.3 MB: 31 s instead of 27 s.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/heap.cpp         |  5 +++++
+ src/gui/buza_gcode_text.cpp | 10 ++++++++--
+ 2 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/common/heap.cpp b/src/common/heap.cpp
+index d35d89c..ef17b2d 100644
+--- a/src/common/heap.cpp
++++ b/src/common/heap.cpp
+@@ -10,6 +10,7 @@
+ #include <stdbool.h>
+ #include <malloc.h>
+ #include <cstddef>
++#include <new>
+ #include <errno.h>
+ #include <stddef.h>
+ #include <string.h>
+@@ -164,6 +165,10 @@ extern "C" void *calloc_fallible(size_t nmemb, size_t size) {
+     return result;
+ }
+ 
++// Without these a nothrow new ends with the redscreen, too: libstdc++ passes it to the ordinary malloc
++void *operator new(size_t size, const std::nothrow_t &) noexcept { return malloc_fallible(size); }
++void *operator new[](size_t size, const std::nothrow_t &) noexcept { return malloc_fallible(size); }
++
+ //
+ // malloc_[un]lock implementation
+ //
+diff --git a/src/gui/buza_gcode_text.cpp b/src/gui/buza_gcode_text.cpp
+index d65220d..b30082f 100644
+--- a/src/gui/buza_gcode_text.cpp
++++ b/src/gui/buza_gcode_text.cpp
+@@ -14,6 +14,7 @@
+ #include <buddy/filename_defs.hpp>
+ #include <common/lfn.h>
+ #include <common/print_utils.hpp>
++#include <FreeRTOS.h> // xPortGetFreeHeapSize
+ 
+ namespace {
+ bool write_all(int file, const char *data, size_t size) {
+@@ -288,9 +289,14 @@ bool BuzaGcodeText::write_copy(std::span<char> path, const char *name, const Pro
+     strlcpy(path.data(), new_path.data(), path.size());
+     return replaced;
+ }
++
+ bool BuzaGcodeText::write_pieces(int target, const Progress &progress) {
+-    // One sector at a time would take ages
+-    size_t block_size = 16 * 1024;
++    // One sector at a time would take ages. But the network allocates meanwhile, too, and it gets a redscreen if nothing is left.
++    static constexpr size_t left_for_others = 12 * 1024;
++    size_t block_size = 8 * 1024;
++    while (block_size > sector_size && xPortGetFreeHeapSize() < block_size + left_for_others) {
++        block_size /= 2;
++    }
+     std::unique_ptr<char[]> block;
+     while (!(block = std::unique_ptr<char[]>(new (std::nothrow) char[block_size]))) {
+         block_size /= 2;
+-- 
+2.56.1.windows.1
+
