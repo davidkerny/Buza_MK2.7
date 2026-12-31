@@ -92,5 +92,14 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-31 · buzaR4b13 · A crash of this firmware is nothing for Prusa: no reports@prusa3d.com, only a warning that the file may hold the Wi-Fi password (owner).
 - 2026-12-31 · buzaR4b13 · The slicer's data in names are darker grey everywhere (owner: "visual smog"). One constant, `GuiDefaults::ColorSlicerData`.
 - 2026-12-31 · buzaR4b13 · The Z probe is called PINDA in Sensor info (owner), the MK2.7 has a SuperPINDA, no M.I.N.D.A.
+- 2026-12-31 · buzaR4b15 · The greeting of the first start introduces the Original Buza MK2.7, not a Prusa MINI (owner's text). No "0 = lowest" in Bed level map, it is obvious (owner).
+- 2026-12-31 · buzaR4b15 · Bed level map (owner's name) has three buttons Back · Rotate · Measure, no hold of the knob (owner). Words by the difference, limits 1, 2 and 4 mm: some printers have over 2 mm and are fine (owner).
+- 2026-12-31 · buzaR4b15 · Wide-angle lens (C of four pictures) for the turned bed, hills by the variance, so 0.4 mm does not look like 4 mm (owner). From the front with numbers the old lens.
+- 2026-12-31 · buzaR4b15 · The measured bed turns once, its front always looks to the user; the picture comes back without a delay and without a flash. If the board does not manage it, back to the simpler version (owner).
+- 2026-12-31 · buzaR4b15 · At the start of a print the measured bed stands in the place of the picture: small, at an angle, without numbers; the variance is in the status line (owner). It has its own switch.
+- 2026-12-31 · buzaR4b15 · Extra functions can be left out by an option of CMake, everything is ON by default (owner). Which and how much: FEATURES.md.
+- 2026-12-31 · buzaR4b15 · The QR code of PrusaLink holds the password (owner's choice), the phone signs in by itself.
+- 2026-12-31 · buzaR4b15 · Bed level map is an extra item in Control, Mesh bed leveling stays as it was (owner). 3D "like Connect", our colours blue – grey – orange, 0 = the lowest point, 7×7 points, no turns of the screws, the points come up while measuring (all owner).
+- 2026-12-31 · buzaR4b15 · Holding the knob: who has the focus first, then the Z axis, always at once and never after the release (owner: "consistent everywhere").
 - 2026-12-31 · buzaR4b14 · USB tile on Home: the picture up to the edges, a 2 px orange frame only with the focus (owner's pick B of three). All its corners 5 px like everything else.
 - 2026-12-31 · buzaR4b12 · Big blocks of heap only with `new (std::nothrow)` and with 12 kB left for the network. Everybody else gets a redscreen when the heap is empty.

@@ -1,7 +1,7 @@
 # CONTEXT – current state, where things are, how to build and simulate
 
 ## State (2026-12-31)
-- **Beta out: `fw-9.2.0-buzaR4b14-beta2`** = buzaR4b14-200 + bootloader 2.6.51 (sixth build), on the owner's order (patches 0095 to 0120: G-code editor, copying, the same menus everywhere, new USB tile; flash 98.82 %, bbf `0054aa2e…5de4`). No `-400`. The one before: `fw-9.2.0-buzaR4b10-beta1`. The test board has a quiet build of it without the icon of Enter. **Never publish b11** (bbf `fc0fafd4…3dfd`): copying a file can end with "Out of heap memory".
+- **Beta out: `fw-9.2.0-buzaR4b14-beta2`** = buzaR4b14-200 + bootloader 2.6.51 (sixth build), on the owner's order (patches 0095 to 0120: G-code editor, copying, the same menus everywhere, new USB tile; flash 98.82 %, bbf `0054aa2e…5de4`). No `-400`. The one before: `fw-9.2.0-buzaR4b10-beta1`. The test board has a quiet build of it without the icon of Enter. Out for testing since 2026-12-31, on the owner's order: **buzaR4b15** = `fw-9.2.0-buzaR4b15-beta3`, a pre-release (patches 0121 to 0136: Bed level map in 3D, also at the start of a print, QR code of PrusaLink, options to leave functions out; flash 99.60 %, bbf `407d0fb9…aeac`), ran only in the emulator (T74). The whole GUI runs there now, use it before every flash: `C:\buza\robot\firmware.py`. **Never publish b11** (bbf `fc0fafd4…3dfd`): copying a file can end with "Out of heap memory".
 - Base **Prusa 9.2.0+17496**. Released: 9.2.0 buza3/buzaR3 (`fw-9.2.0-buza3`, buzaR3-200 printer-tested).
 - Test builds **buzaR4b1**, **buzaR4b2** (landscape GUI v2, flash 95.50 %). buzaR4b2-200 runs on a real printer since 2026-12-29,
   -400 simulator only. **buzaR4b3** (patches 0069-0072: background file-list thumbnails, Filament menu focus, scroll bar, four characters on the keyboard keys; flash 95.63 %):
@@ -65,6 +65,7 @@ python utils/build.py --preset mini --build-type release --bootloader yes --skip
   `kresleni.py` / `usb_cteni.py` list every drawn rectangle / read sector with its caller. The core stands still only while a picture is taken.
 - **Quiet build** for the night: `stav.ps1` switches the buzzer pin off (CMake `BUZA_QUIET`, default off), `-Hlasite` = the only build to deliver. `flash_fw.py` refuses a loud one.
 - Never take a picture while the board may restart: the injected code leaves the interrupts off and the bootloader then waits for its clock forever.
+- Without the board: `emu.py` runs compiled code of the firmware on an emulated Cortex-M4 (Unicorn). `test_podlozka.py`, `test_editor_emu.py`, `test_drzeni.py`; `profil.py` = lines of the source with the most instructions.
 - `opice.py` = random turns, clicks and holds in the G-code editor (same seed, same steps), `test_editor.py` = the text engine alone, run from RAM on the board; `senzor.py` = truth table of the filament sensor.
 - Take a picture before counting keys: menus and the file list remember their place. A wrong count opens somebody else's file.
 - Heating on the bare board ends in PREHEAT ERROR after 20 s, enough for a look at the printing screen.

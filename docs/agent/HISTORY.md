@@ -304,6 +304,27 @@ Vydaná na pokyn majitele. Proti b13 jen dlaždice USB na úvodní obrazovce, va
 - **Vyzkoušeno na desce** (tiché sestavení bez ikonky Enter): focus na USB, Preheat, filamentu a Settings, náhled, zástupný obrázek, druhý vzhled Icons.
 - **Nevyzkoušeno:** „No USB“ v novém vzhledu a všechno, co u b13.
 
+### buzaR4b15 (31. 12., patche 0121–0136, flash 912792 B = 99.60 %, volných 3688 B, RAM 71,34 %)
+**Bed level map (T73)**, Control pod Mesh bed leveling, které zůstalo beze změny. Tři tlačítka Back · Rotate · Measure; po Rotate točí knob podložkou po 10° a dole je jen Back. Measure se zeptá a pustí `start_mesh_bed_leveling()`, totéž co položka v menu.
+- `buza_bed_heights.hpp`: 49 výšek v µm, jak je sonda změřila (99 B RAM), píše `probe_major_points()`, maže jen `invalidate()`, tedy začátek nového měření přes `G29`, ať ho spustí tisk nebo menu. `reset()` je mazat nesmí: volá ho konec tisku (`print_area.reset_bounding_rect()`) a v Bed level map by pak nic nebylo (patch 0136, otázka majitele). Mřížka Marlinu se nehodí: je v ní Bed level correction a po tisku domyšlené body. `range()` = nejnižší, nejvyšší, rozdíl a slovo k němu (hranice 1, 2 a 4 mm od majitele: MK2.5 mívá přes 2 mm a tiskne).
+- `BuzaBedView`: jen kreslení, bez oken. 17 × 17 vrcholů po 4 B (krajní prstenec = zem, takže boky jsou obyčejná políčka), trojúhelníky od nejvzdálenějších, po 3 řádcích v bufferu displeje. Měřítko i střed jsou konstanty pro dva pohledy (`Look`), žádné hledání za běhu; pro jiné ohnisko, sklon nebo výšku je spočítá `C:\buza\robot\ohnisko.py`. Otočená podložka má kameru 2,2 poloměru daleko (vybral majitel ze čtyř), zepředu 4,9, jinak by se slila čísla. Výška kopců roste s rozdílem do 4 mm. Políčka se kreslí z obou konců směrem ke kameře, jinak skrytý bok přemaloval okraj. Výška vrcholu mezi body = jejich průměr.
+- `BuzaPrintPicture`: tatáž podložka pod úhlem a bez čísel v okně náhledu při tisku. Po posledním bodu se jednou otočí z pravého předního rohu do levého, 2° za 0,1 s, předek pořád k uživateli. Snímek 1,7 milionu instrukcí, na desce odhad 25–35 ms, neměřeno. Kdyby to drhlo, stačí vrátit patch 0134. Objeví se s prvním bodem a zmizí, když extruder popojede o 0,5 mm (`G92 E0` se nepočítá). Před tiskem se měří jen body pod tiskem, u malé věci 3 × 3, zbytek podložky je šedý.
+- Náhled tisknutého souboru (patch 0133): 5 s po začátku tisku ho úloha na pozadí zkopíruje do `/system/buza_print.qoi` ve vnější flash, první soubor v seznamu už tam svůj má. `BuzaPrintedThumb` ho pak kreslí bez čtení flešky: po měření, po Tune i po dialogu. Platí jen pro číslo tisku, pro které vznikl. Menší náhled a náhradní obrázek už okno napřed nezamažou načerno.
+- Hláška „Variance 0.59mm Flat“ na stavovém řádku = `ui.status_printf_P()`, zůstane i v Messages. Přebije ji první další hláška, třeba ohřev.
+- První verze měla 6,2 kB, tahle 5.9 kB i s tiskem. Snímek stojí 3 miliony instrukcí (zepředu s čísly 5,3) a nejvýš 38 ms na SPI.
+
+**Vypínače:** `-DBUZA_…=OFF`, v kódu `#include <option/buza_….h>` a `#if BUZA_…()`, stejně jako `HAS_…` u Prusy. Kolik která funkce bere: [`FEATURES.md`](FEATURES.md).
+**QR kód PrusaLinku:** knihovna na QR ve firmwaru zůstala kvůli Connectu, takže stál 16 B. `http://maker:heslo@adresa/`, bez sítě to řekne slovy.
+**Držení knobu (T72):** `HOLD` nese `gui_event::HoldEvent`; kdo má vlastní menu, přijme ho, jinak hned běží výchozí akce obrazovky. Puštění už nedělá nic. Screenshot (podržet a otočit doleva) proto z menu vyfotí Move Z.
+**Editor (T71):** `count_ahead()` počítá řádky po 8 kB v každé smyčce GUI, po změně textu pokračuje. Po ní dopočítá číslo řádku pod kurzorem.
+**Drobnosti:** jména složek a G-kódů stejně dlouhá jako u Rename (T70). `spool_16x16` jako cívka na úvodní obrazovce. Pryč schovaná QR okna varování a „[um]“ u korekce. Dialogy s Pepou (uvítání, selftesty, Happy printing) měly přes tlačítka černý pruh a text nakřivo, bylo tak od první verze na šířku; našel to arch všech obrazovek z emulátoru. Uvítání říká Original Buza MK2.7 (text majitele). Místo chobotnice u tisku po USB kabelu visí brněnský drak s hlavou jak z Gimpu (nápad majitele). Hlava je nakreslená, fotka skutečného člověka tam schválně není.
+
+**Vyzkoušeno v emulátoru Cortex-M4** (Unicorn, `C:\buza\robot`), přesně ten kód, který je v bbf:
+- **Celé GUI** (`firmware.py`): hotový firmware bez RTOS a Marlinu, displej se skládá z příkazů na SPI. Hlavní zkouška: co obrazovka překreslí po kouskách, musí vypadat stejně, jako když se nakreslí celá. Bed level map, měření bod po bodu a tisk 27 kontrol, průvodci 4, výšky po tisku 3, otočení a návrat náhledu 247 (žádný pixel se nepřekreslí dvakrát, žádné čtení z flešky), dál 49 obrazovek při otáčení knobem: 43 v pořádku, v Tune se jen točí ikonka načítání, 5 bez Marlinu, sítě nebo průvodce vyzkoušet nejde (Preheat, Network status, Welcome, STS Wizard, Printer type changed).
+- Po souborech (`emu.py`): náhodné podložky včetně extrémních, editor 34 zkoušek proti vzoru (1 718 úprav), držení knobu 8 z 8, QR 40 z 40 přečtených zpátky.
+- Našlo to čtyři chyby v rozdělaném kódu, všechny opravené: vlna mezi body pod oknem, slovo Front mimo okno, slitá čísla v malém okně a nesmyslné výšky u nezměřené podložky.
+**Nevyzkoušeno:** nic z toho na desce ani na displeji. Rychlost, zásobník, přihlášení telefonem, skutečné měření a znaménko výšek.
+
 ### Long ZMENY of buzaR4b1 to b10 and of the bootloader, as of 2026-12-31 (newest first)
 
 **buzaR4 – nové GUI, zatím beta**
