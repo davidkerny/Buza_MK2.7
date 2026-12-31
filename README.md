@@ -15,18 +15,11 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 ## 🆕 New
 
-- **BETA [`buzaR4b10`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1):** new landscape GUI, file manager on the printer, thumbnails at once, bootloader 2.6.51.
-  ⚠ Tested on a bare board with the display, **no whole print yet**. `-200` motors only. The way back: flash buzaR3, the settings stay.
-- **Landscape only from buzaR4.** Portrait ended with `buza3`.
-- All changes, newest first (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
+- **BETA [`buzaR4b10`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1):** new landscape GUI, file manager, fast thumbnails, new bootloader. ⚠ No whole print yet, only for 1.8° motors.
+- All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
 
-| <img src="images/buzaR4b10/home_preview_tile.png" width="260" alt="home_preview_tile"> | <img src="images/buzaR4b10/home_icons.png" width="260" alt="home_icons"> | <img src="images/buzaR4b10/preprint.png" width="260" alt="preprint"> |
+| <img src="images/buzaR4b10/home_preview_tile.png" width="260" alt="Home"> | <img src="images/buzaR4b10/file_menu.png" width="260" alt="File menu"> | <img src="images/buzaR4b10/preprint.png" width="260" alt="Before the print"> |
 |---|---|---|
-| Home: Preview tile | Home: Icons | Before the print |
-| <img src="images/buzaR4b10/file_list.png" width="260" alt="file_list"> | <img src="images/buzaR4b10/file_menu.png" width="260" alt="file_menu"> | <img src="images/buzaR4b10/file_move.png" width="260" alt="file_move"> |
-| USB, thumbnails at once | Hold the knob on a file | Moving a file |
-| <img src="images/buzaR4b10/file_properties.png" width="260" alt="file_properties"> | <img src="images/buzaR4b10/keyboard.png" width="260" alt="keyboard"> | <img src="images/buzaR4b10/preheat_menu.png" width="260" alt="preheat_menu"> |
-| Properties | Rename | Hold the knob on a filament |
 
 ## 🔧 Settings after flashing
 
