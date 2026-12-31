@@ -1,135 +1,73 @@
 # Buza MK2.7 Upgrade
 
-An upgrade project enabling you to run Prusa MINI's Buddy board control electronics on older MK2/MK3 frames.
+Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
----
+## 🚀 Start here
 
-## 🚀 Quick Start: How to Start Printing
+| What | Where |
+|---|---|
+| **Firmware** (current release) | [`BUZA_MK2.7_9.2.0/`](BUZA_MK2.7_9.2.0/): `BUZA_MK27_9.2.0_buzaR3-200.bbf` for 1.8° X/Y motors, `-400.bbf` for 0.9° |
+| **Slicer** | [PrusaSlicer bundle v3.7](PrusaSlicer_config_bundle_buza_MK2.7_v3.7.ini): File → Import → Import Config Bundle |
+| How to flash, what to check after | [README of 9.2.0](BUZA_MK2.7_9.2.0/README.md#flash-it) |
+| Printed parts | Printables: [MK2.7 for MK2.x](https://www.printables.com/model/65788-buza-mk27-upgrade-for-mk2x), [MK3b for MK3S](https://www.printables.com/model/65785-buza-mk3b-upgrade-for-mk3s) |
 
-1. **Download** the latest [PrusaSlicer Config Bundle (.ini)](PrusaSlicer_config_bundle_buza_MK2.7_v3.7.ini).
-2. In PrusaSlicer, navigate to:
-   > **File** > **Import** > **Import Config Bundle**
-3. Select the downloaded `.ini` file and confirm.
-4. Slice and print some fancy stuff.
+⚠ Firmware older than 4.4 in the board: flash [Prusa's 4.4](https://help.prusa3d.com/downloads/mini-2?versions=all) first (it brings bootloader 2.0), only then ours.
 
----
+## 🆕 New
 
-## 💾 Firmware 9.2.0 (newest)
+- **BETA [`buzaR4b10`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1):** new landscape GUI, file manager on the printer, thumbnails at once, bootloader 2.6.51.
+  ⚠ Tested on a bare board with the display, **no whole print yet**. `-200` motors only. The way back: flash buzaR3, the settings stay.
+- **Landscape only from buzaR4.** Portrait ended with `buza3`.
+- All changes, newest first (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
 
-<p align="center"><a href="images/mk27_fw_9.2.0_wip.jpg"><img src="images/mk27_fw_9.2.0_wip.jpg" width="60%" alt="Buza MK2.7 boot screen of the firmware 9.2.0, landscape display"></a></p>
-
-Folder [`BUZA_MK2.7_9.2.0/`](BUZA_MK2.7_9.2.0/) – based on official Prusa-Firmware-Buddy v9.2.0 for MINI.
-
-**Landscape only from buzaR4 on.** Every MK2.7 has the display mounted landscape, so from buzaR4 only landscape
-builds (`buzaR<N>`) are made: two files per release, `-200` and `-400` for 1.8° / 0.9° X/Y motors.
-Portrait builds (`buza<N>`) ended with buza3; they stay in the folders, nobody makes new ones. One file less to mix up,
-even for a cajzl.
-
-| File | What | Status |
+| <img src="images/buzaR4b10/home_preview_tile.png" width="260" alt="home_preview_tile"> | <img src="images/buzaR4b10/home_icons.png" width="260" alt="home_icons"> | <img src="images/buzaR4b10/preprint.png" width="260" alt="preprint"> |
 |---|---|---|
-| `BUZA_MK27_9.2.0_buzaR3-200/400.bbf` | landscape, current release | buzaR3-200 tested on a real printer |
-| `BUZA_MK27_9.2.0_buzaR4b2-200/400_TEST.bbf` | **buzaR4 = major GUI overhaul** (test build): brand-new landscape GUI v2, new home, printing, pre-print, file list with thumbnails, one-line footer, faster menus | buzaR4b2-200 runs on a real printer (2026-12-29), checklist still open; -400 simulator only |
-| [pre-release `fw-9.2.0-buzaR4b2-alpha1`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b2-alpha1) | **ALPHA test pack**: the same GUI build + bbfs that install the BŮŽA splash bootloader 2.6.50 or the way back (2.6.52), raw bootloaders for the ST-Link. Test scenario: [`TESTING_buzaR4b2_alpha.md`](BUZA_MK2.7_9.2.0/TESTING_buzaR4b2_alpha.md) – ST-Link backup first! | on a real printer (2026-12-29): 2.6.50 installs from the bbf and works, landscape 2.6.51 works (ST-Link only); 2.6.52 emulator only |
-| `BUZA_MK27_9.2.0_buza3-200/400.bbf` | portrait, the last one | released with buzaR3, not printer-tested |
+| Home: Preview tile | Home: Icons | Before the print |
+| <img src="images/buzaR4b10/file_list.png" width="260" alt="file_list"> | <img src="images/buzaR4b10/file_menu.png" width="260" alt="file_menu"> | <img src="images/buzaR4b10/file_move.png" width="260" alt="file_move"> |
+| USB, thumbnails at once | Hold the knob on a file | Moving a file |
+| <img src="images/buzaR4b10/file_properties.png" width="260" alt="file_properties"> | <img src="images/buzaR4b10/keyboard.png" width="260" alt="keyboard"> | <img src="images/buzaR4b10/preheat_menu.png" width="260" alt="preheat_menu"> |
+| Properties | Rename | Hold the knob on a filament |
 
-* Everything from 8.0.3 buza3 plus X/Y printer size 100–600 mm (Settings → Hardware → Experimental) driving travel limits,
-  homing, bed mesh, probe range, parking, selftest and first layer calibration; Bůža boot logo, no QR codes
-* Details, after-flash checks and build steps: [`BUZA_MK2.7_9.2.0/README.md`](BUZA_MK2.7_9.2.0/README.md)
-* Changes against clean Prusa v9.2.0: [`patches/portrait/`](BUZA_MK2.7_9.2.0/patches/portrait/) (base layer) +
-  [`patches/rot90/`](BUZA_MK2.7_9.2.0/patches/rot90/) (landscape, on top)
-* Change log version by version (Czech): [`docs/ZMENY.md`](docs/ZMENY.md); all other docs: [`docs/README.md`](docs/README.md)
+## 🔧 Settings after flashing
 
-### buzaR4 – major GUI overhaul
+- Crash Detection **off**, G-code checks **off** (9.2.0: Settings → Printer Functions; older: Settings → Hardware).
+- X/Y axis length of your printer: [how](BUZA_MK2.7_9.2.0/README.md#axis-length).
+- Input shaper, **not verified yet**: X `MZV 50Hz`, Y `MZV 39Hz` (works on AER machines), or X `MZV 60Hz`, Y `MZV 48Hz`, damping `0.1`.
 
-The whole landscape UI redrawn from scratch: six big home tiles, a printing screen with the thumbnail and a big rolling
-file name, a proper pre-print screen, thumbnails in the file list, a one-line footer, orange focus everywhere, Back always
-on the left, and menus that open about 2.5× faster. The old GUI looked like it was designed in Prague in 2015; this one
-looks like it was designed in Brno after a good night on Jakubák.
+## ⚙️ Slicer
 
-<p align="center"><a href="images/mk27_fw_9.2.0_gui_v2.png"><img src="images/mk27_fw_9.2.0_gui_v2.png" width="80%" alt="GUI v2 in the simulator"></a></p>
+- The standard **MK3.5** profiles work too, G-codes for the MK4 and MINI as well.
+- Thumbnails: add `16x16, 220x124, 240x240` (QOI) to the printer profile.
+- Bed levelling is a part of `G28` (the MK3S used G80).
 
-Pepík Cajzl saw the screenshots and asked where the "Scan me" QR code went. Nobody missed it, Pepík. Not even you.
+## 🔌 Hardware
 
----
+You need: MK3 or MK2 frame, **24 V** supply, **MK52** heated bed, MINI Buddy board, MINI LCD (mounted landscape).
 
-## 💾 Firmware 8.0.3 (previous)
+| Part | What to change |
+|---|---|
+| Buddy board | **break off the appendix**, otherwise it refuses our firmware (cannot be undone) |
+| **Heated bed** | other connector, **fuse 10–15 A** |
+| Hotend fan (Noctua) | **wire it straight to 5 V**; under PWM it is too slow to cool the heatsink |
+| Filament sensor | reverse the logic (best by bypassing the transistor on the sensor board), change the pinout |
+| X, Y, Z motors | reverse the direction; X can be turned to the front of the X-end instead |
+| Z motors | parallel splitter cable, both on one port |
 
-Folder [`BUZA_MK2.7_8.0.3/`](BUZA_MK2.7_8.0.3/) – based on official Prusa-Firmware-Buddy v8.0.3 for MINI:
+Some of it is needed only to stay compatible with the MK2.7 printers already built.
 
-* `BUZA_MK27_8.0.3_buzaR3-200/400.bbf` – landscape display, 200/400-step X/Y motors
-* `BUZA_MK27_8.0.3_buza3-200/400.bbf` – portrait display (last portrait build of 8.0.3)
-* `Configuration_MINI.h`, `Configuration_MINI_adv.h` – MK2.7 config
-* [`patches/portrait/`](BUZA_MK2.7_8.0.3/patches/portrait/) + [`patches/rot90/`](BUZA_MK2.7_8.0.3/patches/rot90/) – changes against clean Prusa v8.0.3
-* Build steps in [`BUZA_MK2.7_8.0.3/README.md`](BUZA_MK2.7_8.0.3/README.md)
+## 📜 Older firmware
 
----
+| Version | Folder |
+|---|---|
+| 8.0.3 | [`BUZA_MK2.7_8.0.3/`](BUZA_MK2.7_8.0.3/), [README](BUZA_MK2.7_8.0.3/README.md) |
+| 6.6.0 | `BUZA_MK2.7_6.6.0_config/` (.bbf), `BUZA_MK2.7_6.6.0/` (source) |
+| 6.4.2, 5.1.2, 4.3.1 | `BUZA_MK2.7_<version>/` |
 
-## ⚙️ Slicer Presets Details
+Every firmware since 6.6.0 is for 200-step (default) and 400-step motors.
 
-* **PrusaSlicer profiles and settings:** import the Config Bundle via `File > Import > Import Config Bundle`.
-* **Profiles:** Standard **MK3.5 profiles** also work out of the box. The printer eats the MK4 and MINI G-codes too.
-* **Thumbnails:** add the MINI sizes `16x16, 220x124, 240x240` (QOI) to the printer profile, otherwise no previews on the printer.
-* **Homing & Levelling:** Utilizes `G28` for **Mesh Bed Leveling** (MK3S uses G80)
-
----
-
-## 🔧 Printer Setup & Configuration
-
-Once flashed, ensure the following settings are configured in the printer menu:
-
-* **Recommended: Disable Protections** (9.2.0: Settings → Printer Functions; older: Settings → Hardware):
-    * Turn **OFF** Crash Detection.
-    * Turn **OFF** the G-code checks.
-* **Motors:** every firmware since 6.6.0 comes for **200-step (default) and 400-step motors**.
-* **Input Shaper Tuning** *(under active testing, values not verified yet)*:
-    * *Option A:* **X-Axis:** `MZV 50Hz` | **Y-Axis:** `MZV 39Hz` (works on AER machines)
-    * *Option B:* **X-Axis:** `MZV 60Hz` | **Y-Axis:** `MZV 48Hz` (damping ratio `0.1`)
+**Since 9.2.0 the firmware is vibecoded (written by AI)**, 4.3.1 to 6.6.0 are written by hand.
+Values tuned in the old versions: [`HODNOTY_VERZI.md`](docs/research/HODNOTY_VERZI.md). All documents: [`docs/README.md`](docs/README.md).
 
 ---
 
-## 🔌 Hardware Requirements & Modifications
-
-### Core Requirements:
-* **Frame/Bed:** Prusa MK3 or MK2 printer frame with a **24V PSU** and **MK52 heated bed**.
-* **Electronics:** Prusa **MINI Buddy control board** + **MINI LCD** (mounted landscape).
-
-### Required Hardware Mods to Build a New MK2.7:
-
-```text
-[ Buddy Board ] ──> Remove Appendix (Allow Unsigned FW)
-│
-├──> [ Filament Sensor ] ──> Reverse Logic (Bypass IR PCB Transistor) & Change Pinout
-├──> [ X, Y, Z Motors ]  ──> Reverse Direction (X can be flipped physically to the front)
-├──> [ Z Motors ]        ──> Parallel Splitter Cable (Connect both Z-motors to 1 port)
-├──> [ Noctua Fan ]      ──> Hardwire to 5V (Bypassing PWM for adequate cooling)
-└──> [ Heatbed ]         ──> Swap connector & upgrade fuse to 10-15A
-```
-
-* **Buddy Board:** Physical removal of the appendix/breakaway tab on the Buddy board is required to flash unsigned/custom firmware.
-* **Filament Sensor:** Reverse the IR sensor logic (preferably by bypassing the transistor on the sensor PCB) and modify the connector pinout.
-* **Motors Direction:** Reverse X, Y, and Z stepper directions.
-    * *Tip:* For the X-axis, this can be alternatively solved by physically mounting the motor to the front of the X-end part.
-* **Z-Axis:** A custom parallel splitter cable is required to connect both Z-axis stepper motors to the single Z-port on the Buddy board.
-* **Hotend Fan (Noctua):** The standard Noctua fan spins too slowly under PWM control on this board. **Hardwire the fan directly to 5V** (bypassing PWM) to ensure sufficient extruder heatsink cooling.
-* **Heatbed:** Modify the heatbed connector for Buddy board compatibility. **Replace the heatbed fuse with a 10-15A rated fuse.**
-* *Note: Some modifications are required solely for firmware reverse-compatibility with the existing MK2.7 printers.*
-
----
-
-## 📐 Printable Parts
-
-Get the printed parts designed specifically for these builds:
-
-* [Buza MK2.7 Upgrade for MK2.x](https://www.printables.com/model/65788-buza-mk27-upgrade-for-mk2x) (on Printables)
-* [Buza MK3b Upgrade for MK3S](https://www.printables.com/model/65785-buza-mk3b-upgrade-for-mk3s) (on Printables)
-
----
-
-### Upgrading from older Firmware (Pre-4.4):
-If your board is running firmware older than `4.4`, you must perform a step-by-step upgrade in order to upgrade the ancient bootloader:
-1. First, flash **version 4.4** (with bootloader 2.0): [Prusa MINI Firmware Downloads](https://help.prusa3d.com/downloads/mini-2?versions=all).
-2. Only after a successful update to `4.4` can you flash the newer firmware versions (6.x+).
-
----
-
-**cajzl** – a Praguer; Brno's slow step-brother, the reason every manual gets written twice.
+**cajzl** – a Praguer. Pepík Cajzl read this page twice and bought a MINI.

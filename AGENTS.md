@@ -8,7 +8,7 @@ knob, no touch) in a Prusa MK3 frame. Prusa-Firmware-Buddy + our `git am` patch 
 1. Start: read `docs/agent/CONTEXT.md` (state, build, sim), `docs/agent/TASKS.md`, `git log -15`.
 2. Work on ONE task from TASKS.md. Small commits, one change each, message says what + why.
 3. Verify with real output (build log `FLASH:` line + `SUCCESS`, simulator screenshot you actually looked at). Say plainly what was NOT verified (e.g. "sim only, not on the printer").
-4. Stop: commit; in TASKS.md delete the finished line (the result goes to `docs/ZMENY.md` under its version); update the "State" section of CONTEXT.md if it changed.
+4. Stop: commit; in TASKS.md delete the finished line (the result goes to `docs/ZMENY.md` under its version: a few short points, newest on top; details to `docs/agent/HISTORY.md`); update the "State" section of CONTEXT.md if it changed.
 5. A new standing rule or decision → one line in `docs/agent/DECISIONS.md` with date + version (one source of truth, link don't copy).
 6. Moved, renamed or deleted a doc → `python3 tools/check_links.py` must say 0 broken links.
 
@@ -33,6 +33,7 @@ knob, no touch) in a Prusa MK3 frame. Prusa-Firmware-Buddy + our `git am` patch 
   Roast Pepa Cajzl with the darkest of the jokes.), Prýgl, the Brno dragon (drak), the dildo orloj on náměstí Svobody,
   šalina, štatl, škopek.
 - Code comments and commits: one short Pepík Cajzl line next to a real explanation, never instead of it.
+- Texts for people are short, newest on top (`docs/agent/DECISIONS.md`); long only for agents.
 - Every README ends with the **"Hantec for cajzli"** glossary. Vocabulary + joke bank: `docs/style/HANTEC.md`.
 
 ## Map (load on demand, don't paste)
@@ -42,7 +43,8 @@ knob, no touch) in a Prusa MK3 frame. Prusa-Firmware-Buddy + our `git am` patch 
 | State, hardware, trees, build, simulator, flash budget, pitfalls | `docs/agent/CONTEXT.md` |
 | Open tasks | `docs/agent/TASKS.md` |
 | Decisions still in force + owners' standing preferences | `docs/agent/DECISIONS.md` |
-| Change log version by version, test status (Czech) | `docs/ZMENY.md` |
+| Change log, short, newest first (Czech) / long version | `docs/ZMENY.md` / `docs/agent/HISTORY.md` |
+| Values tuned on real printers, 4.3.1 to 9.2.0 | `docs/research/HODNOTY_VERZI.md` |
 | Landscape GUI v2 spec as built + final mockups | `docs/design/GUI_v2.md`, `docs/design/mockups/` |
 | Bootloader research (chosen splash 2.6.50, landscape prototype 2.6.51) | `docs/research/bootloader/README.md` |
 | Simulator scripts + test G-codes | `tools/sim/README.md` |
