@@ -2,7 +2,7 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b14** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)).
+- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b14** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)). Na zkoušku: **buzaR4b15** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b15-beta3)).
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
@@ -11,6 +11,18 @@ Nejnovější nahoře.
 ---
 
 ## 9.2.0 (Prusa v9.2.0+17496)
+
+### buzaR4b15 – na zkoušku, 31. 12. 2026
+Jen emulátor, **na desce ani na tiskárně ještě neběželo**. Jen `-200`. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b15-beta3)
+
+<img src="../images/buzaR4b15/bed_level_map.gif" width="400">
+
+- **Bed level map** (Control): změřená podložka ve 3D širokáčem, čím větší rozdíl, tím vyšší kopce · 49 výšek na ruční rovnání · Back, Rotate, Measure · body naskakují už při měření
+- **Rozdíl výšek i slovem:** Flat do 1 mm · Wavy do 2 mm · Hilly do 4 mm · nad tím Alps
+- **Start tisku:** místo náhledu se kreslí právě měřená podložka, po změření se otočí, výsledek svítí pod názvem, s prvním plastem se náhled hned vrátí
+- **QR kód pro PrusaLink:** Settings → Network → PrusaLink · telefon se rovnou přihlásí, heslo je v kódu
+- **Postradatelné funkce jdou při stavbě vypnout**, když je potřeba místo ve flash
+- Podržet knob = hned se něco stane, všude stejně · „Line 134 of 742“ i u velkých souborů · stejně dlouhé názvy všude · nová malá cívka · opravené uvítání a průvodce prvním spuštěním · místo chobotnice při tisku z OctoPrintu brněnské drak
 
 ### buzaR4 – BETA (b14, 31. 12. 2026)
 Vyzkoušeno na desce s displejem a fleškou, **celý tisk ještě ne**. Jen `-200`. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)
