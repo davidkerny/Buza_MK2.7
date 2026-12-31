@@ -58,11 +58,11 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
 
 ### Home, Preview tile – `screen_home.cpp` (from buzaR4b8, the owner's picture of 2026-12-30)
 - Switch: Settings → User interface → **Home screen** Icons / Preview tile (`buza_modern_home`, default Preview tile; Classic / Modern until b9).
-- USB tile (8, 32, 148×172): picture of the first file in the list 132×112 at (16, 40), below it the play ring + `USB`, middle of the label 88 px from the left edge.
+- USB tile (8, 32, 148×172): picture of the first file in the list 144×118 at (10, 34) with a 2 px frame (orange with the focus, else black), below it at y 152 a button 148×52: the play ring + `USB`, middle of the label 88 px from the left edge.
   Rows Preheat / filament 148×56 at x 164, y 32 / 96: middle of the label 94 px from the left edge. Labels Font::normal, glyphs 32×32, 12 px from the left edge.
   Control, Settings, Info 44×44 at y 160, x 164 / 216 / 268: glyph 32×32 only, the name of the focused one stands in the header.
-- Gap and inner margin 8, all corners `BuzaCornerRadius` (5) like the rest of the firmware. Picture and PETG tile end on the same line. No stick → grey ball, `No USB`, no glyph.
-- A focus change repaints only the tile around the picture (`BuzaHomeTile::draw_around_picture()`), never the picture.
+- Gap 8, all corners `BuzaCornerRadius` (5) like the rest of the firmware. Picture and PETG tile end on the same line. No stick → grey ball, `No USB`, no glyph.
+- A focus change repaints only the frame and the button (`BuzaHomeTile::draw_around_picture()`), never the picture. With the focus the button grows out of the frame, without it has four round corners.
 - **`buza_big_thumb.*`**: the worker lists the USB root as soon as Home opens, copies the QOI of the first file (best for 220×124) to `/system/buza_thumb.qoi`
   and only then reads the 16×16 ones. The file is known by path + size + time, so after a restart nothing is copied again. Pre-print and the printing
   screen use it too when it is the same file. After an upload from the network the list is read again.
@@ -119,20 +119,36 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
   the list; key = directory + file name, read again when the file time changes. Any 16×16 QOI fits, whatever its size.
 - Still in the GUI task: reading the directory when the list scrolls (TASKS T30). Pepík Cajzl counts the whole shelf after
   every beer, too.
-- Header "USB". Files without their ending; the thumbnail is still looked up by the whole name (`a.gcode` and `a.bgcode` look the same, their pictures don't).
+- Header: the name of the open folder, "USB" at the top. Files without their ending; the thumbnail is still looked up by the whole name (`a.gcode` and `a.bgcode` look the same, their pictures don't).
 - File names as wide as possible: icon-less rows skip the icon column (`buza_wide_label`), text 5 px from the edge.
 
 ### Row menu, a bubble – `buza_item_menu.*`, actions in `window_filebrowser.cpp` (from buzaR4b8) and `screen_preheat.cpp` (from buzaR4b9)
 - Hold the knob on a row, the bubble opens while it is still held (`GUI_event_t::HOLD`), the release does not click: #2A2A2A r 5 at x 124..312 for files and filaments, arrow 8 px to the row,
-  file name (small) + rows of 28 px, 6 px around the rows, centred on the row. **Return is the first item.**
-  File: Properties, Rename, Move to, Delete, Sort by. Folder: Rename, Delete, New folder, Sort by. Top row: New folder, Sort by.
+  file name (small) + rows of 28 px, 6 px around the rows, centred on the row. **Back is the first item.**
+  File: Edit (only `.gcode`), Properties, Rename, Move or copy, Delete. Folder: Properties, Rename, Delete, New folder, New G-code. Top row (Back): New folder, New G-code, Sort by (it sorts the whole folder).
 - Filament in Preheat: Info / Edit, Move to top, Reorder, Hide / Show; the arrow starts at x 116, right of the longest name.
 - It is an `IDialog` smaller than the screen: the list behind is not drawn, so its pixels simply stay. No buffer.
-- Move to: the header is orange (top corners r 5, no Connect icon) and says "Hold to move here", the user walks through the folders; holding the knob or a click on a file offers Move here / New folder / Cancel move.
+- Move or copy: the header is orange (top corners r 5, no Connect icon) and says "Hold to move here", the user walks through the folders; holding the knob or a click on a file offers Move here (has the focus) / Copy here / New folder / Cancel move.
 - Take the path of the row **before** a dialog: the keyboard takes the focus and the list has no focused row then (a null pointer, the crash of b8 and b9).
 - Properties and Delete (`ItemDialog`): 16×16 picture of the row at x 16, the name at x 38; Properties puts the slicer's data on a second line, also at x 38.
 - `rename_file()` refuses what `remove_file()` does (printed or uploaded file). `release_files()` waits until the thumbnail worker closes its file. Pepík Cajzl
   renames his pub tabs the same way, only the ending "to pay" is locked there, too.
+
+### G-code editor – `screen_gcode_editor.*` (from buzaR4b11)
+- 12 rows of 18 px, Font::small, row 0 = Back; focus = the orange bar of the menus. `*` before the name in the header = changed.
+- Three modes (from b13): **lines** (knob = line, click = cursor, hold = bubble), **cursor** (knob = character, click = keys, hold = bubble), **keyboard** (knob = key, hold = the knob moves the cursor, click = back, hold again = bubble).
+  The edited line is grey with a cursor, orange when the knob moves it. Over the keyboard (y 132) it is at most the fourth row, so the lines around stay visible.
+- Keyboard: Enter in place of cancel splits the line, backspace at its start joins it with the one above, OK = back to the lines.
+- Bubble: "Line 12 of 38" above, New line, Insert command, Delete, Undo (after a change of one line), Go to, Save (only after a change). An arrow on the right = the item opens another list.
+- The scroll bar counts bytes, nobody knows the number of lines of a big file.
+- `BuzaGcodeText` holds the changes only and reads the rest from the stick. Save: copy next to the original, rename the original away, rename the copy in, delete the original; an error rolls back.
+- After Insert command the focus stands on the last inserted line, so the next one follows it.
+
+### Whole screens in the look of the dialogs (from buzaR4b12)
+- `BuzaTitledScreen` (`buza_titled_screen.hpp`): header, title, line and Back at y 200. Move Z axis, Live adjust Z, Version info and Firmware update; the knob belongs to the content, a click anywhere = Back. The drawing of Live adjust Z (x 86..233) is centred as a whole.
+- `BuzaSavingDialog`: hourglass and percent on its right, centred together between the line and the button **Abort**. A crash dump has no percent and no button.
+- Message history: 28×9 characters above Back; empty = "No messages yet" in grey in the middle.
+- Holding the knob: `RegisterLongPressScreenAction` in `guimain.cpp`, on in `ScreenMenuBase_`, so in all menus. The file list and Preheat keep their bubble.
 
 ### Waiting screen – `standard_frame/frame_wait.cpp`
 - One line of text (Font::normal) and the hourglass, 12 px apart, centred together in the frame; more lines grow upwards.
@@ -152,9 +168,10 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
 - **One look of every dialog** (`GuiDefaults::Dialog*`, `FramePrompt`, `MsgBoxTitled`, `FrameQRPrompt`, quick pause), from buzaR4b8: 16 px margins,
   orange sentence-case title at the bottom of y 24..56, #5B5B5B line y 60..62, text from y 78, buttons 30 px at y 200 (y 176 above the footer).
   Title and text take the big font if they fit, else the small one. No title = text from y 40. Warnings have the link on one line above the button, no QR.
+- Text input: prompt with the grey line, text in the big font, else small, else more rows (`window_edited_text.*`). Hold = the knob moves the cursor, click = back to the keys. Only the keys take the focus. Keys of forbidden characters are missing.
 - A closed dialog no longer paints its place black first (`window_frame_t::draw` fills only around the children).
 - Keyboard: keys #3A3A3A, special keys #5B5B5B, focus orange; landscape 6×3 layout, keys 48×30 px (as the buttons of dialogs, 42 px high until b9), icons `*_24x18.png`, white with alpha, so four 11 px characters fit (`pqrs`); a label too wide for the space
-  between the rounded corners goes into the full-width band between them (`window_text.cpp`). Messages screen: terminal 28×9 at (6, 28).
+  between the rounded corners goes into the full-width band between them (`window_text.cpp`). Footer menu: Nozzle and Bed are there in grey, they are fixed.
 
 ## Components
 | Component | File | What |
