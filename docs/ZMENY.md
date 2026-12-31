@@ -2,15 +2,36 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b10** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1)).
+- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b14** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)).
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
-`R` = displej na šířku, `b10` = testovací verze, `-200`/`-400` = motory X/Y 1,8°/0,9°.
+`R` = displej na šířku, `b14` = testovací verze, `-200`/`-400` = motory X/Y 1,8°/0,9°.
 
 ---
 
 ## 9.2.0 (Prusa v9.2.0+17496)
+
+### buzaR4 – BETA (b14, 31. 12. 2026)
+Vyzkoušeno na desce s displejem a fleškou, **celý tisk ještě ne**. Jen `-200`. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)
+
+**Nové od b10:** editor G-kódu · kopírování souborů · kurzor při psaní · držení knobu = osa Z · náhled na úvodní obrazovce až do kraje · Abort při ukládání · všude Back · opravené všechny známé chyby z b10
+
+**Všechny novinky 9.2.0:**
+- **GUI:** úplně nové na šířku · dva styly úvodní obrazovky · náhledy souborů všude, když chybí, tak dummy · jednotné dialogy · podrž knob = menu · scroll bary · žádné QR kódy
+- **Super Rychlé® GUI:** start 13,5 → 5 s · G-code s náhledem 1,3 → 0,3 s · seznam souborů do 0,2 s · náhledy se čtou na pozadí
+- **Soubory:** Properties · Rename · Move · Copy · Delete · nové složky · řazení · bez .gcode, údaje ze sliceru šedě
+- **Editor G-kódu na tiskárně:** nový soubor · hotové příkazy · hledání · Go to · Undo
+- **Preheat:** přesunout, skrýt, upravit filament
+- **Experimental:** senzor filamentu MINI / MK3S · citlivost homingu a Crash Detection, prahy vyzkouší cajzl
+- **Tiskárna:** délka os X/Y 100–600 mm v menu · logo BŮŽA na startu
+- **Bootloader 2.6.51** na šířku, je v bbf
+- **Od Prusy:** menu Printer Functions · rychlejší Connect · bezpečnější Wi-Fi a USB · pauza u vršku Z neujede níž
+
+Pozor: ručně psaný G-code nehlídá žádný slicer, před pohybem vždycky Home. Nevyzkoušené jsou citlivosti, senzor MK3S a instalace přímo z tohohle bbf.
+
+<details>
+<summary>Starší verze 9.2.0: buzaR4b10, buza3, buza2, buza1</summary>
 
 ### buzaR4b10 – BETA, 31. 12. 2026
 Vyzkoušeno na desce s displejem a fleškou. **Celý tisk ještě ne.** Jen `-200`.
@@ -44,6 +65,8 @@ Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenová
 - Přenesené všechny naše úpravy z 8.0.3.
 - Z Prusy: menu Printer Functions, rychlejší Connect, opravy Wi-Fi a bezpečnosti, pauza u vršku Z už neujede níž.
 
+</details>
+
 ---
 
 ## Bůža Bootloader
@@ -53,6 +76,9 @@ Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenová
 - Podrobně: [`research/bootloader/LANDSCAPE.md`](research/bootloader/LANDSCAPE.md).
 
 ---
+
+<details>
+<summary>8.0.3, 8.0.2, 6.6.0, 6.4.2, 5.1.2, 4.3.1</summary>
 
 ## 8.0.3 (Prusa v8.0.3+17111)
 - **buza3 / buzaR3 – VYDÁNO (`fw-8.0.3-buza3`):** délka os X/Y v menu, ±20 mm; ověřeno v simulátoru.
@@ -94,3 +120,5 @@ Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenová
 - Extruder 133 kroků/mm, Z 400 kroků/mm, proud Z 450 mA pro dva motory. Platí dodnes.
 - Krátké zavedení a vytažení filamentu, protože extruder sedí přímo na hlavě.
 - Dvě verze, pro motory 1,8° a 0,9°. S jakým mikrokrokem se sestavily, z uloženého konfiguráku nejde poznat.
+
+</details>
