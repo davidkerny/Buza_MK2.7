@@ -17,10 +17,11 @@ Vyzkoušeno na desce s displejem a fleškou. **Celý tisk ještě ne.** Jen `-20
 
 - **Úplně nové GUI na šířku.**
 - **Správce souborů:** podrž knob na souboru → Properties, Rename, Move to, Delete. Umí i nové složky.
-- **Dvě úvodní obrazovky:** Preview tile (výchozí) a Icons. Settings → User interface → Home screen.
+- Všude, kde to jde, se zobrazují náhledy souborů, větší náhledy se cropují. Když chybí, použije se jeden z dummy náhledů; volí se pseudonáhodně podle hashe filename.
+- **Volitelné styly úvodní obrazovky:** Preview tile (výchozí) a Icons. Settings → User interface → Home screen.
 - **Preheat:** podrž knob na filamentu → přesunout, skrýt, upravit.
-- **Rychlost:** start 13,5 → 5 s, G-code i s náhledem 1,3 → 0,3 s, seznam souborů do 0,2 s, náhledy se čtou na pozadí.
-- Názvy bez .gcode, údaje ze sliceru šedě. Před tiskem Time, Material a váha.
+- **Rychlost:** Super Rychlé® GUI. Start 13,5 → 5 s, G-code i s náhledem 1,3 → 0,3 s, seznam souborů do 0,2 s, náhledy se čtou na pozadí.
+- Názvy se zobrazují bez .gcode, údaje ze sliceru šedě. Před tiskem Time, Material a váha.
 - **Bootloader 2.6.51** na šířku, je v bbf.
 
 Známé chyby:
@@ -31,7 +32,7 @@ Známé chyby:
 Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenování**.
 
 ### buza3 / buzaR3 – VYDÁNO (`fw-9.2.0-buza3`), buzaR3-200 vyzkoušeno na tiskárně
-- Menší stavové texty a patička, časy v rovině, varování se vejdou, žádné QR kódy.
+- Menší stavové texty a patička, časy v rovině, varování se vejdou, žádné QR kódy, úprava čitelnosti a přehlednosti gui.
 - **Poslední verze na výšku.** Od buzaR4 jen na šířku.
 
 ### buza2 / buzaR2 – test, nevydáno
@@ -45,7 +46,7 @@ Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenová
 
 ---
 
-## Bootloader
+## Bůža Bootloader
 - **2.6.51:** na šířku, nové logo, ukazuje celé názvy souborů, úprava grafiky.
 - ⚠ Nežádá potvrzení u nepodepsaných souborů, **a to ani od cajzlů**. Poškozený soubor hlásí pořád.
 - **2.6.50:** Landscape orientace, naše logo.
