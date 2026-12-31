@@ -233,7 +233,8 @@ stateDiagram-v2
     S4 --> S11
     S6 --> S7
     S7 --> S9: signature + hash OK
-    S7 --> S8: signature or hash failed
+    S7 --> S8: signature or hash failed, appendix broken off (PA13 high)
+    S7 --> ERR: signature failed, appendix intact (PA13 low): error 6, nothing erased
     S8 --> S9: IGNORE
     S8 --> S11: CANCEL
     S9 --> S10: done
@@ -319,7 +320,8 @@ the headers and in the caller/callee comments is `listing/mini-2.6.0.annotated.S
 | libgcc, newlib | `0x0800D490`–`0x08012ED0` (printf with float, dtoa, malloc, assert) |
 
 ## 11. Open points (not verified)
-- The exact edges of states 2/3/5/10 and the role of `probe_pa13_swdio` (`0x080058C8`).
+- The exact edges of states 2/3/5/10. (`probe_pa13_swdio` `0x080058C8` is the appendix check: its result goes to `appendix_status` in
+  DataExchange, and PA13 low makes the bootloader refuse unsigned firmware. Seen in the emulator, not measured on a board.)
 - The xflash erase opcode and the EEPROM range.
 - The program granularity of the flash write.
 - What the OTP byte at `0x1FFF7A00` decides.
