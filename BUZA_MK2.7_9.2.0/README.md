@@ -7,11 +7,10 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 | File | For whom | Tested |
 |---|---|---|
 | **`BUZA_MK27_9.2.0_buzaR3-200.bbf`** / `-400.bbf` | **everybody: the current release**, landscape | `-200` on a real printer |
-| **BETA** [`BUZA_MK27_9.2.0_buzaR4b10-200_BL2.6.51_BETA.bbf`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1) | who wants the new GUI, landscape | on a bare board with the display, no whole print yet |
-| `BUZA_MK27_9.2.0_buzaR4b2-200_TEST.bbf` / `-400_TEST.bbf` | nobody, an old test of the new GUI | `-200` on a bare board, `-400` only in the simulator |
+| **BETA** [`buzaR4b10-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1) | who wants the new GUI, landscape | on a bare board with the display, no whole print yet |
 | `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait display, the last one | compiled only |
 
-`-200` = X/Y motors 1.8°, `-400` = 0.9°. The beta exists only as `-200` and only in the release.
+`-200` = X/Y motors 1.8°, `-400` = 0.9°. Do not use the old `_TEST` files.
 
 ## Flash it
 
@@ -25,22 +24,11 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 
 ## buzaR4 (beta)
 
-| <img src="../images/buzaR4b10/home_preview_tile.png" width="260" alt="home_preview_tile"> | <img src="../images/buzaR4b10/home_icons.png" width="260" alt="home_icons"> | <img src="../images/buzaR4b10/preprint.png" width="260" alt="preprint"> |
+| <img src="../images/buzaR4b10/home_preview_tile.png" width="260" alt="Home"> | <img src="../images/buzaR4b10/file_menu.png" width="260" alt="File menu"> | <img src="../images/buzaR4b10/preprint.png" width="260" alt="Before the print"> |
 |---|---|---|
-| Home: Preview tile | Home: Icons | Before the print |
-| <img src="../images/buzaR4b10/file_list.png" width="260" alt="file_list"> | <img src="../images/buzaR4b10/file_menu.png" width="260" alt="file_menu"> | <img src="../images/buzaR4b10/file_move.png" width="260" alt="file_move"> |
-| USB, thumbnails at once | Hold the knob on a file | Moving a file |
-| <img src="../images/buzaR4b10/file_properties.png" width="260" alt="file_properties"> | <img src="../images/buzaR4b10/keyboard.png" width="260" alt="keyboard"> | <img src="../images/buzaR4b10/preheat_menu.png" width="260" alt="preheat_menu"> |
-| Properties | Rename | Hold the knob on a filament |
 
-- **File manager:** hold the knob on a file or a folder → Properties, Rename, Move to, Delete, Sort by, New folder.
-- **Speed**, measured on the board: Home answers in 30 ms, the file list is there in 0.2 s, a G-code with its picture in 0.3 s (was 1.3), start-up in about 5 s (was 13.5).
-- **Two home screens:** Preview tile (default) and Icons. Settings → User interface → Home screen.
-- **Preheat:** hold the knob on a filament → Info or Edit, Move to top, Reorder, Hide.
-- **Bootloader 2.6.51** in landscape. ⚠ It does not ask about unsigned files, not even a stranger's. A damaged file still gets a warning (emulator only).
-
-⚠ Not tried yet: a whole print, bootloader 2.6.51 installed from the bbf, a damaged bbf, `-400`. Known bugs: [release](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1).
-All changes (Czech): [`docs/ZMENY.md`](../docs/ZMENY.md). Playing with the bootloader: **ST-Link backup first**, [`TESTING_buzaR4b2_alpha.md`](TESTING_buzaR4b2_alpha.md).
+New landscape GUI, file manager, faster everything, bootloader 2.6.51. What is new, known bugs, download: [release](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1).
+Playing with the bootloader needs an [ST-Link backup](TESTING_buzaR4b2_alpha.md) first.
 
 ## What is different from Prusa
 
