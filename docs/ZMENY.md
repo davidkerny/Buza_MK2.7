@@ -49,7 +49,7 @@ Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenová
 ## Bůža Bootloader
 - **2.6.51:** na šířku, nové logo, ukazuje celé názvy souborů, úprava grafiky.
 - ⚠ Nežádá potvrzení u nepodepsaných souborů, **a to ani od cajzlů**. Poškozený soubor hlásí pořád.
-- **2.6.50:** Landscape orientace, naše logo.
+- **2.6.50:** ještě na výšku, naše logo.
 - Podrobně: [`research/bootloader/LANDSCAPE.md`](research/bootloader/LANDSCAPE.md).
 
 ---
