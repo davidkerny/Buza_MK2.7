@@ -1,0 +1,86 @@
+From 7d08c4554f9553c41657ca1f82c7f29e21b33f31 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 02:02:07 +0100
+Subject: [PATCH] boot: Start in 5.0 s instead of 13.5 s
+
+The EEPROM waits as long as it needs and not 5 ms per byte, the Ethernet PHY without a cable does not hold the others,
+and the wait for a serial terminal is 1 s (was 3 s).
+Pepik Cajzl used to put the kettle on meanwhile. Now he has to print without tea.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../stm32f4xx_hal_driver/Src/Legacy/stm32f4xx_hal_eth.c  | 7 ++++++-
+ src/common/appmain.cpp                                   | 3 ++-
+ src/common/st25dv64k.cpp                                 | 9 +++------
+ 3 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/lib/Drivers/stm32f4xx_hal_driver/Src/Legacy/stm32f4xx_hal_eth.c b/lib/Drivers/stm32f4xx_hal_driver/Src/Legacy/stm32f4xx_hal_eth.c
+index 8de9453..d1d9139 100644
+--- a/lib/Drivers/stm32f4xx_hal_driver/Src/Legacy/stm32f4xx_hal_eth.c
++++ b/lib/Drivers/stm32f4xx_hal_driver/Src/Legacy/stm32f4xx_hal_eth.c
+@@ -131,6 +131,10 @@
+ /* Includes ------------------------------------------------------------------*/
+ #include "stm32f4xx_hal.h"
+ 
++/* Called from a task: sleep between the polls of the PHY. Without a cable the busy loop took the whole CPU for 5 s. */
++#define ETH_PHY_POLL_MS 10
++extern void vTaskDelay(const uint32_t ticks); /* 1 tick = 1 ms; this library has no FreeRTOS include path */
++
+ /** @addtogroup STM32F4xx_HAL_Driver
+   * @{
+   */
+@@ -366,6 +370,7 @@ HAL_StatusTypeDef HAL_ETH_Init(ETH_HandleTypeDef *heth)
+ 
+         return HAL_TIMEOUT;
+       }
++      vTaskDelay(ETH_PHY_POLL_MS);
+     } while (((phyreg & PHY_LINKED_STATUS) != PHY_LINKED_STATUS));
+ 
+ 
+@@ -409,7 +414,7 @@ HAL_StatusTypeDef HAL_ETH_Init(ETH_HandleTypeDef *heth)
+ 
+         return HAL_TIMEOUT;
+       }
+-
++      vTaskDelay(ETH_PHY_POLL_MS);
+     } while (((phyreg & PHY_AUTONEGO_COMPLETE) != PHY_AUTONEGO_COMPLETE));
+ 
+     /* Read the result of the auto-negotiation */
+diff --git a/src/common/appmain.cpp b/src/common/appmain.cpp
+index 3d9b5a0..ccf3eb1 100644
+--- a/src/common/appmain.cpp
++++ b/src/common/appmain.cpp
+@@ -155,8 +155,9 @@ static void wait_for_serial() {
+     // If a device was seen, keep trying to connect irregardless of the current connection state, as
+     // a re-negotiation could temporarily break out of this loop a cause messages to be lost
+     log_info(Buddy, "device seen: waiting for serial");
++    // The home screen waits for this task, so a computer on the USB cable must not hold it for long (was 3 s)
+     uint32_t start_ts = ticks_ms();
+-    while (ticks_diff(ticks_ms(), start_ts) < 3000) {
++    while (ticks_diff(ticks_ms(), start_ts) < 1000) {
+         if (tud_cdc_n_connected(0)) {
+             log_info(Buddy, "serial successfully attached");
+             break;
+diff --git a/src/common/st25dv64k.cpp b/src/common/st25dv64k.cpp
+index af33f97..cdd9348 100644
+--- a/src/common/st25dv64k.cpp
++++ b/src/common/st25dv64k.cpp
+@@ -266,12 +266,9 @@ void try_fix_if_needed(const i2c::Result &result) {
+         return i2c::Result::ok;
+     }
+ 
+-    i2c::Result result = user_write_address_without_lock(eeprom_get_write_address(cmd), address);
+-    if (result == i2c::Result::ok) {
+-        result = i2c::Receive(*i2c_handle_eeprom, std::to_underlying(eeprom_get_read_address(cmd)), static_cast<uint8_t *>(pdata), size, HAL_MAX_DELAY);
+-    }
+-
+-    return result;
++    // Address and data in one transfer (DS10925 6.4.4 random address read). Only a write needs BLOCK_DELAY and it waits
++    // for itself; a delay before every read held the start-up for 7 s (over a thousand small reads of the config store).
++    return i2c::Mem_Read_16bit_Addr(*i2c_handle_eeprom, std::to_underlying(eeprom_get_read_address(cmd)), address, static_cast<uint8_t *>(pdata), size, HAL_MAX_DELAY);
+ }
+ 
+ [[nodiscard]] i2c::Result user_read_bytes(EepromCommand cmd, uint16_t address, void *pdata, uint16_t size) {
+-- 
+2.56.1.windows.1
+

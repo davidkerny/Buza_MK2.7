@@ -1,0 +1,312 @@
+From 5c971d29988b68b408303b7bf9d72af9e8a51e63 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:53:39 +0100
+Subject: [PATCH] gui: File names without .gcode, the file list is called USB
+
+One print_file_title() for the list, the pre-print and the printing screen. The thumbnails are still found by the whole
+name, a file row keeps its hash instead of counting it on every redraw.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/filename_type.cpp              |  7 +++++++
+ src/common/filename_type.hpp              |  5 +++++
+ src/gui/buza_file_thumbs.cpp              | 20 +++----------------
+ src/gui/buza_file_thumbs.hpp              |  7 +------
+ src/gui/dialogs/window_dlg_quickpause.cpp |  7 +++++++
+ src/gui/screen/screen_print_preview.cpp   |  2 ++
+ src/gui/screen_filebrowser.cpp            |  4 ++++
+ src/gui/screen_printing.cpp               | 10 ++--------
+ src/gui/window_file_list.cpp              | 24 ++++++++++++++---------
+ src/gui/window_file_list.hpp              |  7 ++++++-
+ 10 files changed, 52 insertions(+), 41 deletions(-)
+
+diff --git a/src/common/filename_type.cpp b/src/common/filename_type.cpp
+index e29bdd1..a8dfcd2 100644
+--- a/src/common/filename_type.cpp
++++ b/src/common/filename_type.cpp
+@@ -31,6 +31,13 @@ bool filename_is_printable(const char *fname) {
+     return filename_is_printable(fname, strlen(fname));
+ }
+ 
++std::string_view print_file_title(const char *fname) {
++    const std::string_view name(fname);
++    const size_t dot = name.rfind('.');
++    const bool cut = dot != name.npos && dot > 0 && filename_is_printable(fname, name.size());
++    return cut ? name.substr(0, dot) : name;
++}
++
+ inline bool filename_is_firmware(const char *fname, size_t fname_len) {
+     return filename_has_ext(fname, fname_len, ".bbf");
+ };
+diff --git a/src/common/filename_type.hpp b/src/common/filename_type.hpp
+index d938500..f3f4d6c 100644
+--- a/src/common/filename_type.hpp
++++ b/src/common/filename_type.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <stdbool.h>
++#include <string_view>
+ 
+ struct dirent;
+ 
+@@ -17,6 +18,10 @@ const char *file_type(const dirent *ent);
+  */
+ bool filename_is_printable(const char *fname);
+ 
++/// Name of a print file as people want to read it: without the .gcode / .bgcode (or shorter) ending.
++/// A view into \p fname, no copy. Other files keep their whole name.
++std::string_view print_file_title(const char *fname);
++
+ /**
+  * @brief Filename is plaintext gcode
+  */
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index 4eec314..300eb58 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -5,7 +5,6 @@
+ #include "lazyfilelist.hpp"
+ #include "qoi_decoder.hpp"
+ #include "st7789v.hpp"
+-#include "string_view_utf8.hpp"
+ #include "window_file_list.hpp"
+ 
+ #include <algorithm>
+@@ -184,23 +183,10 @@ namespace {
+     };
+ } // namespace
+ 
+-uint32_t key_of(const string_view_utf8 &display_name) {
+-    StringReaderUtf8 reader(display_name);
+-    uint32_t h = buza_fnv1a_init;
+-    for (uint8_t c; (c = reader.getbyte()) != 0;) {
+-        h = buza_fnv1a_step(h, c);
+-    }
+-    return h;
+-}
+-
+-uint32_t key_of(const char *display_name) {
+-    return key_of(string_view_utf8::MakeRAM(display_name));
+-}
+-
+ /// Known pictures of the directory are found from now on
+ static void select_dir(const char *canonical_path) {
+     // one more step: "/usb/A" + file "B" and "/usb/B" + file "A" must not meet in one key
+-    dir_key = buza_fnv1a_step(key_of(canonical_path), '/');
++    dir_key = buza_fnv1a_step(buza_fnv1a(canonical_path), '/');
+     abort_batch();
+ }
+ 
+@@ -294,7 +280,7 @@ Rows update(const LazyDirViewBase &rows, const char *canonical_path) {
+         if (!name || type != FileSort::EntryType::FILE) {
+             continue;
+         }
+-        const Status status = check(key_of(name), rows.time_at(i));
++        const Status status = check(buza_fnv1a(name), rows.time_at(i));
+         missing |= uint32_t(status == Status::missing) << i;
+         result.fresh |= uint32_t(status == Status::fresh) << i;
+         result.reading |= status == Status::missing || status == Status::loading;
+@@ -303,7 +289,7 @@ Rows update(const LazyDirViewBase &rows, const char *canonical_path) {
+     if (missing && ready_for_batch()) {
+         for (int i = 0; i < count; ++i) {
+             if (missing >> i & 1) {
+-                add(key_of(rows.display_name_at(i).first), rows.time_at(i), rows.canonical_name_at(i).first);
++                add(buza_fnv1a(rows.display_name_at(i).first), rows.time_at(i), rows.canonical_name_at(i).first);
+             }
+         }
+         start_batch(canonical_path);
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index 675f786..1d17492 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -17,14 +17,9 @@
+ #include <display_helper.h> // Rect16, Color
+ 
+ class LazyDirViewBase;
+-class string_view_utf8;
+ 
+ namespace buza_file_thumbs {
+ 
+-/// FNV-1a of the display (long) name; key % 3 = placeholder pick.
+-uint32_t key_of(const string_view_utf8 &display_name);
+-uint32_t key_of(const char *display_name);
+-
+ /// The visible rows and a few neighbours: scrolling back and reopening the list need no USB stick at all.
+ /// 640 B of CCM RAM each, this many fit there next to the prefetched directory view.
+ inline constexpr size_t cache_size = 9;
+@@ -54,7 +49,7 @@ void abort_batch();
+ /// abort_batch() and no new batch for a while: a file was picked and its G-code scan needs the same worker.
+ void pause();
+ 
+-/// Draws the cached thumbnail centred in \p icon_rect; false = not loaded / none (caller draws the placeholder).
++/// Draws the cached thumbnail centred in \p icon_rect, \p name_key = buza_fnv1a() of the whole long name; false = not loaded / none (caller draws the placeholder).
+ bool draw(uint32_t name_key, Rect16 icon_rect, Color back);
+ 
+ } // namespace buza_file_thumbs
+diff --git a/src/gui/dialogs/window_dlg_quickpause.cpp b/src/gui/dialogs/window_dlg_quickpause.cpp
+index b674b41..a8fe51d 100644
+--- a/src/gui/dialogs/window_dlg_quickpause.cpp
++++ b/src/gui/dialogs/window_dlg_quickpause.cpp
+@@ -10,6 +10,9 @@
+ #include "marlin_server_shared.h"
+ #include <buddy/filename_defs.hpp>
+ #include <find_error.hpp>
++#if BUZA_ROT90
++    #include <filename_type.hpp>
++#endif
+ 
+ constexpr static const char *quick_pause_txt = find_error(ErrCode::CONNECT_QUICK_PAUSE).err_text;
+ 
+@@ -34,7 +37,11 @@ DialogQuickPause::DialogQuickPause(fsm::BaseData data)
+         auto lock = MarlinVarsLockGuard();
+         static char buff[filename_defs::filename_buffer_size] = { 0 };
+         marlin_vars().media_LFN.copy_to(buff, filename_defs::filename_buffer_size, lock);
++#if BUZA_ROT90
++        gcode_name.SetText(string_view_utf8::MakeRAM(print_file_title(buff)));
++#else
+         gcode_name.SetText(string_view_utf8::MakeRAM(buff));
++#endif
+     }
+ 
+     CaptureNormalWindow(radio);
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index b2dec03..5c61f28 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -1,4 +1,5 @@
+ #include "screen_print_preview.hpp"
++#include <filename_type.hpp>
+ #include <buddy/filename_defs.hpp>
+ #include <standard_frame/frame_wait.hpp>
+ #include <standard_frame/frame_prompt.hpp>
+@@ -127,6 +128,7 @@ public:
+         if (other_file) {
+             file = now_file;
+             strlcpy(title_buf, GCodeInfo::getInstance().GetGcodeFilename(), sizeof(title_buf));
++            title_buf[print_file_title(title_buf).size()] = '\0';
+             time_buf[0] = material_buf[0] = used_buf[0] = '\0';
+             thumbnail.hold();
+         }
+diff --git a/src/gui/screen_filebrowser.cpp b/src/gui/screen_filebrowser.cpp
+index 278b15c..d6c428e 100644
+--- a/src/gui/screen_filebrowser.cpp
++++ b/src/gui/screen_filebrowser.cpp
+@@ -31,7 +31,11 @@ screen_filebrowser_data_t::screen_filebrowser_data_t(storage::Type type)
+     , header(this)
+     , file_browser(this, GuiDefaults::RectScreenNoHeader, storage::root(type), GCodeInfo::getInstance().GetGcodeFilepath()) {
+     header.SetIcon(&img::folder_full_16x16);
++#if BUZA_ROT90
++    header.SetText(_("USB")); // v2: that is where the files are
++#else
+     header.SetText(_("PROJECTS"));
++#endif
+ 
+     CaptureNormalWindow(file_browser);
+ }
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 028a338..e9c6ac0 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -1,5 +1,6 @@
+ // screen_printing.cpp
+ #include "screen_printing.hpp"
++#include <filename_type.hpp>
+ #include "marlin_client.hpp"
+ #include <common/marlin_vars.hpp>
+ #include <marlin_stubs/skippable_gcode.hpp>
+@@ -306,14 +307,7 @@ screen_printing_data_t::screen_printing_data_t()
+ #if BUZA_ROT90
+     // GUI v2 (mockup v10 C): long name in Font::normal WHITE without the G-code extension; too long = stands 4 s
+     // at the start, rolls to the end, 1 s there, jumps back. Font before SetText: the roll measures with it.
+-    if (char *dot = strrchr(text_filename.data(), '.')) {
+-        for (const char *ext : { ".gcode", ".bgcode", ".g", ".gco" }) {
+-            if (strcasecmp(dot, ext) == 0) {
+-                *dot = '\0';
+-                break;
+-            }
+-        }
+-    }
++    text_filename[print_file_title(text_filename.data()).size()] = '\0';
+     w_filename.set_font(Font::normal);
+     w_filename.SetTextColor(COLOR_WHITE);
+     w_filename.SetAlignment(Align_t::LeftTop());
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 58469fc..35ff3d4 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -19,6 +19,8 @@
+ #include <config_store/store_instance.hpp>
+ #if BUZA_ROT90
+     #include "buza_file_thumbs.hpp"
++    #include "buza_printing_widgets.hpp"
++    #include <filename_type.hpp>
+ #endif
+ #if _DEBUG
+     #include "bsod.h"
+@@ -172,22 +174,27 @@ window_file_list_t::window_file_list_t(window_t *parent, Rect16 rc, const char *
+ 
+ #if BUZA_ROT90
+ namespace {
+-/// File row: the cached real 16x16 thumbnail if it is loaded, else the placeholder mini set as its icon. Both keep their
+-/// colours on the orange bar, so no focus rop. No members: it must fit the WindowMenuItem slot of the item buffer.
++constexpr const img::Resource *buza_minis[] = { &img::buza_nothumb_16x16, &img::buza_nothumb_box_16x16, &img::buza_nothumb_b_16x16 };
++
++/// File row: the name without .gcode and the cached real 16x16 thumbnail if it is loaded, else the placeholder mini
++/// (the same pick as the big one). Both pictures keep their colours on the orange bar, so no focus rop.
+ class BuzaFileItem final : public WindowMenuItem {
+ public:
+-    using WindowMenuItem::WindowMenuItem;
++    /// \p name must stay valid as long as the item
++    explicit BuzaFileItem(const char *name)
++        : WindowMenuItem(string_view_utf8::MakeRAM(print_file_title(name)), buza_minis[buza_nothumb_pick(name)])
++        , thumb_key(buza_fnv1a(name)) {}
+ 
+ protected:
+     void printIcon(Rect16 icon_rect, ropfn, Color color_back) const override {
+-        if (!buza_file_thumbs::draw(buza_file_thumbs::key_of(GetLabel()), icon_rect, color_back)) {
++        if (!buza_file_thumbs::draw(thumb_key, icon_rect, color_back)) {
+             WindowMenuItem::printIcon(icon_rect, ropfn {}, color_back);
+         }
+     }
+-};
+-static_assert(sizeof(BuzaFileItem) == sizeof(WindowMenuItem));
+ 
+-constexpr const img::Resource *buza_minis[] = { &img::buza_nothumb_16x16, &img::buza_nothumb_box_16x16, &img::buza_nothumb_b_16x16 };
++private:
++    uint32_t thumb_key; ///< from the whole name: a.gcode and a.bgcode look the same in the list, their pictures don't
++};
+ } // namespace
+ 
+ static_assert(buza_file_thumbs::cache_size >= window_file_list_t::item_buffer_size); // a visible picture is never evicted
+@@ -223,8 +230,7 @@ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+         const auto label = string_view_utf8::MakeRAM(entry.first);
+ #if BUZA_ROT90
+         if (entry.second == LDV::EntryType::FILE) {
+-            // placeholder mini = the same pick as the big placeholder (FNV-1a of the long name % 3)
+-            variant.emplace<BuzaFileItem>(label, buza_minis[buza_file_thumbs::key_of(entry.first) % 3]);
++            variant.emplace<BuzaFileItem>(entry.first);
+         } else {
+             variant.emplace<WindowMenuItem>(label, (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr).buza_wide_label = true;
+         }
+diff --git a/src/gui/window_file_list.hpp b/src/gui/window_file_list.hpp
+index 52eb9e5..5d0ceba 100644
+--- a/src/gui/window_file_list.hpp
++++ b/src/gui/window_file_list.hpp
+@@ -50,7 +50,12 @@ public:
+ 
+ // Items sized for WindowMenuItem. The other item being used is MI_RETURN,
+ // which adds no members over IWindowMenuItem.
+-class window_file_list_t : public WindowMenuVirtualSized<WindowMenuVirtualBase::default_item_buffer_size, sizeof(WindowMenuItem)> {
++#if BUZA_ROT90
++constexpr size_t file_list_item_size = sizeof(WindowMenuItem) + sizeof(uint32_t); // + the thumbnail key of a file row
++#else
++constexpr size_t file_list_item_size = sizeof(WindowMenuItem);
++#endif
++class window_file_list_t : public WindowMenuVirtualSized<WindowMenuVirtualBase::default_item_buffer_size, file_list_item_size> {
+ 
+ public:
+     using LDV = LazyDirView<item_buffer_size>;
+-- 
+2.56.1.windows.1
+

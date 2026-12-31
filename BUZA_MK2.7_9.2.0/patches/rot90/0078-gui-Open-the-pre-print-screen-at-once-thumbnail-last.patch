@@ -1,0 +1,533 @@
+From 7def032afc6717775ea57c788f961e97c1391ec9 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:53:38 +0100
+Subject: [PATCH] gui: Open the pre-print screen at once, thumbnail last
+
+One frame lives through the loading phase and the main dialog: name, labels and grey buttons right after the click, then
+the values and the active Print, and the thumbnail when everything else is on the display. The preview does not wait for
+the print buffer any more; it is filled behind it and Print pressed earlier waits for it, so nothing moves before it is full.
+Pepik Cajzl would read the whole G-code first, aloud.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/gcode/gcode_info.hpp         |   5 +
+ src/common/marlin_print_preview.cpp     |  42 ++++++-
+ src/common/marlin_print_preview.hpp     |   4 +
+ src/common/marlin_server.cpp            |   3 +
+ src/gui/buza_printing_widgets.cpp       |  40 ++++++-
+ src/gui/buza_printing_widgets.hpp       |  15 ++-
+ src/gui/screen/screen_print_preview.cpp | 151 ++++++++++++++++++++----
+ src/gui/screen/screen_print_preview.hpp |   5 +
+ 8 files changed, 231 insertions(+), 34 deletions(-)
+
+diff --git a/src/common/gcode/gcode_info.hpp b/src/common/gcode/gcode_info.hpp
+index 055472c..dd65122 100644
+--- a/src/common/gcode/gcode_info.hpp
++++ b/src/common/gcode/gcode_info.hpp
+@@ -170,6 +170,11 @@ public:
+     const time_buff &get_printing_time() const { return info_.printing_time; } ///< Get string representation of printing time left
+     bool is_loaded() const { return is_loaded_; }
+ 
++#if BUZA_ROT90
++    /// Another file is about to be set: until its load() nobody may take the info of the previous one for it.
++    void set_not_loaded() { is_loaded_ = false; }
++#endif
++
+     inline bool has_error() const { return error_str_; } ///< Returns whether there is an (unrecoverable) error detected. The error message can then be obtained using error_str
+     inline const char *error_str() const { return error_str_; } ///< If there is any reportable error, returns it. Otherwise returns nullptr.
+ 
+diff --git a/src/common/marlin_print_preview.cpp b/src/common/marlin_print_preview.cpp
+index cefcd65..0a09ae0 100644
+--- a/src/common/marlin_print_preview.cpp
++++ b/src/common/marlin_print_preview.cpp
+@@ -483,6 +483,17 @@ PrintPreview::Result PrintPreview::Loop() {
+             // Wait for the gcode info to fully load
+             break;
+         }
++
++#if BUZA_ROT90
++        if (skip_if_able == marlin_server::PreviewSkipIfAble::no) {
++            // The preview needs only the info, so show it now; preview_wait_user fills the print buffer behind it.
++            // Print pressed too early comes back here (with the preview skipped) and waits for the buffer.
++            preview_open_ms = curr_ms;
++            ChangeState(State::preview_wait_user);
++            break;
++        }
++#endif
++
+         const auto prefetch_ready = marlin_server::media_prefetch.check_ready_to_start_print();
+         if (prefetch_ready == MediaPrefetchManager::ReadyToStartPrintResult::needs_fetching) {
+             // Make sure we have the prefetch buffer full before start the print
+@@ -507,17 +518,31 @@ PrintPreview::Result PrintPreview::Loop() {
+         break;
+     }
+ 
+-    case State::preview_wait_user:
++    case State::preview_wait_user: {
++#if BUZA_ROT90
++        using PrefetchReady = MediaPrefetchManager::ReadyToStartPrintResult;
++        const auto prefetch_ready = marlin_server::media_prefetch.check_ready_to_start_print();
++#endif
+         switch (response) {
+ 
+         case Response::Continue: // no difference in state machine, some checks will not be run if tools_mapping is possible
+-        case Response::Print:
+-            ChangeState(stateFromSelftestCheck());
+-            if (skip_if_able == marlin_server::PreviewSkipIfAble::no) {
++        case Response::Print: {
++            const bool mark_started = (skip_if_able == marlin_server::PreviewSkipIfAble::no);
++#if BUZA_ROT90
++            if (prefetch_ready != PrefetchReady::ready) {
++                skip_if_able = std::max(skip_if_able, marlin_server::PreviewSkipIfAble::preview);
++                ChangeState(State::loading);
++            } else
++#endif
++            {
++                ChangeState(stateFromSelftestCheck());
++            }
++            if (mark_started) {
+                 // If print wasn't maked as started immediately, mark it now
+                 return Result::MarkStarted;
+             }
+             break;
++        }
+ 
+         case Response::Back:
+             ChangeState(State::inactive);
+@@ -536,6 +561,14 @@ PrintPreview::Result PrintPreview::Loop() {
+             });
+         }
+ 
++#if BUZA_ROT90
++        if (prefetch_ready == PrefetchReady::error) {
++            gcode_info.set_error(N_("The file is corrupt.")); // reported right below
++        } else if (prefetch_ready == PrefetchReady::needs_fetching && ticks_diff(curr_ms, preview_open_ms) > prefetch_delay_ms) {
++            marlin_server::media_prefetch.issue_fetch();
++        }
++#endif
++
+         // Still check for file validity - file could be downloaded enough for the info to show,
+         // but the transfer might fail and we want to prevent the user from start the print then
+         if (gcode_info.has_error()) {
+@@ -543,6 +576,7 @@ PrintPreview::Result PrintPreview::Loop() {
+             break;
+         }
+         break;
++    }
+ 
+     case State::unfinished_selftest_wait_user:
+         switch (response) {
+diff --git a/src/common/marlin_print_preview.hpp b/src/common/marlin_print_preview.hpp
+index a68a237..827c0c9 100644
+--- a/src/common/marlin_print_preview.hpp
++++ b/src/common/marlin_print_preview.hpp
+@@ -134,6 +134,10 @@ private:
+     uint32_t last_run = 0;
+     uint32_t last_still_valid_check_ms = 0;
+     AsyncJob still_valid_check_job;
++#if BUZA_ROT90
++    uint32_t preview_open_ms = 0;
++    static constexpr int32_t prefetch_delay_ms = 1000; ///< The GUI reads the thumbnail first, the print buffer is filled after that
++#endif
+ 
+     marlin_server::PreviewSkipIfAble skip_if_able = marlin_server::PreviewSkipIfAble::no; ///< Whether to skip parts of preview when printing is started
+ 
+diff --git a/src/common/marlin_server.cpp b/src/common/marlin_server.cpp
+index 0d43e0f..4d4318e 100644
+--- a/src/common/marlin_server.cpp
++++ b/src/common/marlin_server.cpp
+@@ -1684,6 +1684,9 @@ void print_start(const char *filename, const GCodeReaderPosition &resume_pos, Pr
+         }
+ 
+         // Update GCodeInfo
++#if BUZA_ROT90
++        GCodeInfo::getInstance().set_not_loaded(); // the pre-print screen may be open with the previous file
++#endif
+         GCodeInfo::getInstance().set_gcode_file(filepath_sfn.data(), filename_lfn.data());
+     }
+ 
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index a45699b..71f86dd 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -13,21 +13,49 @@
+ 
+ BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
+     : window_t(parent, rect) {
+-    placeholder = buza_nothumb_pick(GCodeInfo::getInstance().GetGcodeFilename());
+ }
+ 
+-uint8_t buza_nothumb_pick(const char *lfn) {
+-    // FNV-1a: stable per file, different files differ. Cheaper than a random generator and
+-    // more predictable than Pepik Cajzl's tram, which also picks its stop at random.
++void BuzaThumbSlot::hold() {
++    state = State::held;
++    Invalidate();
++}
++
++void BuzaThumbSlot::show() {
++    if (state == State::held) {
++        state = State::queued;
++    }
++}
++
++void BuzaThumbSlot::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    // Invalid = the black is not on the display yet, and neither are the texts: LOOP comes before the drawing
++    if (event == GUI_event_t::LOOP && state == State::queued && !IsInvalid()) {
++        state = State::shown;
++        placeholder = buza_nothumb_pick(GCodeInfo::getInstance().GetGcodeFilename());
++        Invalidate();
++    }
++    window_t::windowEvent(sender, event, param);
++}
++
++uint32_t buza_fnv1a(const char *str) {
+     uint32_t h = buza_fnv1a_init;
+-    for (const char *p = lfn; p && *p; ++p) {
++    for (const char *p = str; p && *p; ++p) {
+         h = buza_fnv1a_step(h, static_cast<uint8_t>(*p));
+     }
+-    return h % 3;
++    return h;
++}
++
++uint8_t buza_nothumb_pick(const char *lfn) {
++    // FNV-1a: stable per file, different files differ. Cheaper than a random generator and
++    // more predictable than Pepik Cajzl's tram, which also picks its stop at random.
++    return buza_fnv1a(lfn) % 3;
+ }
+ 
+ void BuzaThumbSlot::unconditionalDraw() {
+     const Rect16 slot = GetRect();
++    if (state != State::shown) {
++        display::fill_rect(slot, GetBackColor());
++        return;
++    }
+     if (!draw_thumbnail(slot)) {
+         // no thumbnail: pre-rendered 136x124 picture on black (xflash, drawn 1:1, centred; a 220x124 slot gets black sides)
+         static constexpr const img::Resource *pics[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index 9934646..076446e 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -9,23 +9,36 @@
+ /// both dimensions, else the largest smaller one (buza_thumb_better), centred and cropped to the slot, black
+ /// around a smaller one, corners rounded like the buttons. No QOI thumbnail or a broken header: one of three placeholder pictures (sphere, box, B; 136x124), picked by
+ /// a hash of the file name (LFN, buza_nothumb_pick; the file list uses the same pick for its 16x16 minis) - the same file always gets the same one, and it never changes on a redraw.
++/// The slot is black first and reads the file one GUI loop later, so the texts and buttons never wait for the stick.
+ /// The file is opened only while drawing (reader on the stack), so the screen keeps no extra RAM and nothing
+ /// holds the USB file during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
+ class BuzaThumbSlot : public window_t {
+ public:
+     BuzaThumbSlot(window_t *parent, Rect16 rect);
+ 
++    void hold(); ///< black until show(), the file must not be read yet
++    void show(); ///< the file can be read, does nothing if the picture is already there
++
+ protected:
+     void unconditionalDraw() override;
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ 
+ private:
++    enum class State : uint8_t {
++        held, ///< black, waits for show()
++        queued, ///< black, the next GUI loop draws the picture
++        shown,
++    };
++
+     bool draw_thumbnail(Rect16 slot); ///< false = nothing drawn (no usable QOI), caller draws the placeholder
+-    uint8_t placeholder; ///< which no-thumbnail picture, picked once when the screen opens (buza_nothumb_pick)
++    State state = State::queued;
++    uint8_t placeholder = 0; ///< which no-thumbnail picture, picked once per file (buza_nothumb_pick)
+ };
+ 
+ /// FNV-1a, shared by the big placeholder pick and the file-list minis (same file -> same object everywhere)
+ constexpr uint32_t buza_fnv1a_init = 2166136261u;
+ constexpr uint32_t buza_fnv1a_step(uint32_t h, uint8_t c) { return (h ^ c) * 16777619u; }
++uint32_t buza_fnv1a(const char *str);
+ 
+ /// Which of the 3 no-thumbnail pictures (0 sphere, 1 box, 2 B) a file gets: FNV-1a of its long file name % 3.
+ uint8_t buza_nothumb_pick(const char *lfn);
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index 5a30f3a..b2dec03 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -1,4 +1,5 @@
+ #include "screen_print_preview.hpp"
++#include <buddy/filename_defs.hpp>
+ #include <standard_frame/frame_wait.hpp>
+ #include <standard_frame/frame_prompt.hpp>
+ #include <guiconfig/guiconfig.h>
+@@ -46,7 +47,9 @@
+ using Phase = PhasesPrintPreview;
+ 
+ namespace {
++#if !BUZA_ROT90 // v2: the loading phase is the pre-print screen itself, without values and thumbnail
+ const auto text_loading = N_("Loading...");
++#endif
+ const auto text_downloading = N_("Downloading...");
+ const auto text_header_print = N_("PRINT");
+ 
+@@ -78,24 +81,25 @@ namespace frames {
+ /// GUI v2 pre-print screen (approved mockup v8): file name in the header (set by the screen), 220x124 thumbnail
+ /// at (8,32) through BuzaThumbSlot (best QOI or the placeholder), info column x236..312 (Time big; Material = type and
+ /// weight), about centred on the thumbnail. Back LEFT / Print RIGHT 148x40 at y168 (radio sorts Back left, Print stays the default focus).
+-/// Responses and every check after Print are Prusa's FSM, untouched. Pepik Cajzl reads only the Print button.
++/// It opens right after the click (loading phase) with the name, labels and grey buttons; the values and the orange
++/// Print come with the main dialog, the thumbnail last. Pepik Cajzl reads only the Print button.
+ class FrameThumbnailPreview {
+     static constexpr int16_t col_x = 236;
+     static constexpr int16_t col_w = 76;
+ 
+ public:
+     FrameThumbnailPreview(window_frame_t *parent)
+-        : thumbnail(parent, Rect16(8, 32, 220, 124))
++        : parent(*parent)
+         , lbl_time(parent, Rect16(col_x, 50, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Time"))
+         , val_time(parent, Rect16(col_x, 66, col_w, 22), is_multiline::no)
+         , lbl_material(parent, Rect16(col_x, 98, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Material"))
+         , val_material(parent, Rect16(col_x, 114, col_w, 16), is_multiline::no)
+         , val_used(parent, Rect16(col_x, 130, col_w, 16), is_multiline::no)
+-        , radio(parent, Rect16(8, 168, 304, 40)) {
++        , radio(parent, Rect16(8, 168, 304, 40))
++        , thumbnail(parent, Rect16(8, 32, 220, 124)) {
+ 
+-        debug_assert(GCodeInfo::getInstance().is_loaded() && "GCodeInfo must be initialized before ScreenPrintPreview is created");
+         radio.SetBtnCount(2);
+-        parent->CaptureNormalWindow(radio);
++        enable_buttons(false);
+ 
+         for (window_text_t *t : { &lbl_time, &lbl_material, &val_material, &val_used }) {
+             t->set_font(Font::small);
+@@ -105,8 +109,58 @@ public:
+             t->SetTextColor(COLOR_LIGHT_GRAY);
+         }
+         val_time.SetPadding({ 0, 0, 0, 0 });
++        val_time.SetText(string_view_utf8::MakeRAM(time_buf));
++        val_material.SetText(string_view_utf8::MakeRAM(material_buf));
++        val_used.SetText(string_view_utf8::MakeRAM(used_buf));
++    }
++
++    /// Called on every change of the FSM and on every GUI loop.
++    /// Not ready = the G-code is being read, or Print waits for the print buffer.
++    /// Returns true if the G-code is another one than the last time.
++    bool update(bool now_ready) {
++        const uint32_t now_file = buza_fnv1a(GCodeInfo::getInstance().GetGcodeFilepath());
++        const bool other_file = now_file != file;
++        if (!other_file && now_ready == ready) {
++            return false;
++        }
++
++        if (other_file) {
++            file = now_file;
++            strlcpy(title_buf, GCodeInfo::getInstance().GetGcodeFilename(), sizeof(title_buf));
++            time_buf[0] = material_buf[0] = used_buf[0] = '\0';
++            thumbnail.hold();
++        }
++        ready = now_ready;
++        if (ready) {
++            read_values();
++            thumbnail.show();
++        }
++        enable_buttons(ready);
++        for (window_text_t *t : { &val_time, &val_material, &val_used }) {
++            t->Invalidate(); // the buffers have changed, the pointers have not
++        }
++        return other_file;
++    }
+ 
+-        GCodeInfo &gcode = GCodeInfo::getInstance();
++    const char *title() const { return title_buf; }
++
++private:
++    /// Off = both grey and deaf to the knob
++    void enable_buttons(bool on) {
++        if (on) {
++            radio.Enable();
++            radio.EnableDrawingSelected();
++            parent.CaptureNormalWindow(radio);
++        } else {
++            parent.ReleaseCaptureOfNormalWindow();
++            radio.Disable();
++            radio.DisableDrawingSelected();
++        }
++        radio.Invalidate();
++    }
++
++    void read_values() {
++        const GCodeInfo &gcode = GCodeInfo::getInstance();
+         // print time "1h 23m 45s": Font::normal if it fits the column, else drop the seconds, else Font::small
+         const char *t = gcode.get_printing_time()[0] ? gcode.get_printing_time().data() : "-";
+         strlcpy(time_buf, t, sizeof(time_buf));
+@@ -116,7 +170,6 @@ public:
+             }
+         }
+         val_time.set_font(strlen(time_buf) * width(Font::normal) > col_w ? Font::small : Font::normal);
+-        val_time.SetText(string_view_utf8::MakeRAM(time_buf));
+ 
+         // material and weight of the first used extruder (the MINI has one)
+         strlcpy(material_buf, "-", sizeof(material_buf));
+@@ -136,21 +189,22 @@ public:
+             }
+             break;
+         }
+-        val_material.SetText(string_view_utf8::MakeRAM(material_buf));
+-        val_used.SetText(string_view_utf8::MakeRAM(used_buf));
+     }
+ 
+-private:
+-    BuzaThumbSlot thumbnail;
++    window_frame_t &parent;
+     window_text_t lbl_time;
+     window_text_t val_time;
+     window_text_t lbl_material;
+     window_text_t val_material;
+     window_text_t val_used;
+     RadioButtonPreview radio;
+-    char time_buf[16];
+-    char material_buf[12];
+-    char used_buf[12];
++    BuzaThumbSlot thumbnail; ///< the last one, windows are drawn in this order
++    uint32_t file = 0; ///< hash of the path the frame shows
++    bool ready = false;
++    char title_buf[filename_defs::filename_buffer_size] = {}; ///< own copy, Connect can change the one in GCodeInfo any time
++    char time_buf[16] = {};
++    char material_buf[12] = {};
++    char used_buf[12] = {};
+ };
+ #else
+ class FrameThumbnailPreview {
+@@ -218,9 +272,11 @@ private:
+ 
+ namespace {
+ using Frames = FrameDefinitionList<ScreenPrintPreview::FrameStorage,
++#if !BUZA_ROT90 // v2: one frame for both, see ScreenPrintPreview::create_frame()
+     FrameDefinition<Phase::loading, FrameWait, text_loading>,
+-    FrameDefinition<Phase::download_wait, FrameWait, text_downloading>,
+     FrameDefinition<Phase::main_dialog, frames::FrameThumbnailPreview>,
++#endif
++    FrameDefinition<Phase::download_wait, FrameWait, text_downloading>,
+     FrameDefinition<Phase::unfinished_selftest, FramePrompt, Phase::unfinished_selftest, map_print_preview_phase_to_error_code>,
+     FrameDefinition<Phase::new_firmware_available, FramePrompt, Phase::new_firmware_available, map_print_preview_phase_to_error_code>,
+     FrameDefinition<Phase::gcode_incompatible_warning, screen_print_preview::FrameCompatibilityChecks, Phase::gcode_incompatible_warning>,
+@@ -243,6 +299,12 @@ using Frames = FrameDefinitionList<ScreenPrintPreview::FrameStorage,
+ #endif
+     FrameDefinition<Phase::file_error, FramePrompt, Phase::file_error, map_print_preview_phase_to_error_code>>;
+ 
++#if BUZA_ROT90
++constexpr bool is_preview(Phase phase) {
++    return phase == Phase::loading || phase == Phase::main_dialog;
++}
++#endif
++
+ } // namespace
+ 
+ ScreenPrintPreview::ScreenPrintPreview()
+@@ -257,20 +319,43 @@ ScreenPrintPreview::ScreenPrintPreview()
+ 
+ ScreenPrintPreview::~ScreenPrintPreview() {
+     destroy_frame();
++#if BUZA_ROT90
++    destroy_preview();
++#endif
++}
++
++#if BUZA_ROT90
++void ScreenPrintPreview::update_preview() {
++    auto &frame = *frame_storage.as<frames::FrameThumbnailPreview>();
++    if (frame.update(get_phase() == Phase::main_dialog && GCodeInfo::getInstance().is_loaded())) {
++        header.buza_set_text_raw(string_view_utf8::MakeRAM(frame.title())); // create_frame() replaces it with "Print" when the frame goes
++    }
+ }
+ 
++void ScreenPrintPreview::destroy_preview() {
++    if (preview_alive) {
++        frame_storage.destroy<frames::FrameThumbnailPreview>();
++        preview_alive = false;
++    }
++}
++#endif
++
+ void ScreenPrintPreview::create_frame() {
+-    Frames::create_frame(frame_storage, get_phase(), &inner_frame);
+ #if BUZA_ROT90
+-    // v2: the file name is the title of the main dialog (GCodeInfo keeps the string), footer only there
+-    if (get_phase() == Phase::main_dialog) {
+-        header.buza_set_text_raw(string_view_utf8::MakeRAM(GCodeInfo::getInstance().GetGcodeFilename()));
+-        footer.Show();
+-    } else {
+-        header.SetText(_(text_header_print));
+-        footer.Hide();
++    // v2: footer and the file name in the header (update_preview) only on the pre-print screen
++    if (is_preview(get_phase())) {
++        if (!preview_alive) {
++            frame_storage.create<frames::FrameThumbnailPreview>(&inner_frame);
++            preview_alive = true;
++            footer.Show();
++        }
++        return;
+     }
++    destroy_preview();
++    header.SetText(_(text_header_print));
++    footer.Hide();
+ #endif
++    Frames::create_frame(frame_storage, get_phase(), &inner_frame);
+ #if HAS_TOOL_MAPPING()
+     if (get_phase() == Phase::tools_mapping) {
+         header.SetText(_("FILAMENT MAPPING"));
+@@ -283,16 +368,36 @@ void ScreenPrintPreview::create_frame() {
+ }
+ 
+ void ScreenPrintPreview::destroy_frame() {
++#if BUZA_ROT90
++    if (is_preview(get_phase())) {
++        return; // the next phase may go on with it, create_frame() decides
++    }
++#endif
+     Frames::destroy_frame(frame_storage, get_phase());
+ }
+ 
+ void ScreenPrintPreview::update_frame() {
++#if BUZA_ROT90
++    if (preview_alive) {
++        update_preview();
++        return;
++    }
++#endif
+     Frames::update_frame(frame_storage, get_phase(), fsm_base_data.GetData());
+ }
+ 
+ void ScreenPrintPreview::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t event, void *param) {
+     switch (event) {
+ 
++#if BUZA_ROT90
++    case GUI_event_t::LOOP:
++        // Another G-code can come (Connect) without a change of the phase that the GUI would notice
++        if (preview_alive) {
++            update_preview();
++        }
++        break;
++#endif
++
+     // Catch event when USB is removed
+     case GUI_event_t::MEDIA: {
+         const MediaState_t media_state = MediaState_t(reinterpret_cast<int>(param));
+diff --git a/src/gui/screen/screen_print_preview.hpp b/src/gui/screen/screen_print_preview.hpp
+index 7acd9ea..92deb12 100644
+--- a/src/gui/screen/screen_print_preview.hpp
++++ b/src/gui/screen/screen_print_preview.hpp
+@@ -24,6 +24,11 @@ protected:
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ 
+ #if BUZA_ROT90
++private:
++    void update_preview();
++    void destroy_preview();
++
+     StatusFooter footer; ///< v2: 1x4 footer on the main pre-print dialog (mockup v8)
++    bool preview_alive = false; ///< frame_storage holds the pre-print frame (one for the loading phase and the main dialog)
+ #endif
+ };
+-- 
+2.56.1.windows.1
+

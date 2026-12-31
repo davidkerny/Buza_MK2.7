@@ -1,0 +1,118 @@
+From e9e8c63f59eb569c665d97021e3c5f70c57f26f4 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:53:38 +0100
+Subject: [PATCH] gui: Waiting screen says only what it waits for
+
+Text and hourglass, centred in the frame. "Please wait" stays only where there is nothing else to say.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/standard_frame/frame_wait.cpp | 46 ++++++++++++++++++++++-----
+ src/gui/standard_frame/frame_wait.hpp | 12 +++++--
+ 2 files changed, 47 insertions(+), 11 deletions(-)
+
+diff --git a/src/gui/standard_frame/frame_wait.cpp b/src/gui/standard_frame/frame_wait.cpp
+index 7751e7d..af7b179 100644
+--- a/src/gui/standard_frame/frame_wait.cpp
++++ b/src/gui/standard_frame/frame_wait.cpp
+@@ -1,17 +1,42 @@
+ #include "frame_wait.hpp"
+-#ifndef BUZA_ROT90
+-    #define BUZA_ROT90 0
+-#endif
+ 
++#if BUZA_ROT90
+ namespace {
+ 
+-const constexpr int animation_y = 130; // animation anchor point on Y axis
+-#if BUZA_ROT90
+-// BUZA_ROT90: centre the 26 px hourglass on the 320 px wide frame (110 was the portrait 240 px value)
+-const constexpr int animation_x = GuiDefaults::ScreenWidth / 2 - 13;
++constexpr Font text_font = Font::normal;
++constexpr int line_height = height(text_font);
++constexpr int text_height = 3 * line_height;
++constexpr int gap = 12;
++constexpr int icon_width = 26;
++constexpr int icon_height = 39;
++
++/// Bottom of the text = top of the gap. One line, the gap and the hourglass are centred in the frame, more lines grow upwards.
++int text_bottom(const Rect16 &frame) {
++    return frame.Top() + (frame.Height() - (line_height + gap + icon_height)) / 2 + line_height;
++}
++
++string_view_utf8 text_or_default(const string_view_utf8 &text) {
++    return text.isNULLSTR() || text.computeNumUtf8Chars() == 0 ? _("Please wait") : text;
++}
++
++} // namespace
++
++FrameWait::FrameWait(window_frame_t *parent, const string_view_utf8 &text)
++    : text_custom(parent, Rect16(parent->GetRect().Left() + GuiDefaults::FramePadding, text_bottom(parent->GetRect()) - text_height, parent->GetRect().Width() - 2 * GuiDefaults::FramePadding, text_height), is_multiline::yes, is_closed_on_click_t::no, text_or_default(text))
++    , animation(parent, point_i16_t { int16_t(parent->GetRect().Left() + (parent->GetRect().Width() - icon_width) / 2), int16_t(text_bottom(parent->GetRect()) + gap) }) {
++    text_custom.set_font(text_font);
++    text_custom.SetAlignment(Align_t::CenterBottom());
++}
++
++void FrameWait::set_text(const string_view_utf8 &text) {
++    text_custom.SetText(text_or_default(text));
++}
++
+ #else
++namespace {
++
++const constexpr int animation_y = 130; // animation anchor point on Y axis
+ const constexpr int animation_x = GuiDefaults::EnableDialogBigLayout ? 220 : 110; // animation anchor point on X axis
+-#endif
+ const constexpr int text_y_offset = GuiDefaults::EnableDialogBigLayout ? 30 : 10; // text point on y axis
+ const constexpr int second_text_y_offset = GuiDefaults::EnableDialogBigLayout ? 67 : 45; // text point on y axis
+ 
+@@ -28,3 +53,8 @@ FrameWait::FrameWait(window_frame_t *parent, const string_view_utf8 &text)
+     text_custom.set_font(GuiDefaults::FooterFont);
+     text_custom.SetAlignment(Align_t::Center());
+ }
++
++void FrameWait::set_text(const string_view_utf8 &text) {
++    text_custom.SetText(text);
++}
++#endif
+diff --git a/src/gui/standard_frame/frame_wait.hpp b/src/gui/standard_frame/frame_wait.hpp
+index f1a2da4..cf21ce6 100644
+--- a/src/gui/standard_frame/frame_wait.hpp
++++ b/src/gui/standard_frame/frame_wait.hpp
+@@ -5,11 +5,17 @@
+ #include <window_text.hpp>
+ #include <window_icon.hpp>
+ 
++#ifndef BUZA_ROT90
++    #define BUZA_ROT90 0
++#endif
++
+ /**
+  * Standard layout frame.
+  * Contains:
+  * - Centered title
+  * - Centered text (alignment can be changed)
++ *
++ * BUZA_ROT90 GUI v2: no title, only the text and the hourglass, centred in the frame. "Please wait" stands in for an empty text.
+  */
+ class FrameWait {
+ 
+@@ -17,12 +23,12 @@ public:
+     FrameWait(window_frame_t *parent, const string_view_utf8 &text);
+ 
+ public:
+-    inline void set_text(const string_view_utf8 &text) {
+-        text_custom.SetText(text);
+-    }
++    void set_text(const string_view_utf8 &text);
+ 
+ protected:
++#if !BUZA_ROT90
+     window_text_t text_wait;
++#endif
+     window_text_t text_custom;
+     window_icon_hourglass_t animation;
+ };
+-- 
+2.56.1.windows.1
+

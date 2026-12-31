@@ -1,0 +1,254 @@
+From e07af38a868f7dbd7423c25e36ff27c7906d716b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:08:57 +0100
+Subject: [PATCH] rot90 GUI v2: rounded corners of the thumbnails and of the
+ scroll bar
+
+Pre-print and printing thumbnails get the 5 px corners of the buttons, the scroll bar 1 px.
+One corner computation for draw_rounded_rect() and round_corners(), one radius constant.
+Pepik Cajzl used to do it with a file and sandpaper.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/guiconfig/GuiDefaults.hpp  |  4 ++
+ src/gui/buza_printing_widgets.cpp  |  2 +
+ src/gui/buza_printing_widgets.hpp  |  2 +-
+ src/gui/buza_text_button.cpp       |  6 +--
+ src/gui/dialogs/i_radio_button.cpp |  2 +-
+ src/guiapi/include/display.hpp     |  2 +
+ src/guiapi/src/display_ex.cpp      | 63 ++++++++++++++++--------------
+ src/guiapi/src/window_menu_bar.cpp |  4 +-
+ 8 files changed, 49 insertions(+), 36 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index bac2ea5..2df90f0 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -214,8 +214,11 @@ struct GuiDefaults {
+     static constexpr size_t MenuUseFixedUnitWidth = 28; // 0 == calculate in runtime
+     #if BUZA_ROT90
+     static constexpr Rect16::Width_t MenuScrollbarWidth = 4; // BUZA_ROT90: visible only when the menu is longer than the screen
++    static constexpr uint8_t MenuScrollbarCornerRadius = 1;
++    static constexpr uint8_t BuzaCornerRadius = 5; // GUI v2: buttons, tiles, thumbnails
+     #else
+     static constexpr Rect16::Width_t MenuScrollbarWidth = 0;
++    static constexpr uint8_t MenuScrollbarCornerRadius = 0;
+     #endif
+     static constexpr uint8_t MenuItemCornerRadius = 5;
+     static constexpr padding_ui8_t MenuItemDelimiterPadding = padding_ui8_t({ 6, 0, 6, 0 });
+@@ -224,6 +227,7 @@ struct GuiDefaults {
+ #elif HAS_LARGE_DISPLAY()
+     static constexpr size_t MenuUseFixedUnitWidth = 0; // 0 == calculate in runtime
+     static constexpr Rect16::Width_t MenuScrollbarWidth = 8;
++    static constexpr uint8_t MenuScrollbarCornerRadius = 0;
+     static constexpr uint8_t MenuItemCornerRadius = 5; //
+     static constexpr padding_ui8_t MenuItemDelimiterPadding = padding_ui8_t({ 41, 0, 37, 0 });
+     static constexpr padding_ui8_t MenuPaddingItems = padding_ui8_t({ 6, 10, 6, 10 });
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 5e8649a..a45699b 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -8,6 +8,7 @@
+ #include "qoi_decoder.hpp"
+ #include "st7789v.hpp"
+ #include <gcode/gcode_reader_any.hpp>
++#include <guiconfig/GuiDefaults.hpp>
+ #include <algorithm>
+ 
+ BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
+@@ -70,6 +71,7 @@ bool BuzaThumbSlot::draw_thumbnail(Rect16 slot) {
+     // centred; left/top may be negative for a big image, st7789v_draw_qoi_clip keeps only the slot part
+     const Rect16 img_rc(slot.Left() + (slot.Width() - w) / 2, slot.Top() + (slot.Height() - h) / 2, w, h);
+     st7789v_draw_qoi_clip(img_rc, slot, *reader, GetBackColor());
++    display::round_corners(img_rc.Intersection(slot), GetBackColor(), GuiDefaults::BuzaCornerRadius);
+     return true;
+ }
+ 
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index c0bafc3..9934646 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -7,7 +7,7 @@
+ 
+ /// G-code thumbnail in a fixed slot, drawn 1:1 (the FW cannot scale): the smallest QOI that covers the slot in
+ /// both dimensions, else the largest smaller one (buza_thumb_better), centred and cropped to the slot, black
+-/// around a smaller one. No QOI thumbnail or a broken header: one of three placeholder pictures (sphere, box, B; 136x124), picked by
++/// around a smaller one, corners rounded like the buttons. No QOI thumbnail or a broken header: one of three placeholder pictures (sphere, box, B; 136x124), picked by
+ /// a hash of the file name (LFN, buza_nothumb_pick; the file list uses the same pick for its 16x16 minis) - the same file always gets the same one, and it never changes on a redraw.
+ /// The file is opened only while drawing (reader on the stack), so the screen keeps no extra RAM and nothing
+ /// holds the USB file during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index 9ae709d..c8bcbe6 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -4,13 +4,13 @@
+ #include "display.hpp"
+ #include "fonts.hpp"
+ #include "guitypes.hpp"
++#include <guiconfig/GuiDefaults.hpp>
+ #include <algorithm>
+ 
+ namespace {
+ constexpr Color btn_fill = Color::from_raw(0x3A3A3A); // owners' darker grey (stock #4D4D4D)
+ constexpr Color btn_disabled_fg = Color::from_raw(0x8A8A8A);
+ constexpr Color btn_alert_fg = Color::from_raw(0xFF8A70); // COLOR_RED_ALERT vanishes on grey, lightened
+-constexpr uint8_t btn_radius = 5;
+ constexpr int icon_w = 16;
+ constexpr int icon_gap = 3; // owners: 6 px pushed 'Resume' (16+6+66 = 88 px) against the edge of a 96 px button
+ } // namespace
+@@ -51,7 +51,7 @@ void BuzaTextButton::unconditionalDraw() {
+                                                            : &pRes->normal;
+ 
+     const Rect16 rc = GetRect();
+-    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, btn_radius, MIC_ALL_CORNERS);
++    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
+ 
+     // Width of glyph + gap + label; Font::normal unless it does not fit (owners' rule: 22 + 11 px x chars <= 88)
+     const int chars = text.computeNumUtf8Chars();
+@@ -86,7 +86,7 @@ void BuzaHomeTile::unconditionalDraw() {
+     const img::Resource &icon = shadowed ? pRes->disabled : focused ? pRes->focused
+                                                                     : pRes->normal;
+     const Rect16 rc = GetRect();
+-    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, btn_radius, MIC_ALL_CORNERS);
++    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
+     display::draw_img(point_ui16(rc.Left() + (rc.Width() - icon.w) / 2, rc.Top() + 8), icon, fill, ropfn {});
+ 
+     const int chars = text.computeNumUtf8Chars();
+diff --git a/src/gui/dialogs/i_radio_button.cpp b/src/gui/dialogs/i_radio_button.cpp
+index 2d0c75b..ca9df70 100644
+--- a/src/gui/dialogs/i_radio_button.cpp
++++ b/src/gui/dialogs/i_radio_button.cpp
+@@ -316,7 +316,7 @@ static void button_draw(Rect16 rc_btn, Color back_color, Color parent_color, con
+     // with white (black on white) text, label in sentence case. Pepik Cajzl still presses the grey one.
+     const Color button_cl = is_selected ? back_color : Color::from_raw(0x3A3A3A);
+     const Color text_cl = (is_selected && back_color == COLOR_WHITE) ? COLOR_BLACK : COLOR_WHITE;
+-    display::draw_rounded_rect(rc_btn, parent_color, button_cl, 5, MIC_ALL_CORNERS);
++    display::draw_rounded_rect(rc_btn, parent_color, button_cl, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
+     rc_btn += Rect16::Left_t(5);
+     rc_btn -= Rect16::Width_t(10);
+     char label[24];
+diff --git a/src/guiapi/include/display.hpp b/src/guiapi/include/display.hpp
+index 48d2568..7d234b8 100644
+--- a/src/guiapi/include/display.hpp
++++ b/src/guiapi/include/display.hpp
+@@ -20,6 +20,8 @@ void draw_img(point_ui16_t pt, AbstractByteReader &);
+ void draw_line(point_ui16_t pt0, point_ui16_t pt1, Color clr);
+ void draw_rect(Rect16 rc, Color clr);
+ void draw_rounded_rect(Rect16 rect, Color back, Color front, uint8_t cor_rad, uint8_t cor_flag, Color secondary_col = COLOR_BLACK);
++/// Paints the corners of a finished picture with \p back, the same shape as draw_rounded_rect()
++void round_corners(Rect16 rect, Color back, uint8_t cor_rad);
+ void draw_text(Rect16 rc, const string_view_utf8 &str, const Font font, Color clr_bg, Color clr_fg);
+ void fill_rect(Rect16 rc, Color clr);
+ 
+diff --git a/src/guiapi/src/display_ex.cpp b/src/guiapi/src/display_ex.cpp
+index 14a47d4..6b88dce 100644
+--- a/src/guiapi/src/display_ex.cpp
++++ b/src/guiapi/src/display_ex.cpp
+@@ -341,6 +341,25 @@ static void draw_rounded_rect_rad1(Rect16 rect, Color back, Color front, uint8_t
+     }
+ }
+ 
++/// \returns how many pixels a rounded corner cuts off in \p row (0 = the outermost one)
++static uint8_t rounded_corner_cut(uint8_t row, uint8_t cor_rad) {
++    const int y = cor_rad - row - 1;
++    int filled = 0;
++    while (filled < cor_rad && filled * filled + y * y < cor_rad * cor_rad) {
++        filled++;
++    }
++    return cor_rad - filled;
++}
++
++void round_corners(Rect16 rect, Color back, uint8_t cor_rad) {
++    for (uint8_t row = 0; const uint8_t cut = rounded_corner_cut(row, cor_rad); row++) {
++        for (const int y : { rect.Top() + row, rect.EndPoint().y - 1 - row }) {
++            fill_rect(Rect16(rect.Left(), y, cut, 1), back);
++            fill_rect(Rect16(rect.EndPoint().x - cut, y, cut, 1), back);
++        }
++    }
++}
++
+ /// Draws rounded rectangle with parametric corner radius
+ /// flag parameter determines which corners will be drawn rounded
+ void draw_rounded_rect(Rect16 rect, Color back, Color front, uint8_t cor_rad, uint8_t flag, Color secondary_color) {
+@@ -384,42 +403,26 @@ void draw_rounded_rect(Rect16 rect, Color back, Color front, uint8_t cor_rad, ui
+ 
+             // draw top edges
+             if (curr_row < cor_rad) {
+-                int cnt = 0; // number of pixels that will be drawn (in one line)
+-                for (int col = 0; col < cor_rad; col++) {
+-                    if (col * col + (cor_rad - curr_row - 1) * (cor_rad - curr_row - 1) < cor_rad * cor_rad) {
+-                        cnt++;
+-                    }
++                const uint8_t cut = rounded_corner_cut(curr_row, cor_rad);
++                // top right corner
++                if (flag & MIC_TOP_RIGHT) {
++                    store_to_buffer(buffer, Rect16(rect.Width() - cut, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_TOP_RIGHT ? secondary_color : back);
+                 }
+-
+-                if (cnt > 0) {
+-                    // top right corner
+-                    if (flag & MIC_TOP_RIGHT) {
+-                        store_to_buffer(buffer, Rect16(rect.Width() - cor_rad + cnt, i, (cor_rad - cnt), 1), rect.Width(), flag & MIC_ALT_CL_TOP_RIGHT ? secondary_color : back);
+-                    }
+-                    // top left corner
+-                    if (flag & MIC_TOP_LEFT) {
+-                        store_to_buffer(buffer, Rect16(0, i, (cor_rad - cnt), 1), rect.Width(), flag & MIC_ALT_CL_TOP_LEFT ? secondary_color : back);
+-                    }
++                // top left corner
++                if (flag & MIC_TOP_LEFT) {
++                    store_to_buffer(buffer, Rect16(0, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_TOP_LEFT ? secondary_color : back);
+                 }
+ 
+                 // draw bottom edges
+             } else if (curr_row >= rect.Height() - cor_rad) {
+-                int cnt = 0; // number of pixels that will be drawn (in one line)
+-                for (int col = 0; col < cor_rad; col++) {
+-                    if (col * col + (curr_row - (rect.Height() - cor_rad)) * (curr_row - (rect.Height() - cor_rad)) < cor_rad * cor_rad) {
+-                        cnt++;
+-                    }
++                const uint8_t cut = rounded_corner_cut(rect.Height() - 1 - curr_row, cor_rad);
++                // bottom right corner
++                if (flag & MIC_BOT_RIGHT) {
++                    store_to_buffer(buffer, Rect16(rect.Width() - cut, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_BOT_RIGHT ? secondary_color : back);
+                 }
+-
+-                if (cnt > 0) {
+-                    // bottom right corner
+-                    if (flag & MIC_BOT_RIGHT) {
+-                        store_to_buffer(buffer, Rect16(rect.Width() - cor_rad + cnt, i, (cor_rad - cnt), 1), rect.Width(), flag & MIC_ALT_CL_BOT_RIGHT ? secondary_color : back);
+-                    }
+-                    // bottom left corner
+-                    if (flag & MIC_BOT_LEFT) {
+-                        store_to_buffer(buffer, Rect16(0, i, (cor_rad - cnt), 1), rect.Width(), flag & MIC_ALT_CL_BOT_LEFT ? secondary_color : back);
+-                    }
++                // bottom left corner
++                if (flag & MIC_BOT_LEFT) {
++                    store_to_buffer(buffer, Rect16(0, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_BOT_LEFT ? secondary_color : back);
+                 }
+             }
+         }
+diff --git a/src/guiapi/src/window_menu_bar.cpp b/src/guiapi/src/window_menu_bar.cpp
+index 2c7035a..0f86e6d 100644
+--- a/src/guiapi/src/window_menu_bar.cpp
++++ b/src/guiapi/src/window_menu_bar.cpp
+@@ -5,6 +5,7 @@
+ #include "window_menu_bar.hpp"
+ 
+ #include "display.hpp"
++#include <guiconfig/GuiDefaults.hpp>
+ 
+ MenuScrollbar::MenuScrollbar(window_t *parent, Rect16 rect, IWindowMenu &menu)
+     : window_t(parent, rect)
+@@ -27,7 +28,8 @@ void MenuScrollbar::unconditionalDraw() {
+     }
+ 
+     // Draw bar
+-    display::fill_rect(Rect16(available_rect.Left(), available_rect.Top() + bar_offset, available_rect.Width(), bar_height), COLOR_SILVER);
++    display::draw_rounded_rect(Rect16(available_rect.Left(), available_rect.Top() + bar_offset, available_rect.Width(), bar_height),
++        back_color, COLOR_SILVER, GuiDefaults::MenuScrollbarCornerRadius, MIC_ALL_CORNERS);
+ 
+     // Draw background below bar
+     if (const auto y_start = bar_offset + bar_height; y_start < available_rect.Height()) {
+-- 
+2.56.1.windows.1
+

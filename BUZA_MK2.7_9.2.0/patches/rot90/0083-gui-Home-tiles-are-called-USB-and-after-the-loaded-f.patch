@@ -1,0 +1,202 @@
+From dfad36a415dd5ed25e8a144390f4b3d2ff89725b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 23:46:08 +0100
+Subject: [PATCH 83/84] gui: Home tiles are called USB and after the loaded
+ filament
+
+"Print" is "USB", as the list behind it; without a stick still "No USB". "Filament" shows the type that is loaded.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_file_thumbs.cpp | 16 +++++++---------
+ src/gui/buza_file_thumbs.hpp |  6 +++---
+ src/gui/screen_home.cpp      | 35 +++++++++++++++++++++++++++++------
+ src/gui/screen_home.hpp      |  6 ++++++
+ 4 files changed, 45 insertions(+), 18 deletions(-)
+
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index 300eb58..abe9470 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -302,7 +302,7 @@ void prefetch_start() {
+     prefetch_since = ticks_ms();
+ }
+ 
+-bool prefetch_step() {
++void prefetch_step() {
+     const char *const root = storage::root(storage::Type::usb);
+     switch (prefetch) {
+     case Prefetch::waiting:
+@@ -312,23 +312,21 @@ bool prefetch_step() {
+                 root_view.ChangeDirectory(root, policy);
+             });
+         }
+-        return false;
++        break;
+     case Prefetch::listing:
+         if (!job.is_active()) {
+             select_dir(root);
+             prefetch = Prefetch::reading;
+         }
+-        return false;
++        break;
+     case Prefetch::reading:
+-        if (update(root_view, root).reading) {
+-            return true;
++        if (!update(root_view, root).reading) {
++            prefetch = Prefetch::done;
+         }
+-        prefetch = Prefetch::done;
+-        return false;
++        break;
+     case Prefetch::done:
+-        return false;
++        break;
+     }
+-    return false;
+ }
+ 
+ void abort_batch() {
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index 1d17492..3fe6cf2 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -36,12 +36,12 @@ struct Rows {
+ /// background. Never reads a file itself.
+ Rows update(const LazyDirViewBase &rows, const char *canonical_path);
+ 
+-/// Home screen (T22): a second after prefetch_start(), so that a quick click on Print never meets it, the worker lists
++/// Home screen (T22): a second after prefetch_start(), so that a quick click on USB never meets it, the worker lists
+ /// the USB root and reads the pictures of its first screenful of files. Nobody waits for it, abort_batch() ends it.
+ void prefetch_start();
+ 
+-/// Call on each GUI pass of the home screen while a stick is inserted. \returns true while pictures are being read
+-bool prefetch_step();
++/// Call on each GUI pass of the home screen while a stick is inserted
++void prefetch_step();
+ 
+ /// Drops the files the worker has not opened yet. Call before anything that makes the knob wait for the same USB stick.
+ void abort_batch();
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index 3ba2df0..58c0f83 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -51,6 +51,7 @@
+ #include <option/has_selftest.h>
+ #include <option/has_internal_storage_flash.h>
+ 
++#include <config_store/store_instance.hpp>
+ #include "screen_menu_settings.hpp"
+ #include "screen_menu_filament.hpp"
+ #include "screen_menu_control.hpp"
+@@ -110,7 +111,6 @@ static constexpr const WindowMultiIconButton::Pngs icons[] = {
+ 
+ constexpr size_t labelPrintId = 0;
+ [[maybe_unused]] constexpr size_t labelNoUSBId = 6;
+-[[maybe_unused]] constexpr size_t labelReadingUSBId = 7;
+ constexpr size_t iconNonMMUId = 2;
+ constexpr size_t iconMMUId = 6;
+ constexpr size_t buttonFilamentIndex = 2;
+@@ -170,16 +170,17 @@ static constexpr Rect16 buttonTextRect(size_t col, size_t row) {
+ #endif // !BUZA_ROT90
+ 
+ const char *labels[] = {
++#if BUZA_ROT90
++    N_("USB"), // the list behind it is called the same
++#else
+     N_("Print"),
++#endif
+     N_("Preheat"),
+     N_("Filament"),
+     N_("Control"),
+     N_("Settings"),
+     N_("Info"),
+     N_("No USB"), // label variant for first button
+-#if BUZA_ROT90
+-    N_("USB"), // the same, pictures are being read from the stick
+-#endif
+ };
+ 
+ bool screen_home_data_t::usbWasAlreadyInserted = false;
+@@ -320,6 +321,9 @@ screen_home_data_t::screen_home_data_t()
+     }
+ 
+     filamentBtnSetState();
++#if BUZA_ROT90
++    name_filament_tile();
++#endif
+ 
+     if (!usbInserted) {
+         printBtnDis();
+@@ -351,6 +355,25 @@ void screen_home_data_t::update_nfc_state() {
+ }
+ #endif
+ 
++#if BUZA_ROT90
++void screen_home_data_t::name_filament_tile() {
++    const FilamentType now_loaded = config_store().get_filament_type(VirtualToolIndex::from_raw(0));
++    if (now_loaded == loaded_filament) {
++        return;
++    }
++    loaded_filament = now_loaded;
++
++    auto &tile = w_buttons[buttonFilamentIndex];
++    if (loaded_filament == FilamentType::none) {
++        tile.SetText(_(labels[buttonFilamentIndex]));
++    } else {
++        loaded_filament_name = loaded_filament.parameters().name;
++        tile.SetText(string_view_utf8::MakeRAM(loaded_filament_name.data()));
++    }
++    tile.Invalidate(); // another name in the same buffer looks like the same text
++}
++#endif
++
+ void screen_home_data_t::filamentBtnSetState() {
+ #if HAS_MMU2()
+     const MMU2::xState new_state = MMU2::xState(marlin_vars().mmu2_state.get());
+@@ -502,9 +525,9 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+         filamentBtnSetState();
+ 
+ #if BUZA_ROT90
++        name_filament_tile();
+         if (usbInserted) {
+-            // the same text again costs nothing, the tile is redrawn only when it changes
+-            w_buttons[0].SetText(_(labels[buza_file_thumbs::prefetch_step() ? labelReadingUSBId : labelPrintId]));
++            buza_file_thumbs::prefetch_step();
+         }
+ #endif
+ 
+diff --git a/src/gui/screen_home.hpp b/src/gui/screen_home.hpp
+index 5fbc4f3..0ba12be 100644
+--- a/src/gui/screen_home.hpp
++++ b/src/gui/screen_home.hpp
+@@ -9,6 +9,7 @@
+ #if BUZA_ROT90
+     #include "buza_text_button.hpp"
+ #endif
++#include <filament.hpp>
+ #include <guiconfig/guiconfig.h>
+ #include <option/has_mmu2.h>
+ #include <option/has_nfc.h>
+@@ -50,6 +51,8 @@ private:
+ #endif
+ #if BUZA_ROT90
+     BuzaHomeTile w_buttons[button_count]; ///< GUI v2: tile = button + its label
++    FilamentType loaded_filament; ///< the one the Filament tile is called after
++    FilamentTypeParameters::Name loaded_filament_name; ///< the tile keeps only a pointer to its text
+ #else
+     WindowMultiIconButton w_buttons[button_count];
+     window_text_t w_labels[button_count];
+@@ -75,6 +78,9 @@ private:
+     void printBtnEna();
+     void printBtnDis();
+     void filamentBtnSetState();
++#if BUZA_ROT90
++    void name_filament_tile();
++#endif
+ 
+     void handle_wifi_credentials();
+ };
+-- 
+2.56.1.windows.1
+

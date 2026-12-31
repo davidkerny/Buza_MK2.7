@@ -1,0 +1,684 @@
+From ae8c14d151861799b300d786c0ad08352a1ce925 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 02:02:09 +0100
+Subject: [PATCH] gui: Home says what heats, shorter texts, firmware update
+ without a QR code
+
+Home: the header shows Preheating... or Ready, a cold printer starts on Preheat. Preheat opens on the loaded filament.
+Live adjust Z has a header. Firmware update links to the MK2.7 releases. The splash shows the whole version and its bar
+moves to the end. Back is the triangle of Print the other way round. Glyphs on buttons are 1 px higher; the house of
+buzaR4b6 never got into its bbf, so now a changed PNG packs the pictures again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../yaml/buddy-error-codes.yaml               |   4 +-
+ src/gui/MItem_tools.hpp                       |   4 ++
+ src/gui/buza_text_button.cpp                  |   4 +-
+ src/gui/dialogs/liveadjust_z.cpp              |  16 +++++-
+ src/gui/dialogs/liveadjust_z.hpp              |   4 ++
+ src/gui/res/png/buza_back_16x16.png           | Bin 298 -> 304 bytes
+ src/gui/res/png/buza_back_16x16_disabled.png  | Bin 328 -> 327 bytes
+ src/gui/res/png/buza_home_16x16.png           | Bin 337 -> 342 bytes
+ src/gui/res/png/buza_home_16x16_disabled.png  | Bin 364 -> 375 bytes
+ src/gui/screen/screen_filament_change.cpp     |  10 +++-
+ src/gui/screen/screen_preheat.cpp             |  29 ++++++++--
+ src/gui/screen_help_fw_update.cpp             |  50 ++++++++++++------
+ src/gui/screen_help_fw_update.hpp             |  10 +++-
+ src/gui/screen_home.cpp                       |  38 +++++++++++++
+ src/gui/screen_home.hpp                       |  11 ++++
+ src/gui/screen_printing_serial.cpp            |   2 +-
+ src/gui/screen_splash.cpp                     |  14 ++++-
+ src/gui/screen_splash.hpp                     |   3 +-
+ src/resources/QoiGenerator.cmake              |   2 +-
+ utils/buza_make_button_icons.py               |   6 +--
+ 20 files changed, 171 insertions(+), 36 deletions(-)
+
+diff --git a/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml b/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
+index 519aadf..b225a75 100644
+--- a/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
++++ b/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
+@@ -1757,7 +1757,7 @@ Errors:
+ 
+   - code: "XX816"
+     title: "Warning"
+-    text: "Print fan not spinning. Check it for possible debris, then inspect the wiring."
++    text: "Print fan not spinning. Check for debris and inspect the wiring."
+     id: "PRINT_FAN_ERROR"
+     type: "CONNECT"
+     gui_layout: "warning_dialog"
+@@ -1876,7 +1876,7 @@ Errors:
+ 
+   - code: "XX828"
+     title: "Warning"
+-    text: "Hotend fan not spinning. Check it for possible debris, then inspect the wiring."
++    text: "Hotend fan not spinning. Check for debris and inspect the wiring."
+     id: "HOTEND_FAN_ERROR"
+     type: "CONNECT"
+     gui_layout: "warning_dialog"
+diff --git a/src/gui/MItem_tools.hpp b/src/gui/MItem_tools.hpp
+index 013f593..fb29056 100644
+--- a/src/gui/MItem_tools.hpp
++++ b/src/gui/MItem_tools.hpp
+@@ -367,7 +367,11 @@ private:
+ class MI_PRINT_PROGRESS_TIME : public WiSpin {
+ 
+ public:
++#if BUZA_ROT90
++    constexpr static const char *label = N_("Progress Screen"); // the longer one lost its last letter
++#else
+     constexpr static const char *label = N_("Print Progress Screen");
++#endif
+ 
+     static constexpr NumericInputConfig config {
+         .min_value = 30,
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index beda88f..c4064e2 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -18,6 +18,7 @@ BuzaTextButton::BuzaTextButton(window_t *parent, Rect16 rc, const Pngs *res, But
+     , pRes(res)
+     , text(string_view_utf8::MakeNULLSTR())
+     , callback(cb) {
++    flags.paints_whole_rect = true;
+     Enable();
+ }
+ 
+@@ -66,7 +67,8 @@ void BuzaTextButton::unconditionalDraw() {
+     const int x0 = rc.Left() + (rc.Width() - total) / 2;
+ 
+     if (icon) {
+-        display::draw_img(point_ui16(x0, rc.Top() + (rc.Height() - icon->h) / 2), *icon, fill, ropfn {});
++        // The capitals of the label sit 1 px above the middle of their line, so the glyph does too
++        display::draw_img(point_ui16(x0, rc.Top() + (rc.Height() - icon->h) / 2 - 1), *icon, fill, ropfn {});
+     }
+     if (chars > 0) {
+         const Rect16 txt_rc(x0 + icon_part, rc.Top() + (rc.Height() - font_h) / 2, chars * char_w, font_h);
+diff --git a/src/gui/dialogs/liveadjust_z.cpp b/src/gui/dialogs/liveadjust_z.cpp
+index 0ebf7cc..caa9e52 100644
+--- a/src/gui/dialogs/liveadjust_z.cpp
++++ b/src/gui/dialogs/liveadjust_z.cpp
+@@ -31,6 +31,7 @@ WindowScale::WindowScale(window_t *parent, point_i16_t pt)
+     , scaleNum0(parent, getNumRect(pt), z_offset_max, "% d")
+     , scaleNum1(parent, getNumRect(pt), (z_offset_max + z_offset_min) / 2, "% d")
+     , scaleNum2(parent, getNumRect(pt), z_offset_min, "% d") {
++    flags.paints_whole_rect = false; // draws only the lines
+ 
+     scaleNum0 -= Rect16::Top_t(8);
+     scaleNum1 += Rect16::Top_t((Height() / 2) - 8);
+@@ -173,7 +174,9 @@ void WindowLiveAdjustZ_withText::windowEvent(window_t *sender, GUI_event_t event
+ 
+ /*****************************************************************************/
+ // LiveAdjustZ
++#if !BUZA_ROT90
+ static constexpr const padding_ui8_t textPadding = { 10, 5, 0, 0 };
++#endif
+ #if BUZA_ROT90
+ static constexpr const Rect16 nozzleRect = Rect16((GuiDefaults::ScreenWidth / 2) - 24, 120 - 35, 48, 48);
+ #else
+@@ -181,8 +184,8 @@ static constexpr const Rect16 nozzleRect = Rect16((GuiDefaults::ScreenWidth / 2)
+ #endif
+ 
+ #if HAS_MINI_DISPLAY() && BUZA_ROT90
+-// BUZA_ROT90 landscape: same drawing as portrait, shifted right by 40 and up by 35 px (text needs fewer lines)
+-static constexpr const Rect16 textRect = Rect16(0, 28, GuiDefaults::ScreenWidth, 2 * 30);
++// BUZA_ROT90 landscape: same drawing as portrait, shifted right by 40 and up by 35 px (header and one line of text)
++static constexpr const Rect16 textRect = Rect16(0, GuiDefaults::HeaderHeight + 16, GuiDefaults::ScreenWidth, 22);
+ static constexpr const point_i16_t adjuster_pt = point_i16_t(75 + 40, 205 - 35);
+ static constexpr const point_i16_t scale_pt = point_i16_t(45 + 40, 125 - 35);
+ 
+@@ -199,14 +202,23 @@ static constexpr const point_i16_t scale_pt = point_i16_t(180, 125);
+ 
+ ScreenLiveAdjustZ::ScreenLiveAdjustZ()
+     : screen_t()
++#if BUZA_ROT90
++    , header(this, _("Live Adjust Z"))
++#endif
+     , text(this, textRect, is_multiline::yes, is_closed_on_click_t::no)
+     , nozzle_icon(this, nozzleRect, &img::nozzle_shape_48x48)
+     , adjuster(this, adjuster_pt)
+     , scale(this, scale_pt) {
+ 
+     /// title text
++#if BUZA_ROT90
++    text.SetText(_("Tune the nozzle height"));
++    text.SetAlignment(Align_t::CenterTop());
++    text.SetPadding({ 0, 0, 0, 0 });
++#else
+     text.SetText(_("Adjust the nozzle height above the heatbed by turning the knob"));
+     text.SetPadding(textPadding);
++#endif
+ 
+     /// set right position of the nozzle for our value
+     moveNozzle();
+diff --git a/src/gui/dialogs/liveadjust_z.hpp b/src/gui/dialogs/liveadjust_z.hpp
+index 8730ef0..abb1bc8 100644
+--- a/src/gui/dialogs/liveadjust_z.hpp
++++ b/src/gui/dialogs/liveadjust_z.hpp
+@@ -6,6 +6,7 @@
+ #include "window_numb.hpp"
+ #include "window_icon.hpp"
+ #include "window_arrows.hpp"
++#include "window_header.hpp"
+ 
+ class WindowScale : public window_frame_t {
+     window_numb_t scaleNum0;
+@@ -83,6 +84,9 @@ protected:
+ };
+ 
+ class ScreenLiveAdjustZ : public screen_t {
++#if BUZA_ROT90
++    window_header_t header;
++#endif
+     window_text_t text;
+     window_icon_t nozzle_icon;
+     WindowLiveAdjustZ adjuster;
+diff --git a/src/gui/res/png/buza_back_16x16.png b/src/gui/res/png/buza_back_16x16.png
+index dafaf16339361438122dc718860efad33b01a1f6..2a661f2513d0573ee0c899cba0981dbf0245f9ae 100644
+GIT binary patch
+delta 277
+zcmV+w0qXv$0<Z#*B!BlwL_t(|oQ;#gZ2~b6MgMw1;zSY-NKi*4B(9N?7N{WiR6q|%
+z)Ib-Uk!XMvkV6hh0l?-VhXICV+4V@4M;`rW&$pccN{CESkW`clAwir=!o*`q-Bds(
+zsb#__noC+rYP-4=Tc{Yh%in+v$M^vrZ9V&MpKD=U43_tS8Go191HZu2JwVIl6X45)
+zg^6hb2p9khx9iU4zdAqwI>5Wzb?-#AfZ*JImNYbnIlJ5xT(|HFe7fF?lonLFx`&ec
+zI|phsF?ab3uyQ9TQUJ2T2^6n(3TzGZodT#j%?MZ<r1m9Njne~b10O)o1CErmA9?eY
+bW90yiSXAJ@!VWk700000NkvXXu0mjfwQYHy
+
+delta 271
+zcmV+q0r38?0;&R#B!BTqL_t(|+Le<rP6IIzMW3BqAc~X}Tm<C?9E2(t;1=muT!K0k
+z6%toSjRZ*aG|8vn8%7iFMj6TS*faBX_S-I!n6LsU_=Gh8b)vXBc?~?+R{$9&^+u6Y
+zJ-_JJo+T~4S6XfzX}bU?U;u8t{|0<t>YzxP+aL6A`;_xnlYap-&%03k>ej0VV}KUC
+zPsNKA?*iJF??UlG(kjKzMonjY<M{-90iVFk>%OI5C`r7>6k|$*c)t4p8N4^|K{Bx^
+zy|jSMc4I>JglS2O069w9x{G=V5LI7E`Y_~O(mG$|F+hZDBt5zK>?W2go^x-_4=8Iy
+Vf*<d83IG5A00>D%PDHLkV1oK8d07Ae
+
+diff --git a/src/gui/res/png/buza_back_16x16_disabled.png b/src/gui/res/png/buza_back_16x16_disabled.png
+index 5c35534cac8dc7664bfc506bf6b69c962c91bd99..87ce841376bd8665cb1ee9543d81635f1a892afd 100644
+GIT binary patch
+delta 300
+zcmV+{0n`4-0>=W7B!3P`L_t(|oQ=~#O2j}A1<;om!IeuvFW?2lh3HQ33ZB4~cm~}D
+zR8+i+2)Y+Mfrk(TcTPqrsfL;8Bva7P>8k(x|Ef;awyh<iLXEDUsFwh*;5)&4SYMW)
+zLX*G%-QyXnGkMLxtpS|i2shZqd*4Pq;B^DHct~)U`QMvMG=IJQB>f)a5?h$&S*ZFG
+z&CEW)o487Xa@HilzftE}!wFs!+$CsHkLC!fEZj-S5<KU1h@it~Du|B1CE+yJC_#y6
+z(j#_pH)F3fc9ft?k`J8W5HG2wTBN4#eV17W(G&J@o+_gDYm6YGy!#*t-~|qHLh-of
+y><o>mJlUuTD<$zGo%SysopY)PH6j1Hr_>LI5<52Kn%OY`0000<MNUMnLSTZgqmS_b
+
+delta 301
+zcmV+|0n+}*0>}c8B!3S{L_t(|+J)1-N&`_4#qr;6@&*<bK7^&dfe3=w1zSHFK`d>o
+zg*5hlyn|TV*x2|AwiX6LT8o(2oQ2D}*(@wOJ9p06x&NJ8jmKj>SA}H}E8aofBd$}t
+ziR;A6!l>7vDxS}{#TzzS>zxKw?gj3#oBS7k+8qo#!~@JDK7URA6~`T1{u$H}-{CB|
+z4~&X#7poZ5_>J(Y5bt5yB`ysHS=>+S@QDM=igl|D8ZcYMm!_EXiA#fd;wL;L-oazG
+zRki7NF=)u1hdP{OON(?;tuv^S8wH?1y-Sz91|{Wb=r<;pxJZ4yZj_sLXZZ`0)ZJv1
+zm+MAZzzrfk!X^v0@!dX=!=BUF(0|8a*BHYe+L=G%Ii@Xl00000NkvXXu0mjf63mg>
+
+diff --git a/src/gui/res/png/buza_home_16x16.png b/src/gui/res/png/buza_home_16x16.png
+index a1f8160d06ba7c8959db4c2ff1c586f1e3482f29..aa89ffa04b2697031dc366665fcf2ef87f035b08 100644
+GIT binary patch
+delta 315
+zcmV-B0mS~%0@ebMB!3-AL_t(|+KrPvN`yfShM)Oa6tqw~YfoUY;3=%EEQM{w6L<&D
+zU}J6TDJ(?r2#PDN;DY#luZ0Q3aaIh3nMvL^KTMJ&u|g8y&J2t_P+mbUM&1SXja<7(
+zNv#$;cO>0PT1uLlt+x1<?0~7H2Yt&ZX(8#P7bKD=fjl?zr+)=-nKf8?nIqX{2=7^F
+zH6baR;V6&?{gyG<&tnBy(rJ^;2~pkVm0U{N$o7?Yz#*`(w`>lg#xFhtu7I`n2cAQw
+zrL{Dd^wv~&;Jj?n3$PV3CEx<sGd(u@VCSZBY7LH|nXz}^#qO_-Z!~;q$1?_sy_ew2
+zVMl(<cLKHz3^cGFfYt2ooAd&F0N2(Zz<uyN0XJSY@aU_Q{#fUK$rsDIs_`OctvUbz
+N002ovPDHLkV1kNsl)nG~
+
+delta 310
+zcmV-60m=T>0?`7HB!3u5L_t(|+P#xKN(4a=g}<KZML`2K(%3UBcnTvULt#_#1m3|j
+zm>8RS2r&@BBPg!8f(x=e&%i1uYRA+EMNe0~S3lF;MG_<Efd(7^`@lU=fz=vQQnudK
+zJxLFemXfCCtC^q0PMAu1)-MK03rS~VNuqcX#B&p`EP-Q|xPOdQj$%g(`&k&ZAgMFQ
+zNf0-!V+j7s*g+@hJXLc+H1~NY*OIn6paUL(V_;!>0VP>H;tSvg*vKdF7Ah@mq`9Qe
+z)ZLNmI?LVzJE2kmu7E?cQ}Z`lw@p)P2()y^zJPc8{z$RG_<c=*m?+NPhnW8(u=`CA
+z>>3$hGZ3r!JufyHOYjZc+I#>{A@&N~dE3B?Kc(`=Yy3a_0K*@tp@O~zQ2+n{07*qo
+IM6N<$g5Lv*<^TWy
+
+diff --git a/src/gui/res/png/buza_home_16x16_disabled.png b/src/gui/res/png/buza_home_16x16_disabled.png
+index f766baf66b27ff9e543e1d9bb257f45b20ee9c1a..b32460588e6d9ba7be13c31795f7ff52b29a4b2a 100644
+GIT binary patch
+delta 348
+zcmV-i0i*ux0`~%tB!50hL_t(|+Ktn{N?cJ82JqkgBP+N8O=q1xkYZoKGDS#b=>v#Q
+zAlPn~c9&FXgmhMlY#X#o6Y>sPh$1Swd)H>JjMrW8!f?--Z@zENnVC}zheJ!g0`pjx
+zXch&POUPA_H}NIN^?L;>%<vJ%_=5qai$uBtb&v-*!)Np`!GF#ok-S;KQ;<)v5n?4i
+z;Afm}oMK-D>LuhV@Fr?9iv2jSri=_zd{5*ik=v`bofu(163p8g?BaJKmyt1B5jMjC
+zeqpUu{)ex)N#vqqxl4OEM6ZtHPofUf6!?JqRN#IRK94Rb!%<;9Wh(FkpTf4oKZ}1q
+zICY(XS!X8ha8(uS>kihmUFuF&7Rq<85>}=+@@kNZ=tA4R)f8BVze+WEBk+i$xF7sa
+u*d<QWa9xCdUZ*U#__pMA{>9b;fAb8fJ5YLkuIds10000<MNUMnLSTYjRHY99
+
+delta 337
+zcmV-X0j~b{0_*~iB!4qWL_t(|+NIJlYZPG+2H<CRKRLk@j8&}d?d~t6w2)LO{Q)7r
+zKuCLC+B;IE5$vp#aIGYjX(az4Da0Te;@zIjtPFb_E&O2E@0*$Tot=57nog$%PJ<Pm
+zVH=-Ou<R$+e*r(m2YkXLz~x^ACBPG$;RQxm;Pntmemuah0DphPR*=<rjN|ybdCL7m
+zQ0@UY5pS`^EZ*~owRKcjVmE=?1nyd`!#~5DD6sBku#a~MTt~%hRoDuLIKiWi`3qj+
+zCV{J-Wt9%_7Nbtv#emMY_?ZSgPQ>S-k~$m>o}@|@j_^EeFZ`?cjssIl3aolN@dIDu
+z{;d~lJC*vIl}d?n?@fwzGul|BDpcs?dzcbS_?tA74T3wokN)5?#jbIhmg_3~>yoN`
+j$1B6<0y_i#*8iU006tGDZ2$o|00000NkvXXu0mjf+RvkP
+
+diff --git a/src/gui/screen/screen_filament_change.cpp b/src/gui/screen/screen_filament_change.cpp
+index 0b05203..fd65727 100644
+--- a/src/gui/screen/screen_filament_change.cpp
++++ b/src/gui/screen/screen_filament_change.cpp
+@@ -35,7 +35,7 @@ static constexpr const char *txt_manual_unload = N_("Manually remove the filamen
+ #else
+ static constexpr const char *txt_manual_unload = N_("Please open idler and remove filament manually");
+ #endif
+-static constexpr const char *txt_push_fil = N_("Push the filament into the extruder and then, while still pushing, press CONTINUE.");
++static constexpr const char *txt_push_fil = N_("Keep pushing the filament in and press Continue.");
+ static constexpr const char *txt_make_sure_inserted = N_("Make sure the filament is inserted through the sensor.");
+ static constexpr const char *txt_inserting = N_("Inserting");
+ static constexpr const char *txt_is_filament_in_gear = N_("Is filament in extruder gear?");
+@@ -554,8 +554,14 @@ using Frames = FrameDefinitionList<ScreenFilamentChange::FrameStorage,
+     FrameDefinition<Phase::Unparking, FrameProgress, txt_unparking>>;
+ } // anonymous namespace
+ 
++#if BUZA_ROT90
++static constexpr const char *txt_header = N_("Filament"); // as the menu it is opened from
++#else
++static constexpr const char *txt_header = nullptr;
++#endif
++
+ ScreenFilamentChange::ScreenFilamentChange()
+-    : ScreenFSM(nullptr, GuiDefaults::RectScreenNoHeader) {
++    : ScreenFSM(txt_header, GuiDefaults::RectScreenNoHeader) {
+     create_frame();
+ }
+ 
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index 8ba890e..a210e98 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -3,6 +3,7 @@
+ #include "img_resources.hpp"
+ #include "marlin_client.hpp"
+ #include "stdlib.h"
++#include <algorithm>
+ #include "i18n.h"
+ #include <filament_gui.hpp>
+ #include <utils/string_builder.hpp>
+@@ -86,6 +87,10 @@ public:
+ 
+ protected:
+     void update_list();
++#if BUZA_ROT90
++    /// The filament in the printer (or the first one) is what people want here, not Return
++    void focus_loaded_filament();
++#endif
+     void setup_item(ItemVariant &variant, int index) final;
+ 
+ protected:
+@@ -196,8 +201,24 @@ void WindowMenuPreheat::set_data(const PreheatData &data) {
+ #endif
+ 
+     update_list();
++#if BUZA_ROT90
++    focus_loaded_filament();
++#endif
+ }
+ 
++#if BUZA_ROT90
++void WindowMenuPreheat::focus_loaded_filament() {
++    if (filament_list.empty()) {
++        return;
++    }
++    const auto *one_tool = std::get_if<VirtualToolIndex>(&tool);
++    const FilamentType loaded = config_store().get_filament_type(one_tool ? *one_tool : VirtualToolIndex::from_raw(0));
++    const auto found = std::ranges::find(filament_list, loaded);
++    const size_t pos = found == filament_list.end() ? 0 : found - filament_list.begin();
++    move_focus_to_index(index_mapping.to_index<Item::filament_section>(pos));
++}
++#endif
++
+ void WindowMenuPreheat::set_show_all_filaments(bool set) {
+     if (show_all_filaments_ == set) {
+         return;
+@@ -464,18 +485,18 @@ void ScreenPreheat::update_frame() {
+     const auto title = [&] -> const char * {
+         switch (data.mode) {
+         case PreheatMode::preheat:
+-            return N_("Preheating");
++            return N_("Preheat");
+ 
+         case PreheatMode::standard_load:
+         case PreheatMode::change_load:
+         case PreheatMode::autoload:
+-            return N_("Preheating for load");
++            return N_("Preheat for load");
+ 
+         case PreheatMode::unload:
+-            return N_("Preheating for unload");
++            return N_("Preheat for unload");
+ 
+         case PreheatMode::purge:
+-            return N_("Preheating for purge");
++            return N_("Preheat for purge");
+         }
+         bsod_unreachable();
+     }();
+diff --git a/src/gui/screen_help_fw_update.cpp b/src/gui/screen_help_fw_update.cpp
+index ff3e17e..23cad80 100644
+--- a/src/gui/screen_help_fw_update.cpp
++++ b/src/gui/screen_help_fw_update.cpp
+@@ -29,22 +29,18 @@ static const constexpr Rect16 QR_rect = Rect16(col_1, row_0, GuiDefaults::QRSize
+ static const constexpr Rect16 help_rect = Rect16(col_0, row_1, tot_w, height(Font::normal) * 4);
+ static constexpr const char *txt_descr = N_("Download and copy the firmware (.bbf) file to the USB flash drive. Insert the drive into the printer and turn it on or restart it. Confirm the installation of the new firmware.");
+ #elif HAS_MINI_DISPLAY() && BUZA_ROT90
+-// BUZA_ROT90 landscape: both descriptions left, QR right, help below, Back button at the bottom
+-constexpr size_t col_0 = 10;
+-constexpr size_t col_0_w = 190;
+-constexpr size_t col_1 = 210;
+-constexpr size_t col_1_w = GuiDefaults::QRSize;
+-constexpr size_t tot_w = 300;
+-
+-constexpr size_t descr1_h = height(Font::special) * 3;
+-constexpr size_t descr2_h = height(Font::special) * 5;
+-constexpr size_t row_1 = row_0 + descr1_h + 4 + descr2_h + 2;
+-static const constexpr Rect16 descr_rect = Rect16(col_0, row_0, col_0_w, descr1_h);
+-static const constexpr Rect16 descr_rect2 = Rect16(col_0, row_0 + descr1_h + 4, col_0_w, descr2_h);
+-static const constexpr Rect16 QR_rect = Rect16(col_1, row_0, GuiDefaults::QRSize, GuiDefaults::QRSize);
+-static const constexpr Rect16 help_rect = Rect16(col_0, row_1, tot_w, height(Font::special) * 3);
+-static constexpr const char *txt_descr = N_("Download the firmware (.bbf) file to the USB flash drive.");
+-static constexpr const char *txt_descr2 = N_("Insert the drive into the printer and turn it on or restart it. Confirm the installation.");
++// GUI v2: two steps of two lines, the address of the MK2.7 firmware between them, Back button at the bottom
++constexpr size_t text_x = 10;
++constexpr size_t text_w = 300;
++constexpr size_t text_h = height(Font::normal) * 2;
++constexpr size_t row_link = row_0 + text_h + 10;
++static const constexpr Rect16 descr_rect = Rect16(text_x, row_0, text_w, text_h);
++static const constexpr Rect16 link_rect = Rect16(text_x, row_link, text_w, height(Font::small));
++static const constexpr Rect16 descr_rect2 = Rect16(text_x, row_link + height(Font::small) + 10, text_w, text_h);
++static constexpr const char *txt_descr = N_("Download the MK2.7 firmware (.bbf) to a USB stick:");
++static constexpr const char *txt_link = "github.com/davidkerny/Buza_MK2.7/releases";
++static constexpr const char *txt_descr2 = N_("Insert it, restart the printer and confirm.");
++static_assert(std::char_traits<char>::length(txt_link) * width(Font::small) <= text_w);
+ #elif HAS_MINI_DISPLAY()
+ constexpr size_t col_0 = 10;
+ constexpr size_t col_0_w = 120;
+@@ -63,7 +59,11 @@ static constexpr const char *txt_descr = N_("Download the firmware (.bbf) file t
+ static constexpr const char *txt_descr2 = N_("Insert the drive into the printer and turn it on or restart it. Confirm the installation.");
+ #endif
+ 
++#if BUZA_ROT90
++static constexpr const char *txt_header = N_("Firmware Update");
++#else
+ static constexpr const char *txt_header = N_("How to update firmware?");
++#endif
+ 
+ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+     : screen_t()
+@@ -72,12 +72,24 @@ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+ #if HAS_MINI_DISPLAY()
+     , description2(this, descr_rect2, is_multiline::yes)
+ #endif
++#if BUZA_ROT90
++    , link(this, link_rect, is_multiline::no)
++#else
+     , help(this, help_rect, is_multiline::yes)
+     , qr(this, QR_rect, Align_t::RightTop())
++#endif
+     , radio(this, GuiDefaults::GetButtonRect(GetRect()), Responses_Back) {
+     CaptureNormalWindow(radio);
+ 
+-#if HAS_MINI_DISPLAY()
++#if BUZA_ROT90
++    for (window_text_t *t : { &description, &link, &description2 }) {
++        t->SetPadding({ 0, 0, 0, 0 });
++    }
++    link.set_font(Font::small);
++    link.SetTextColor(COLOR_ORANGE);
++    link.SetText(string_view_utf8::MakeCPUFLASH(txt_link));
++    description2.SetText(_(txt_descr2));
++#elif HAS_MINI_DISPLAY()
+     description.set_font(Font::special);
+     help.set_font(Font::special);
+     description2.set_font(Font::special);
+@@ -87,11 +99,14 @@ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+     header.SetIcon(&img::info_16x16);
+     header.SetText(_(txt_header));
+ 
++#if !BUZA_ROT90
+     qr.get_string_builder().append_printf("prusa.io/%s-firmware", PrinterModelInfo::current().help_url);
++#endif
+ 
+     description.SetAlignment(Align_t::LeftTop());
+     description.SetText(_(txt_descr));
+ 
++#if !BUZA_ROT90
+     help.SetAlignment(Align_t::LeftTop());
+     {
+         StringBuilder sb(help_text);
+@@ -100,6 +115,7 @@ ScreenHelpFWUpdate::ScreenHelpFWUpdate()
+         sb.append_string(qr);
+         help.SetText(string_view_utf8::MakeRAM(help_text.data()));
+     }
++#endif
+ }
+ 
+ void ScreenHelpFWUpdate::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t event, [[maybe_unused]] void *param) {
+diff --git a/src/gui/screen_help_fw_update.hpp b/src/gui/screen_help_fw_update.hpp
+index ad3df44..de7f62c 100644
+--- a/src/gui/screen_help_fw_update.hpp
++++ b/src/gui/screen_help_fw_update.hpp
+@@ -9,7 +9,9 @@
+ #include "status_footer.hpp"
+ #include "radio_button.hpp"
+ #include <guiconfig/guiconfig.h>
+-#include <gui/qr.hpp>
++#if !BUZA_ROT90
++    #include <gui/qr.hpp>
++#endif
+ 
+ class ScreenHelpFWUpdate : public screen_t {
+     window_header_t header;
+@@ -17,11 +19,17 @@ class ScreenHelpFWUpdate : public screen_t {
+ #if HAS_MINI_DISPLAY()
+     window_text_t description2;
+ #endif
++#if BUZA_ROT90
++    window_text_t link;
++#else
+     window_text_t help;
+     QRDynamicStringWindow<32> qr;
++#endif
+     RadioButton radio;
+ 
++#if !BUZA_ROT90
+     std::array<char, 128> help_text;
++#endif
+ 
+ public:
+     ScreenHelpFWUpdate();
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index 58c0f83..d5b898d 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -331,6 +331,10 @@ screen_home_data_t::screen_home_data_t()
+         usbWasAlreadyInserted = true;
+     }
+ #if BUZA_ROT90
++    show_heat_status();
++    if (heat_status == HeatStatus::off && marlin_vars().active_hotend().temp_nozzle < cold_nozzle_temp) {
++        w_buttons[1].SetFocus(); // Preheat. Coming back to this screen, InitState() returns the focus where it was
++    }
+     buza_file_thumbs::prefetch_start();
+ #endif
+     ever_been_opened = true;
+@@ -374,6 +378,39 @@ void screen_home_data_t::name_filament_tile() {
+ }
+ #endif
+ 
++#if BUZA_ROT90
++screen_home_data_t::HeatStatus screen_home_data_t::read_heat_status() {
++    static constexpr int tolerance = 5; // [C]
++    const auto &hotend = marlin_vars().active_hotend();
++    const int nozzle = hotend.target_nozzle;
++    const int bed = marlin_vars().target_bed;
++    if (nozzle <= 0 && bed <= 0) {
++        return HeatStatus::off;
++    }
++    const bool hot = hotend.temp_nozzle >= nozzle - tolerance && marlin_vars().temp_bed >= bed - tolerance;
++    return hot ? HeatStatus::ready : HeatStatus::preheating;
++}
++
++void screen_home_data_t::show_heat_status() {
++    const HeatStatus now = read_heat_status();
++    if (now == heat_status) {
++        return;
++    }
++    heat_status = now;
++    switch (heat_status) {
++    case HeatStatus::off:
++        header.SetText(string_view_utf8::MakeRAM(header_text.data()));
++        break;
++    case HeatStatus::preheating:
++        header.SetText(_("Preheating..."));
++        break;
++    case HeatStatus::ready:
++        header.SetText(_("Ready"));
++        break;
++    }
++}
++#endif
++
+ void screen_home_data_t::filamentBtnSetState() {
+ #if HAS_MMU2()
+     const MMU2::xState new_state = MMU2::xState(marlin_vars().mmu2_state.get());
+@@ -526,6 +563,7 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+ 
+ #if BUZA_ROT90
+         name_filament_tile();
++        show_heat_status();
+         if (usbInserted) {
+             buza_file_thumbs::prefetch_step();
+         }
+diff --git a/src/gui/screen_home.hpp b/src/gui/screen_home.hpp
+index 0ba12be..c2e0af9 100644
+--- a/src/gui/screen_home.hpp
++++ b/src/gui/screen_home.hpp
+@@ -80,6 +80,17 @@ private:
+     void filamentBtnSetState();
+ #if BUZA_ROT90
+     void name_filament_tile();
++
++    /// What the header says about the heating
++    enum class HeatStatus : uint8_t {
++        off, ///< printer name
++        preheating,
++        ready,
++    };
++    static constexpr float cold_nozzle_temp = 50; ///< [C]
++    static HeatStatus read_heat_status();
++    void show_heat_status();
++    HeatStatus heat_status { HeatStatus::off }; ///< the shown one
+ #endif
+ 
+     void handle_wifi_credentials();
+diff --git a/src/gui/screen_printing_serial.cpp b/src/gui/screen_printing_serial.cpp
+index 59f957f..ab78e43 100644
+--- a/src/gui/screen_printing_serial.cpp
++++ b/src/gui/screen_printing_serial.cpp
+@@ -79,7 +79,7 @@ void screen_printing_serial_data_t::pauseAction() {
+ }
+ 
+ #if BUZA_ROT90
+-static constexpr const char *txt_stop_question = N_("Do you really want to stop the print?"); // owners' wording
++static constexpr const char *txt_stop_question = N_("Stop the print?");
+ #else
+ static constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
+ #endif
+diff --git a/src/gui/screen_splash.cpp b/src/gui/screen_splash.cpp
+index c782b14..fc4dfc0 100644
+--- a/src/gui/screen_splash.cpp
++++ b/src/gui/screen_splash.cpp
+@@ -22,7 +22,9 @@
+     #include "buza_splash_logo.hpp"
+     #include <utils/abstract_byte_reader.hpp>
+     #include <algorithm>
++    #include <bit>
+     #include <cstring>
++    #include <tasks.hpp>
+ #endif
+ 
+ #if HAS_MINI_DISPLAY() && BUZA_ROT90
+@@ -272,6 +274,16 @@ void ScreenSplash::draw() {
+ #endif //_DEBUG
+ }
+ 
++#if BUZA_ROT90
++/// A normal start reports no stage, so the bar shows how many of the parts the home screen waits for are ready
++static uint8_t started_percent() {
++    static constexpr auto all = TaskDeps::Tasks::bootstrap_screen_done;
++    return 50 + 50 * std::popcount(TaskDeps::components_ready.get() & all) / std::popcount(all);
++}
++#else
++static constexpr uint8_t started_percent() { return 50; }
++#endif
++
+ void ScreenSplash::windowEvent(window_t *, GUI_event_t event, void *) {
+     if (event == GUI_event_t::LOOP) {
+         const auto bootstrap_state = buddy::bootstrap_state_get();
+@@ -279,7 +291,7 @@ void ScreenSplash::windowEvent(window_t *, GUI_event_t event, void *) {
+                 ? string_view_utf8::MakeRAM(text_progress_buffer)
+                 : string_view_utf8::MakeCPUFLASH(message(bootstrap_state.stage)));
+         // FW Splash screen starts from progress bar on 50 %
+-        const uint8_t progress_percent = bootstrap_state.stage == BootstrapStage::initial ? 50 : 50 + progress_mapper.update_progress(bootstrap_state.stage, static_cast<float>(bootstrap_state.percent) / 100.f) / 2;
++        const uint8_t progress_percent = bootstrap_state.stage == BootstrapStage::initial ? started_percent() : 50 + progress_mapper.update_progress(bootstrap_state.stage, static_cast<float>(bootstrap_state.percent) / 100.f) / 2;
+         progress.set_progress_percent(progress_percent);
+     }
+ }
+diff --git a/src/gui/screen_splash.hpp b/src/gui/screen_splash.hpp
+index 2f4b8c7..a4f4cd6 100644
+--- a/src/gui/screen_splash.hpp
++++ b/src/gui/screen_splash.hpp
+@@ -4,12 +4,13 @@
+ #include <guiconfig/guiconfig.h>
+ #include <buddy/bootstrap_state.hpp>
+ #include <utils/progress_mapper.hpp>
++#include <version/version.hpp>
+ 
+ class ScreenSplash : public screen_t {
+     window_text_t text_progress;
+     WindowRoundedProgressBar progress;
+ 
+-    char text_progress_buffer[32];
++    char text_progress_buffer[sizeof("Firmware ") + sizeof(version::BuildIdentification::project_version_full)];
+ 
+ public:
+     ScreenSplash();
+diff --git a/src/resources/QoiGenerator.cmake b/src/resources/QoiGenerator.cmake
+index dea1904..39e88ba 100644
+--- a/src/resources/QoiGenerator.cmake
++++ b/src/resources/QoiGenerator.cmake
+@@ -24,7 +24,7 @@ if(SIGNATURE_OAK)
+   set(qoi_icon_deps "${qoi_source_dir}/.stamp")
+ else()
+   set(qoi_source_dir "${CMAKE_SOURCE_DIR}/src/gui/res/png")
+-  set(qoi_icon_deps "")
++  file(GLOB qoi_icon_deps "${qoi_source_dir}/*.png") # a changed picture must get into the bbf
+ endif()
+ 
+ set(qoi_used_files ${CMAKE_SOURCE_DIR}/src/gui/res/${PRINTER}_used_imgs.txt)
+diff --git a/utils/buza_make_button_icons.py b/utils/buza_make_button_icons.py
+index 00e0229..cc052b7 100644
+--- a/utils/buza_make_button_icons.py
++++ b/utils/buza_make_button_icons.py
+@@ -14,7 +14,7 @@ Run: .venv312/bin/python utils/buza_make_button_icons.py
+ """
+ from pathlib import Path
+ 
+-from PIL import Image, ImageDraw
++from PIL import Image, ImageDraw, ImageOps
+ 
+ ROOT = Path(__file__).resolve().parent.parent
+ PNG = ROOT / 'src/gui/res/png'
+@@ -48,8 +48,8 @@ def glyph(kind):
+         d.polygon([(46, 2), (60, 22), (38, 24)], 255)
+     elif kind == 'ready':  # check mark
+         d.line([(8, 34), (26, 52), (58, 14)], 255, 10, joint='curve')
+-    elif kind == 'back':  # chevron pointing left (pre-print Back, dialogs)
+-        d.line([(40, 8), (18, 32), (40, 56)], 255, 10, joint='curve')
++    elif kind == 'back':  # the play triangle the other way round
++        return ImageOps.mirror(glyph('resume'))
+     elif kind == 'disconnect':  # split plug: two halves apart + a slash
+         d.rounded_rectangle((4, 24, 24, 40), 3, 255)
+         d.rectangle((24, 29, 30, 35), 255)
+-- 
+2.56.1.windows.1
+

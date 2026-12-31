@@ -1,0 +1,192 @@
+From de1f17c3baf6ffed206363476c41d3bba9d8df8a Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 02:02:07 +0100
+Subject: [PATCH] media: Open a file in a quarter of the time
+
+The prefetch does not read the header of a file nobody prints yet, FatFs looks for a name first where it found the last one
+(FF_USE_DIR_HINT), the block headers of a bgcode take one sector and not four, and the first two states of the preview do
+not wait for their 50 ms slot.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/buddy/ffconf.h                       |  4 +++
+ lib/Middlewares/Third_Party/FatFs/src/ff.c   | 35 ++++++++++++++++++--
+ lib/Middlewares/Third_Party/FatFs/src/ff.h   |  4 +++
+ src/common/gcode/gcode_reader_binary.cpp     |  5 +++
+ src/common/gcode/gcode_reader_interface.cpp  |  1 +
+ src/common/marlin_print_preview.cpp          |  5 +++
+ src/common/media_prefetch/media_prefetch.cpp |  9 +++++
+ 7 files changed, 60 insertions(+), 3 deletions(-)
+
+diff --git a/include/buddy/ffconf.h b/include/buddy/ffconf.h
+index b18fb71..35107a6 100644
+--- a/include/buddy/ffconf.h
++++ b/include/buddy/ffconf.h
+@@ -32,6 +32,10 @@
+ /* This option switches f_mkfs() function. (0:Disable or 1:Enable) */
+ 
+ #define FF_USE_FASTSEEK 1
++
++#define FF_USE_DIR_HINT 1
++/* Buza: dir_find() first looks at the place where the last object was found. A file is looked up many times in a row
++/  (stat, open, validity check...) and each time costs a read of the whole directory in front of it. (0:Disable, 1:Enable) */
+ /* This option switches fast seek function. (0:Disable or 1:Enable) */
+ 
+ #define FF_USE_EXPAND 1
+diff --git a/lib/Middlewares/Third_Party/FatFs/src/ff.c b/lib/Middlewares/Third_Party/FatFs/src/ff.c
+index cbcd389..c7d722e 100644
+--- a/lib/Middlewares/Third_Party/FatFs/src/ff.c
++++ b/lib/Middlewares/Third_Party/FatFs/src/ff.c
+@@ -2352,8 +2352,10 @@ static FRESULT dir_read (
+ /* Directory handling - Find an object in the directory                  */
+ /*-----------------------------------------------------------------------*/
+ 
+-static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
+-	DIR* dp					/* Pointer to the directory object with the file name */
++static FRESULT dir_find_from (	/* FR_OK(0):succeeded, !=0:error */
++	DIR* dp,				/* Pointer to the directory object with the file name */
++	DWORD ofs,				/* Where to start, an entry block or 0 */
++	DWORD n_ent				/* Give up after this number of entries */
+ )
+ {
+ 	FRESULT res;
+@@ -2363,7 +2365,7 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
+ 	BYTE a, ord, sum;
+ #endif
+ 
+-	res = dir_sdi(dp, 0);			/* Rewind directory object */
++	res = dir_sdi(dp, ofs);
+ 	if (res != FR_OK) return res;
+ #if FF_FS_EXFAT
+ 	if (fs->fs_type == FS_EXFAT) {	/* On the exFAT volume */
+@@ -2419,6 +2421,7 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
+ 		dp->obj.attr = dp->dir[DIR_Attr] & AM_MASK;
+ 		if (!(dp->dir[DIR_Attr] & AM_VOL) && !memcmp(dp->dir, dp->fn, 11)) break;	/* Is it a valid entry? */
+ #endif
++		if (--n_ent == 0) { res = FR_NO_FILE; break; }
+ 		res = dir_next(dp, 0);	/* Next entry */
+ 	} while (res == FR_OK);
+ 
+@@ -2426,6 +2429,29 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
+ }
+ 
+ 
++static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
++	DIR* dp					/* Pointer to the directory object with the file name */
++)
++{
++	FRESULT res;
++#if FF_USE_DIR_HINT && FF_USE_LFN
++	FATFS *fs = dp->obj.fs;
++	const int hint = fs->fs_type != FS_EXFAT && !(dp->fn[NSFLAG] & NS_NOLFN);	/* NS_NOLFN does not tell the start of the entry block */
++
++	if (hint && fs->hint_ofs && fs->hint_dir == dp->obj.sclust
++		&& dir_find_from(dp, fs->hint_ofs, 20 + 1) == FR_OK) return FR_OK;	/* 20 LFN entries and the SFN one */
++#endif
++	res = dir_find_from(dp, 0, 0xFFFFFFFF);
++#if FF_USE_DIR_HINT && FF_USE_LFN
++	if (hint && res == FR_OK) {
++		fs->hint_dir = dp->obj.sclust;
++		fs->hint_ofs = (dp->blk_ofs == 0xFFFFFFFF) ? dp->dptr : dp->blk_ofs;
++	}
++#endif
++	return res;
++}
++
++
+ 
+ 
+ #if !FF_FS_READONLY
+@@ -3378,6 +3404,9 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
+ 	/* Following code attempts to mount the volume. (find an FAT volume, analyze the BPB and initialize the filesystem object) */
+ 
+ 	fs->fs_type = 0;					/* Clear the filesystem object */
++#if FF_USE_DIR_HINT
++	fs->hint_ofs = 0;
++#endif
+ 	fs->pdrv = LD2PD(vol);				/* Volume hosting physical drive */
+ 	stat = disk_initialize(fs->pdrv);	/* Initialize the physical drive */
+ 	if (stat & STA_NOINIT) { 			/* Check if the initialization succeeded */
+diff --git a/lib/Middlewares/Third_Party/FatFs/src/ff.h b/lib/Middlewares/Third_Party/FatFs/src/ff.h
+index 3ad998c..af0f447 100644
+--- a/lib/Middlewares/Third_Party/FatFs/src/ff.h
++++ b/lib/Middlewares/Third_Party/FatFs/src/ff.h
+@@ -170,6 +170,10 @@ typedef struct {
+ 	LBA_t	database;		/* Data base sector */
+ #if FF_FS_EXFAT
+ 	LBA_t	bitbase;		/* Allocation bitmap base sector */
++#endif
++#if FF_USE_DIR_HINT
++	DWORD	hint_dir;		/* Start cluster of the directory with the object found last */
++	DWORD	hint_ofs;		/* Offset of its entry block (0:unknown) */
+ #endif
+ 	LBA_t	winsect;		/* Current sector appearing in the win[] */
+ 	BYTE	win[FF_MAX_SS];	/* Disk access window for Directory, FAT (and file data at tiny cfg) */
+diff --git a/src/common/gcode/gcode_reader_binary.cpp b/src/common/gcode/gcode_reader_binary.cpp
+index ff5733f..1b8e6f4 100644
+--- a/src/common/gcode/gcode_reader_binary.cpp
++++ b/src/common/gcode/gcode_reader_binary.cpp
+@@ -47,6 +47,11 @@ PrusaPackGcodeReader::PrusaPackGcodeReader(unique_file_ptr &&f, const struct sta
+ #endif
+ {
+     file_size = stat_info.st_size;
++#if BUZA_ROT90
++    // Block headers are read by a jump and a few bytes, 1 KB of stdio buffer means 3 or 4 sectors for each. FatFs has the
++    // whole sector anyway, so streaming costs the same number of USB reads as before.
++    setvbuf(this->file.get(), nullptr, _IOFBF, 128);
++#endif
+ }
+ 
+ IGcodeReader::Result_t PrusaPackGcodeReader::read_and_check_header() {
+diff --git a/src/common/gcode/gcode_reader_interface.cpp b/src/common/gcode/gcode_reader_interface.cpp
+index 61afbc4..0868471 100644
+--- a/src/common/gcode/gcode_reader_interface.cpp
++++ b/src/common/gcode/gcode_reader_interface.cpp
+@@ -139,6 +139,7 @@ bool GcodeReaderCommon::range_valid(size_t start, size_t end) const {
+ bool GcodeReaderCommon::buza_seek_by_sectors(size_t pos) {
+     constexpr size_t sector_size = 512;
+     size_t to_skip = pos % sector_size;
++    setvbuf(file.get(), nullptr, _IOFBF, 2 * sector_size); // whole sectors go straight here, two in one USB read
+     if (fseek(file.get(), pos - to_skip, SEEK_SET) != 0) {
+         return false;
+     }
+diff --git a/src/common/marlin_print_preview.cpp b/src/common/marlin_print_preview.cpp
+index 0a09ae0..b5f097d 100644
+--- a/src/common/marlin_print_preview.cpp
++++ b/src/common/marlin_print_preview.cpp
+@@ -398,7 +398,12 @@ PrintPreview::Result PrintPreview::Loop() {
+     }
+ 
+     const uint32_t curr_ms = ticks_ms();
++#if BUZA_ROT90
++    const bool opening = GetState() == State::init || GetState() == State::loading;
++    if (!opening && ticks_diff(curr_ms, last_run) < max_run_period_ms) {
++#else
+     if (ticks_diff(curr_ms, last_run) < max_run_period_ms) {
++#endif
+         return stateToResult();
+     }
+     last_run = curr_ms;
+diff --git a/src/common/media_prefetch/media_prefetch.cpp b/src/common/media_prefetch/media_prefetch.cpp
+index 8589730..37a15e2 100644
+--- a/src/common/media_prefetch/media_prefetch.cpp
++++ b/src/common/media_prefetch/media_prefetch.cpp
+@@ -297,6 +297,15 @@ void MediaPrefetchManager::fetch_routine(AsyncJobExecutionControl &control) {
+ 
+             filepath = shared_state.filepath;
+             fetch_requested = shared_state.fetch_requested;
++
++#if BUZA_ROT90
++            // Only stop() issues a job without a fetch, to have the old file closed. start() may have set a new one since:
++            // leave its (slow) opening and worker_reset_pending to the first real fetch.
++            if (!fetch_requested) {
++                destroy_reader = std::move(s.gcode_reader);
++                return;
++            }
++#endif
+             tail_status = shared_state.read_tail.status;
+ 
+             if (shared_state.worker_reset_pending) {
+-- 
+2.56.1.windows.1
+

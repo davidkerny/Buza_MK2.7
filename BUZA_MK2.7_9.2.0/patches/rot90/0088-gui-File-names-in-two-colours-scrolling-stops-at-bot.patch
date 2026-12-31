@@ -1,0 +1,471 @@
+From 2743990f0e7604c992fa826845dc2f67ee472bfa Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 02:02:08 +0100
+Subject: [PATCH] gui: File names in two colours, scrolling stops at both ends
+
+The name is white, what the slicer adds behind it (nozzle, layer, material, printer, time) is grey. The knob no longer
+jumps from the start of the name to its end. The pre-print title stands 5 s before it rolls, the weight is grey, and the
+stop dialog asks "Stop the print?".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/CMakeLists.txt                    |  2 +-
+ src/gui/buza_file_title.cpp               | 93 +++++++++++++++++++++++
+ src/gui/buza_file_title.hpp               | 14 ++++
+ src/gui/screen/screen_print_preview.cpp   |  8 +-
+ src/gui/screen_printing.cpp               |  8 +-
+ src/gui/window_file_list.cpp              |  9 ++-
+ src/gui/window_file_list.hpp              |  2 +-
+ src/guiapi/include/display_helper.h       |  4 +
+ src/guiapi/include/i_window_menu_item.hpp |  4 +
+ src/guiapi/include/text_roll.hpp          |  6 +-
+ src/guiapi/include/window_roll_text.hpp   | 11 +++
+ src/guiapi/src/display_helper.cpp         | 21 +++++
+ src/guiapi/src/i_window_menu_item.cpp     |  4 +
+ src/guiapi/src/text_roll.cpp              | 11 ++-
+ src/guiapi/src/window_roll_text.cpp       |  6 ++
+ 15 files changed, 194 insertions(+), 9 deletions(-)
+ create mode 100644 src/gui/buza_file_title.cpp
+ create mode 100644 src/gui/buza_file_title.hpp
+
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index ed6db35..f9d51ca 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_file_thumbs.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_file_thumbs.cpp buza_file_title.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_file_title.cpp b/src/gui/buza_file_title.cpp
+new file mode 100644
+index 0000000..abcdaf4
+--- /dev/null
++++ b/src/gui/buza_file_title.cpp
+@@ -0,0 +1,93 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2, see buza_file_title.hpp.
++#include "buza_file_title.hpp"
++
++#include <algorithm>
++#include <filament.hpp>
++
++namespace {
++
++enum Piece : uint8_t {
++    unknown = 0,
++    nozzle = 1 << 0,
++    layer = 1 << 1,
++    material = 1 << 2,
++    printer = 1 << 3,
++    time = 1 << 4,
++};
++
++constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
++
++/// Cuts "0.4" off the start of "0.4n". \returns false if there is no number
++constexpr bool skip_number(std::string_view &s) {
++    size_t n = 0;
++    while (n < s.size() && (is_digit(s[n]) || (n > 0 && s[n] == '.'))) {
++        ++n;
++    }
++    s.remove_prefix(n);
++    return n > 0;
++}
++
++/// "2d1h30m", "45m", "12s"
++constexpr bool is_time(std::string_view s) {
++    do {
++        if (!skip_number(s) || s.empty() || !std::string_view("dhms").contains(s.front())) {
++            return false;
++        }
++        s.remove_prefix(1);
++    } while (!s.empty());
++    return true;
++}
++
++/// "0.4n", high-flow "HF0.4n"
++constexpr bool is_nozzle(std::string_view s) {
++    if (s.starts_with("HF")) {
++        s.remove_prefix(2);
++    }
++    return skip_number(s) && s == "n";
++}
++
++constexpr bool is_layer(std::string_view s) {
++    return skip_number(s) && s == "mm";
++}
++
++/// "MINIIS", "MK3.5", "MK4SMMU3", "XL5", "COREONE"
++constexpr bool is_printer(std::string_view s) {
++    return s.starts_with("MINI") || s.starts_with("XL") || s.starts_with("COREONE")
++        || (s.starts_with("MK") && s.size() > 2 && is_digit(s[2]));
++}
++
++static_assert(is_time("6h7m") && is_time("45m") && !is_time("0.15mm") && !is_time("m") && !is_time(""));
++static_assert(is_nozzle("0.4n") && is_nozzle("HF0.4n") && !is_nozzle("4") && is_layer("0.15mm") && !is_layer("mm"));
++static_assert(is_printer("MK4S") && !is_printer("MKBHD"));
++
++Piece recognise(std::string_view s) {
++    return is_nozzle(s) ? nozzle
++        : is_layer(s)   ? layer
++        : is_time(s)    ? time
++        : is_printer(s) ? printer
++        : FilamentType::from_name(s) != FilamentType::none ? material
++                                                           : unknown;
++}
++
++} // namespace
++
++uint16_t buza_title_data_start(std::string_view title) {
++    size_t start = title.size();
++    int count = 0;
++    uint8_t seen = 0;
++    // The piece at the start of the title is always the name, so stop when there is no '_' before it
++    for (size_t bar; start > 0 && (bar = title.rfind('_', start - 1)) != title.npos && bar > 0; start = bar) {
++        const Piece piece = recognise(title.substr(bar + 1, start - bar - 1));
++        if (piece == unknown || (seen & piece)) {
++            break;
++        }
++        seen |= piece;
++        ++count;
++    }
++    if (count < 2) {
++        return UINT16_MAX;
++    }
++    const auto is_first_byte = [](char c) { return (c & 0xC0) != 0x80; }; // of an UTF-8 character
++    return std::count_if(title.begin(), title.begin() + start, is_first_byte);
++}
+diff --git a/src/gui/buza_file_title.hpp b/src/gui/buza_file_title.hpp
+new file mode 100644
+index 0000000..190365a
+--- /dev/null
++++ b/src/gui/buza_file_title.hpp
+@@ -0,0 +1,14 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: which part of a print file's name is the name and which are the slicer's data.
++#pragma once
++
++#include <cstdint>
++#include <string_view>
++
++/// "Vase_red_0.4n_0.2mm_PETG_MINIIS_3h5m" -> 8: the data start at the 8th character (0-based) and are drawn grey.
++/// Underscores say nothing, people use them too, so the title is read from its end: nozzle, layer height, material,
++/// printer and time, each at most once, in any order. The first unknown piece ends it. A single known piece is left
++/// alone ("Pepik_Cajzl_PETG" is a person, not a print profile).
++/// \param title file name without the ending, see print_file_title()
++/// \returns UINT16_MAX if there are no data
++uint16_t buza_title_data_start(std::string_view title);
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index 5c61f28..d47b0eb 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -15,6 +15,7 @@
+ #include <sound.hpp>
+ #include <meta_utils.hpp>
+ #if BUZA_ROT90
++    #include <buza_file_title.hpp>
+     #include <buza_printing_widgets.hpp>
+     #include <string.h>
+ #endif
+@@ -106,7 +107,7 @@ public:
+             t->set_font(Font::small);
+             t->SetPadding({ 0, 0, 0, 0 });
+         }
+-        for (window_text_t *t : { &lbl_time, &lbl_material }) {
++        for (window_text_t *t : { &lbl_time, &lbl_material, &val_used }) {
+             t->SetTextColor(COLOR_LIGHT_GRAY);
+         }
+         val_time.SetPadding({ 0, 0, 0, 0 });
+@@ -316,6 +317,9 @@ ScreenPrintPreview::ScreenPrintPreview()
+ #endif
+ {
+     header.SetIcon(&img::print_16x16);
++#if BUZA_ROT90
++    header.label.set_roll_wait_before(50); // the start of the file name is what people read, so 5 s before it rolls
++#endif
+     create_frame();
+ }
+ 
+@@ -331,6 +335,7 @@ void ScreenPrintPreview::update_preview() {
+     auto &frame = *frame_storage.as<frames::FrameThumbnailPreview>();
+     if (frame.update(get_phase() == Phase::main_dialog && GCodeInfo::getInstance().is_loaded())) {
+         header.buza_set_text_raw(string_view_utf8::MakeRAM(frame.title())); // create_frame() replaces it with "Print" when the frame goes
++        header.label.set_tail_from(buza_title_data_start(frame.title()));
+     }
+ }
+ 
+@@ -355,6 +360,7 @@ void ScreenPrintPreview::create_frame() {
+     }
+     destroy_preview();
+     header.SetText(_(text_header_print));
++    header.label.set_tail_from(UINT16_MAX);
+     footer.Hide();
+ #endif
+     Frames::create_frame(frame_storage, get_phase(), &inner_frame);
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index 6f31136..a5c8d35 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -1,6 +1,9 @@
+ // screen_printing.cpp
+ #include "screen_printing.hpp"
+ #include <filename_type.hpp>
++#if BUZA_ROT90
++    #include "buza_file_title.hpp"
++#endif
+ #include "marlin_client.hpp"
+ #include <common/marlin_vars.hpp>
+ #include <marlin_stubs/skippable_gcode.hpp>
+@@ -118,7 +121,7 @@ void screen_printing_data_t::pauseAction() {
+ }
+ 
+ #if BUZA_ROT90
+-static constexpr const char *txt_stop_question = N_("Do you really want to stop the print?"); // owners' wording
++static constexpr const char *txt_stop_question = N_("Stop the print?");
+ #else
+ static constexpr const char *txt_stop_question = N_("Are you sure to stop this printing?");
+ #endif
+@@ -317,6 +320,9 @@ screen_printing_data_t::screen_printing_data_t()
+ #endif
+     w_filename.SetPadding({ 0, 0, 0, 0 });
+     w_filename.SetText(string_view_utf8::MakeRAM(text_filename.data()));
++#if BUZA_ROT90
++    w_filename.set_tail_from(buza_title_data_start(text_filename.data()));
++#endif
+ 
+     w_etime_label.set_font(Font::small);
+ 
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 35ff3d4..4f9a4b4 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -19,6 +19,7 @@
+ #include <config_store/store_instance.hpp>
+ #if BUZA_ROT90
+     #include "buza_file_thumbs.hpp"
++    #include "buza_file_title.hpp"
+     #include "buza_printing_widgets.hpp"
+     #include <filename_type.hpp>
+ #endif
+@@ -183,7 +184,8 @@ public:
+     /// \p name must stay valid as long as the item
+     explicit BuzaFileItem(const char *name)
+         : WindowMenuItem(string_view_utf8::MakeRAM(print_file_title(name)), buza_minis[buza_nothumb_pick(name)])
+-        , thumb_key(buza_fnv1a(name)) {}
++        , thumb_key(buza_fnv1a(name))
++        , data_start(buza_title_data_start(print_file_title(name))) {}
+ 
+ protected:
+     void printIcon(Rect16 icon_rect, ropfn, Color color_back) const override {
+@@ -191,9 +193,12 @@ protected:
+             WindowMenuItem::printIcon(icon_rect, ropfn {}, color_back);
+         }
+     }
++    uint16_t label_tail_from() const override { return data_start; }
+ 
+ private:
+-    uint32_t thumb_key; ///< from the whole name: a.gcode and a.bgcode look the same in the list, their pictures don't
++    // from the whole name: a.gcode and a.bgcode look the same in the list, their pictures don't
++    uint32_t thumb_key;
++    uint16_t data_start; ///< the slicer's data in the name
+ };
+ } // namespace
+ 
+diff --git a/src/gui/window_file_list.hpp b/src/gui/window_file_list.hpp
+index 5d0ceba..bc164b1 100644
+--- a/src/gui/window_file_list.hpp
++++ b/src/gui/window_file_list.hpp
+@@ -51,7 +51,7 @@ public:
+ // Items sized for WindowMenuItem. The other item being used is MI_RETURN,
+ // which adds no members over IWindowMenuItem.
+ #if BUZA_ROT90
+-constexpr size_t file_list_item_size = sizeof(WindowMenuItem) + sizeof(uint32_t); // + the thumbnail key of a file row
++constexpr size_t file_list_item_size = sizeof(WindowMenuItem) + 2 * sizeof(uint32_t); // + thumbnail key and start of the grey part of a file row
+ #else
+ constexpr size_t file_list_item_size = sizeof(WindowMenuItem);
+ #endif
+diff --git a/src/guiapi/include/display_helper.h b/src/guiapi/include/display_helper.h
+index f7a22cd..5617e1e 100644
+--- a/src/guiapi/include/display_helper.h
++++ b/src/guiapi/include/display_helper.h
+@@ -47,6 +47,10 @@ void render_text_align(Rect16 rc, StringReaderUtf8 &text, const Font font, Color
+  */
+ void render_text_align(Rect16 rc, const string_view_utf8 &text, const Font font, Color clr_bg, Color clr_fg, padding_ui8_t padding = padding_ui8_t(), text_flags flags = text_flags(Align_t::Left()), bool fill_rect = true);
+ 
++/// One line aligned to the left, without its first \p skip characters. The characters from \p tail_from on (counted
++/// in the whole text) are drawn in \p clr_tail.
++void render_text_with_tail(Rect16 rc, const string_view_utf8 &text, uint16_t skip, uint16_t tail_from, Font font, Color clr_bg, Color clr_fg, Color clr_tail, padding_ui8_t padding, Align_t align);
++
+ void render_icon_align(Rect16 rc, const img::Resource *res, Color clr_back, Align_t align, ropfn raster_flags = {});
+ 
+ void render_rect(Rect16 rc, Color clr); // to prevent direct access to display
+diff --git a/src/guiapi/include/i_window_menu_item.hpp b/src/guiapi/include/i_window_menu_item.hpp
+index d515601..cd55345 100644
+--- a/src/guiapi/include/i_window_menu_item.hpp
++++ b/src/guiapi/include/i_window_menu_item.hpp
+@@ -196,6 +196,10 @@ protected:
+     virtual void printIcon(Rect16 icon_rect, ropfn raster_op, Color color_back) const; // must be virtual, because pictures of flags are drawn differently
+     virtual void printExtension(Rect16 extension_rect, Color color_text, Color color_back, ropfn raster_op) const; // things behind rect
+     virtual void click([[maybe_unused]] IWindowMenu &window_menu) {};
++#if BUZA_ROT90
++    /// Characters of the label from this one on are grey while the item has no focus (file names)
++    virtual uint16_t label_tail_from() const { return UINT16_MAX; }
++#endif
+ 
+     void setLabelFont(Font);
+     Font getLabelFont() const;
+diff --git a/src/guiapi/include/text_roll.hpp b/src/guiapi/include/text_roll.hpp
+index 1c0cd58..2860628 100644
+--- a/src/guiapi/include/text_roll.hpp
++++ b/src/guiapi/include/text_roll.hpp
+@@ -62,6 +62,10 @@ public:
+     void Init(const Rect16 &rect, const string_view_utf8 &text, Font font, padding_ui8_t padding);
+     invalidate_t Tick();
+     void render_text(const Rect16 &rect, const string_view_utf8 &text, Font font, Color clr_back, Color clr_text, padding_ui8_t padding = padding_ui8_t(0, 0, 0, 0), Align_t alignment = Align_t::Left()) const;
++#if BUZA_ROT90
++    /// See render_text_with_tail()
++    void render_text(const Rect16 &rect, const string_view_utf8 &text, Font font, Color clr_back, Color clr_text, padding_ui8_t padding, Align_t alignment, uint16_t tail_from, Color clr_tail) const;
++#endif
+     bool NeedInit() const { return phase == phase_t::uninitialized; }
+     void Reset() {
+         if (phase != phase_t::uninitialized) {
+@@ -83,7 +87,7 @@ public:
+     /// Longer hold at the start for one roll only (printing-screen file name); menus keep Prusa's timing.
+     void set_wait_before(uint8_t ms_100) { wait_before_100ms = ms_100; }
+ 
+-    /// Moves the text by hand, a step back from the start shows its end. Left alone for wait_after_hand_ms it returns
++    /// Moves the text by hand and stops at both ends. Left alone for wait_after_hand_ms it returns
+     /// to the start and rolls as usual.
+     /// \returns false if the whole text is visible, so there is nothing to move
+     bool scroll(int steps);
+diff --git a/src/guiapi/include/window_roll_text.hpp b/src/guiapi/include/window_roll_text.hpp
+index ff889c0..e882b69 100644
+--- a/src/guiapi/include/window_roll_text.hpp
++++ b/src/guiapi/include/window_roll_text.hpp
+@@ -13,6 +13,9 @@
+ 
+ class window_roll_text_t : public window_text_t {
+     txtroll_t roll;
++#if BUZA_ROT90
++    uint16_t tail_from = UINT16_MAX;
++#endif
+ 
+     void rollInit() { roll.Init(GetRect(), text, get_font(), padding); }
+ 
+@@ -29,6 +32,14 @@ public:
+     /// BUZA_ROT90: hold at the start of the roll, 100 ms units (printing-screen file name stands 4 s)
+     void set_roll_wait_before(uint8_t ms_100) { roll.set_wait_before(ms_100); }
+ 
++    /// Characters from this one on are grey (the slicer's data in a file name)
++    void set_tail_from(uint16_t character) {
++        if (tail_from != character) {
++            tail_from = character;
++            Invalidate();
++        }
++    }
++
+     /// See txtroll_t::scroll()
+     bool scroll(int steps) {
+         if (!roll.scroll(steps)) {
+diff --git a/src/guiapi/src/display_helper.cpp b/src/guiapi/src/display_helper.cpp
+index a5f35a8..9c31eb1 100644
+--- a/src/guiapi/src/display_helper.cpp
++++ b/src/guiapi/src/display_helper.cpp
+@@ -132,6 +132,27 @@ void render_text_align(Rect16 rc, StringReaderUtf8 &reader, const Font f, Color
+     }
+ }
+ 
++void render_text_with_tail(Rect16 rc, const string_view_utf8 &text, uint16_t skip, uint16_t tail_from, Font font, Color clr_bg, Color clr_fg, Color clr_tail, padding_ui8_t padding, Align_t align) {
++    const text_flags flags(align, is_multiline::no, check_overflow::no);
++    const int char_w = resource_font(font)->w;
++    const int head_chars = std::max(tail_from - skip, 0);
++    const int head_w = padding.left + head_chars * char_w;
++    StringReaderUtf8 reader(text);
++    reader.skip(skip);
++
++    if (head_chars > 0 && head_w + padding.right + char_w <= rc.Width()) {
++        // both parts are visible
++        const Rect16 head(rc.Left(), rc.Top(), head_w, rc.Height());
++        render_text_align(head, reader, font, clr_bg, clr_fg, padding_ui8_t(padding.left, padding.top, 0, padding.bottom), flags);
++        rc = Rect16(rc.Left() + head_w, rc.Top(), rc.Width() - head_w, rc.Height());
++        padding.left = 0;
++        clr_fg = clr_tail;
++    } else if (head_chars == 0) {
++        clr_fg = clr_tail;
++    }
++    render_text_align(rc, reader, font, clr_bg, clr_fg, padding, flags);
++}
++
+ void render_icon_align(Rect16 rc, const img::Resource *res, Color clr_back, Align_t align, ropfn raster_flags) {
+ 
+     if (res) {
+diff --git a/src/guiapi/src/i_window_menu_item.cpp b/src/guiapi/src/i_window_menu_item.cpp
+index 0343de7..570799b 100644
+--- a/src/guiapi/src/i_window_menu_item.cpp
++++ b/src/guiapi/src/i_window_menu_item.cpp
+@@ -364,7 +364,11 @@ void IWindowMenuItem::Print(Rect16 rect) {
+ 
+         } else {
+             // Not focused -> render without roll
++#if BUZA_ROT90
++            render_text_with_tail(label_rect, label, 0, label_tail_from(), label_font, mi_color_back, mi_color_text, COLOR_LIGHT_GRAY, label_padding, Align_t::LeftTop());
++#else
+             render_text_align(label_rect, label, label_font, mi_color_back, mi_color_text, label_padding, text_flags(Align_t::LeftTop(), is_multiline::no, check_overflow::no), true);
++#endif
+         }
+     }
+ 
+diff --git a/src/guiapi/src/text_roll.cpp b/src/guiapi/src/text_roll.cpp
+index bec15fb..9e33920 100644
+--- a/src/guiapi/src/text_roll.cpp
++++ b/src/guiapi/src/text_roll.cpp
+@@ -83,8 +83,7 @@ bool txtroll_t::scroll(int steps) {
+     if (phase == phase_t::uninitialized || hidden_char_cnt == 0) {
+         return false;
+     }
+-    const bool to_end = steps < 0 && draw_progress == 0;
+-    draw_progress = to_end ? hidden_char_cnt : std::clamp<int>(draw_progress + steps * chars_per_hand_step, 0, hidden_char_cnt);
++    draw_progress = std::clamp<int>(draw_progress + steps * chars_per_hand_step, 0, hidden_char_cnt);
+     px_cd = 0;
+     phase = phase_t::wait_after_roll;
+     phase_progress = wait_after_hand_ms / base_tick_ms;
+@@ -104,6 +103,14 @@ void txtroll_t::render_text(const Rect16 &rect, const string_view_utf8 &text, Fo
+     display::fill_rect(Rect16(rect.Left(), rect.Top(), px_cd, rect.Height()), clr_back);
+ }
+ 
++#if BUZA_ROT90
++void txtroll_t::render_text(const Rect16 &rect, const string_view_utf8 &text, Font font, Color clr_back, Color clr_text, padding_ui8_t padding, Align_t alignment, uint16_t tail_from, Color clr_tail) const {
++    const Rect16 text_rect = Rect16(rect.Left() + px_cd, rect.Top(), rect.Width() - px_cd, rect.Height());
++    render_text_with_tail(text_rect, text, draw_progress, tail_from, font, clr_back, clr_text, clr_tail, padding, alignment);
++    display::fill_rect(Rect16(rect.Left(), rect.Top(), px_cd, rect.Height()), clr_back);
++}
++#endif
++
+ uint16_t txtroll_t::meas(Rect16 rc, const string_view_utf8 &text, Font font, padding_ui8_t padding) {
+     rc.CutPadding(padding);
+     const auto font_w = resource_font(font)->w;
+diff --git a/src/guiapi/src/window_roll_text.cpp b/src/guiapi/src/window_roll_text.cpp
+index b5a7736..192d155 100644
+--- a/src/guiapi/src/window_roll_text.cpp
++++ b/src/guiapi/src/window_roll_text.cpp
+@@ -9,6 +9,12 @@
+ #include "stm32f4xx_hal.h"
+ 
+ void window_roll_text_t::unconditionalDraw() {
++#if BUZA_ROT90
++    if (tail_from != UINT16_MAX) {
++        roll.render_text(GetRect(), text, get_font(), GetBackColor(), GetTextColor(), padding, GetAlignment(), tail_from, COLOR_LIGHT_GRAY);
++        return;
++    }
++#endif
+     if (flags.color_scheme_background || flags.color_scheme_foreground) {
+         // TODO keep only following 3 lines in function body, remove rest
+         window_text_t::unconditionalDraw();
+-- 
+2.56.1.windows.1
+

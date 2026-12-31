@@ -1,0 +1,612 @@
+From d7a27bc1faad0e8beb78f84afb08e2c5f09d75ae Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 20:57:05 +0100
+Subject: [PATCH 69/72] rot90 GUI v2: file-list thumbnails are read in the
+ background and stay cached [+964 B]
+
+The knob waited for the USB stick: the GUI task itself read one 16x16 picture per pass, measured over SWD on a real
+printer at 23 / 35 / 232 ms (min / median / max) per file. Every opening of the list read everything again.
+
+- The AsyncJob worker (lower priority than the display task) reads the visible pictures that are missing. A scroll,
+  leaving the list or picking a file drops the rest of the batch.
+- The cache keeps 11 decoded pictures (7 kB, in CCM RAM that was free, 132 B in main RAM)
+  and survives closing the list. Key = directory + file name, read again when the file time changes.
+- Pictures over 512 B are no longer thrown away: 54 of 72 reads ended that way, so most rows kept the placeholder.
+- The white dash above the pictures is gone: the QOI header was painted as 14 bytes of pixels.
+
+Flash 95.61 %, RAM 70.95 %, CCM RAM 98.94 % (MINI, release, -200). Built, not yet run on a printer.
+Pepik Cajzl still walks to the shelf for every picture. We hired somebody for that.
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_file_thumbs.cpp   | 247 ++++++++++++++++++++++++++-------
+ src/gui/buza_file_thumbs.hpp   |  57 +++++---
+ src/gui/lazyfilelist.hpp       |   6 +
+ src/gui/screen_filebrowser.cpp |   8 +-
+ src/gui/window_file_list.cpp   |  74 +++++-----
+ src/gui/window_file_list.hpp   |   8 +-
+ 6 files changed, 283 insertions(+), 117 deletions(-)
+
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index c2db3fb..63953ff 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -2,32 +2,73 @@
+ /// BUZA_ROT90 landscape GUI v2: file-list 16x16 thumbnail cache, see buza_file_thumbs.hpp.
+ #include "buza_file_thumbs.hpp"
+ #include "buza_printing_widgets.hpp"
++#include "qoi_decoder.hpp"
+ #include "st7789v.hpp"
+ #include "string_view_utf8.hpp"
+ 
+ #include <algorithm>
+ #include <array>
++#include <atomic>
++#include <cstdio>
+ #include <cstring>
++
++#include <buddy/filename_defs.hpp>
++#include <common/async_job/async_job.hpp>
++#include <common/timing.h>
++#include <gcode/gcode_reader_any.hpp>
+ #include <utils/abstract_byte_reader.hpp>
+ 
+ namespace buza_file_thumbs {
+ 
+ namespace {
+-    enum class State : uint8_t { empty, loading, loaded, none };
++    /// The worker only touches entries in the loading state and leaves them by storing fresh / none as its last step.
++    /// Everything else belongs to the GUI task.
++    enum class State : uint8_t { empty, loading, fresh, loaded, none };
++
++    constexpr int16_t side = 16;
++    constexpr size_t pixel_count = side * side;
+ 
+     struct Entry {
+-        uint32_t key;
+-        uint16_t len;
+-        State state;
+-        uint8_t stamp; ///< LRU, larger = touched later
+-        std::array<uint8_t, max_qoi_bytes> data;
++        uint32_t key; ///< directory + file name
++        uint32_t time; ///< folded file time
++        std::atomic<State> state;
++        uint16_t stamp; ///< LRU, larger = touched later
++    };
++    std::array<Entry, cache_size> cache {};
++
++    struct Pixels {
++        std::array<uint16_t, pixel_count> rgb565;
++        std::array<uint8_t, pixel_count / 2> alpha4; ///< 4 bits per pixel, even pixel in the low nibble
+     };
++    /// Pixels of the entry with the same index. CCM RAM is not zeroed at boot: valid only in the fresh / loaded state.
++    __attribute__((section(".ccmram"))) std::array<Pixels, cache_size> cache_pixels;
++
++    uint16_t clock = 0;
++    uint32_t dir_key = 0;
++
++    constexpr int32_t pause_ms = 2000;
++    uint32_t pause_start = 0;
++    bool paused = false;
+ 
+-    /// 8 = the menu item buffer: up to 7 visible rows plus one spare, so a visible file is never evicted (4.2 kB RAM)
+-    std::array<Entry, 8> cache {};
+-    uint8_t clock = 0;
++    /// What the worker reads. The GUI task changes it only while the job is not active.
++    struct Batch {
++        struct Item {
++            uint8_t entry;
++            std::array<char, filename_defs::short_filename_buffer_size> name;
++        };
++        std::array<char, filename_defs::path_buffer_size> dir;
++        std::array<Item, cache_size> items;
++        uint8_t count = 0;
++        std::atomic<bool> abort = false;
++    } batch;
++    AsyncJob job;
+ 
+-    Entry *find(uint32_t key) {
++    constexpr uint32_t fold(uint64_t time) {
++        return static_cast<uint32_t>(time ^ (time >> 32));
++    }
++
++    Entry *find(uint32_t name_key) {
++        const uint32_t key = name_key ^ dir_key;
+         for (auto &e : cache) {
+             if (e.state != State::empty && e.key == key) {
+                 return &e;
+@@ -41,24 +82,77 @@ namespace {
+             for (auto &x : cache) {
+                 x.stamp /= 2;
+             }
+-            clock = 128;
++            clock = 0x8000;
+         }
+         e.stamp = clock;
+     }
+ 
+-    class MemReader final : public AbstractByteReader {
+-        const uint8_t *p;
+-        size_t left;
++    /// Decodes the QOI (from its header on) into \p out. \returns false = not a complete 16x16 QOI
++    bool decode(Pixels &out, AbstractByteReader &reader) {
++        // The decoder must not get the header: it would paint those 14 bytes as a cyan dash and shift the whole picture.
++        // Pepik Cajzl also reads the envelope aloud before the letter.
++        std::array<std::byte, qoi::Decoder::HEADER_SIZE> header;
++        if (reader.read(header).size() != header.size()
++            || qoi::Decoder::get_image_width(header) != side || qoi::Decoder::get_image_height(header) != side) {
++            return false;
++        }
++
++        qoi::Decoder decoder;
++        size_t n = 0;
++        while (true) {
++            std::byte chunk[64];
++            const auto got = reader.read(chunk);
++            if (got.empty()) {
++                return false; // cut or damaged picture
++            }
++            for (const std::byte byte : got) {
++                decoder.push(byte);
++                while (decoder.has_pixel()) {
++                    const qoi::Pixel p = decoder.pull_pixel();
++                    out.rgb565[n] = (p.r >> 3) << 11 | (p.g >> 2) << 5 | p.b >> 3;
++                    uint8_t &a = out.alpha4[n / 2];
++                    a = n % 2 ? (a | (p.a & 0xf0)) : (p.a >> 4);
++                    if (++n == pixel_count) {
++                        return true; // only the end marker follows
++                    }
++                }
++            }
++        }
++    }
++
++    /// AsyncJob worker task
++    void read_batch(AsyncJobExecutionControl &) {
++        for (uint8_t i = 0; i < batch.count && !batch.abort; ++i) {
++            const auto &item = batch.items[i];
++            std::array<char, filename_defs::path_buffer_size> path;
++            snprintf(path.data(), path.size(), "%s/%s", batch.dir.data(), item.name.data());
++            AnyGcodeFormatReader gcode { path.data() };
++            AbstractByteReader *reader = gcode.is_open() ? gcode->stream_thumbnail_start(side, side, IGcodeReader::ImgType::QOI) : nullptr;
++            cache[item.entry].state = (reader && decode(cache_pixels[item.entry], *reader)) ? State::fresh : State::none;
++        }
++    }
++
++    /// Feeds the cached pixels to the QOI drawing code as QOI_OP_RGBA operations, so it needs no drawing code of its own.
++    class PixelReader final : public AbstractByteReader {
++        const Pixels &pixels;
++        size_t pos = 0;
+ 
+     public:
+-        MemReader(const uint8_t *p, size_t n)
+-            : p(p)
+-            , left(n) {}
++        explicit PixelReader(const Pixels &pixels)
++            : pixels(pixels) {}
+         WritableBytes read(WritableBytes buffer) final {
+-            const size_t n = std::min(buffer.size(), left);
+-            memcpy(buffer.data(), p, n);
+-            p += n;
+-            left -= n;
++            constexpr size_t op_size = 5;
++            size_t n = 0;
++            for (; pos < pixel_count && n + op_size <= buffer.size(); ++pos) {
++                const uint16_t c = pixels.rgb565[pos];
++                const uint8_t r = c >> 11, g = (c >> 5) & 0x3f, b = c & 0x1f;
++                const uint8_t a = (pixels.alpha4[pos / 2] >> (pos % 2 ? 4 : 0)) & 0x0f;
++                buffer[n++] = std::byte { 0xff };
++                buffer[n++] = static_cast<std::byte>(r << 3 | r >> 2);
++                buffer[n++] = static_cast<std::byte>(g << 2 | g >> 4);
++                buffer[n++] = static_cast<std::byte>(b << 3 | b >> 2);
++                buffer[n++] = static_cast<std::byte>(a * 17);
++            }
+             return buffer.first(n);
+         }
+     };
+@@ -74,58 +168,107 @@ uint32_t key_of(const string_view_utf8 &display_name) {
+ }
+ 
+ uint32_t key_of(const char *display_name) {
+-    uint32_t h = buza_fnv1a_init;
+-    for (const char *p = display_name; p && *p; ++p) {
+-        h = buza_fnv1a_step(h, static_cast<uint8_t>(*p));
++    return key_of(string_view_utf8::MakeRAM(display_name));
++}
++
++void set_dir(const char *canonical_path) {
++    // one more step: "/usb/A" + file "B" and "/usb/B" + file "A" must not meet in one key
++    dir_key = buza_fnv1a_step(key_of(canonical_path), '/');
++    abort_batch();
++    for (auto &e : cache) {
++        if (e.state == State::none) {
++            e.state = State::empty; // may have been a USB hiccup, try again with every opened list
++        }
+     }
+-    return h;
+ }
+ 
+-bool touch(uint32_t key) {
+-    Entry *e = find(key);
+-    if (!e || e->state == State::loading) {
+-        return false;
++Status check(uint32_t name_key, uint64_t file_time) {
++    Entry *e = find(name_key);
++    if (!e || e->time != fold(file_time)) {
++        return Status::missing;
+     }
+     stamp(*e);
++    switch (e->state.load()) {
++    case State::loading:
++        return job.is_active() ? Status::loading : Status::missing; // the batch was aborted before it got here
++    case State::fresh:
++        e->state = State::loaded;
++        return Status::fresh;
++    default:
++        return Status::known;
++    }
++}
++
++bool ready_for_batch() {
++    paused = paused && ticks_diff(ticks_ms(), pause_start) < pause_ms;
++    if (paused) {
++        return false;
++    }
++    if (job.is_active()) {
++        abort_batch();
++        return false;
++    }
++    for (auto &e : cache) {
++        if (e.state == State::loading) {
++            e.state = State::empty; // dropped by an aborted batch
++        }
++    }
++    batch.count = 0;
++    batch.abort = false;
+     return true;
+ }
+ 
+-uint8_t *begin_store(uint32_t key) {
+-    Entry *e = find(key);
++void add(uint32_t name_key, uint64_t file_time, const char *canonical_name) {
++    if (batch.count == batch.items.size()) {
++        return;
++    }
++    Entry *e = find(name_key); // the file has changed: reuse its entry
+     if (!e) {
+-        e = &*std::min_element(cache.begin(), cache.end(), [](const Entry &a, const Entry &b) {
+-            return (a.state == State::empty ? -1 : a.stamp) < (b.state == State::empty ? -1 : b.stamp);
+-        });
++        const auto age = [](const Entry &x) {
++            const State s = x.state;
++            return s == State::empty ? -1 : s == State::loading ? INT32_MAX : int32_t(x.stamp);
++        };
++        e = &*std::min_element(cache.begin(), cache.end(), [&](const Entry &a, const Entry &b) { return age(a) < age(b); });
++    }
++    if (e->state == State::loading) {
++        return; // the whole cache is in this batch already
+     }
+-    e->key = key;
++    e->key = name_key ^ dir_key;
++    e->time = fold(file_time);
+     e->state = State::loading;
+-    e->len = 0;
+     stamp(*e);
+-    return e->data.data();
++
++    auto &item = batch.items[batch.count++];
++    item.entry = e - cache.data();
++    strlcpy(item.name.data(), canonical_name, item.name.size());
+ }
+ 
+-void commit(uint32_t key, size_t len) {
+-    if (Entry *e = find(key)) {
+-        e->len = std::min(len, max_qoi_bytes);
+-        e->state = len ? State::loaded : State::none;
++void start_batch(const char *canonical_path) {
++    if (batch.count) {
++        strlcpy(batch.dir.data(), canonical_path, batch.dir.size());
++        job.issue(&read_batch);
+     }
+ }
+ 
+-bool draw(uint32_t key, Rect16 icon_rect, Color back) {
+-    const Entry *e = find(key);
+-    if (!e || e->state != State::loaded) {
++void abort_batch() {
++    batch.abort = true;
++}
++
++void pause() {
++    abort_batch();
++    pause_start = ticks_ms();
++    paused = true;
++}
++
++bool draw(uint32_t name_key, Rect16 icon_rect, Color back) {
++    const Entry *e = find(name_key);
++    if (!e || (e->state != State::loaded && e->state != State::fresh)) {
+         return false;
+     }
+-    MemReader reader(e->data.data(), e->len);
+-    const Rect16 rc(icon_rect.Left() + (icon_rect.Width() - 16) / 2, icon_rect.Top() + (icon_rect.Height() - 16) / 2, 16, 16);
++    PixelReader reader(cache_pixels[e - cache.data()]);
++    const Rect16 rc(icon_rect.Left() + (icon_rect.Width() - side) / 2, icon_rect.Top() + (icon_rect.Height() - side) / 2, side, side);
+     st7789v_draw_qoi_ex(rc, reader, back, ropfn {});
+     return true;
+ }
+ 
+-void clear() {
+-    for (auto &e : cache) {
+-        e.state = State::empty;
+-    }
+-}
+-
+ } // namespace buza_file_thumbs
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index 35630c7..7f47cd2 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -1,11 +1,15 @@
+ /// @file
+ /// BUZA_ROT90 landscape GUI v2: 16x16 G-code previews in the file list (owners' T10).
+ ///
+-/// Rows are drawn at once with a 16x16 placeholder mini (sphere / box / B, the same pick as the big placeholder),
+-/// then window_file_list_t::buza_thumb_step() reads the real 16x16 QOI of ONE visible file per GUI loop pass into this
+-/// cache and invalidates only that row's icon. A scroll simply changes which files are visible: nothing is queued, so
+-/// nothing has to be aborted. The cache keeps the compressed QOI bytes (not pixels), so the icon blends correctly on
+-/// the black row and on the orange focus bar. Pepik Cajzl loads all files first and then wonders why the tram left.
++/// Rule number one: the knob never waits for the USB stick. Rows are drawn at once with a 16x16 placeholder mini
++/// (sphere / box / B, the same pick as the big placeholder); window_file_list_t::buza_thumb_step() only says which
++/// visible pictures are missing and the AsyncJob worker (lower priority than the display task) reads them. A scroll
++/// drops the rest of the batch and the next one starts with what is visible now.
++///
++/// The cache keeps decoded pixels with alpha: the size is the same for every 16x16 picture (compressed QOIs range from
++/// ~150 to 1302 B) and the icon blends on the black row and on the orange focus bar. It survives closing the browser;
++/// an entry is found by directory + file name and is read again when the file time changes.
++/// Pepik Cajzl loads all files first, in person, and then wonders why the tram left.
+ #pragma once
+ 
+ #include <cstddef>
+@@ -16,25 +20,40 @@ class string_view_utf8;
+ 
+ namespace buza_file_thumbs {
+ 
+-/// Bigger 16x16 QOIs are treated as "no thumbnail" (placeholder stays). Typical PrusaSlicer 16x16 QOI: 150-500 B.
+-inline constexpr size_t max_qoi_bytes = 512;
+-
+-/// Cache key of a file = FNV-1a of its display (long) name; key % 3 = placeholder pick.
++/// FNV-1a of the display (long) name; key % 3 = placeholder pick.
+ uint32_t key_of(const string_view_utf8 &display_name);
+ uint32_t key_of(const char *display_name);
+ 
+-/// Known (loaded or known to have none)? Refreshes the entry so a visible file is never evicted.
+-bool touch(uint32_t key);
++/// The 7 visible rows and a few neighbours: scrolling back and reopening the list need no USB stick at all.
++/// 640 B of CCM RAM each, this many fit there.
++inline constexpr size_t cache_size = 11;
+ 
+-/// Buffer to fill for \p key (evicts the least recently touched entry); call commit() after filling it.
+-uint8_t *begin_store(uint32_t key);
+-/// \p len = bytes filled, 0 = the file has no usable 16x16 QOI.
+-void commit(uint32_t key, size_t len);
++/// The list shows \p canonical_path from now on. Known pictures stay cached.
++void set_dir(const char *canonical_path);
+ 
+-/// Draws the cached thumbnail centred in \p icon_rect; false = not loaded / none (caller draws the placeholder).
+-bool draw(uint32_t key, Rect16 icon_rect, Color back);
++enum class Status : uint8_t {
++    known, ///< loaded, or known to have no 16x16 QOI
++    fresh, ///< loaded since the last call: redraw the icon
++    loading, ///< the worker has it in its batch
++    missing, ///< not read yet, or the file has changed
++};
++
++/// Call for every visible file on each GUI pass: it also keeps the entry from being evicted.
++Status check(uint32_t name_key, uint64_t file_time);
+ 
+-/// Empty the cache (another directory, USB removed).
+-void clear();
++/// True = a new batch can be filled with add() and started. False = the worker still runs (it is told to drop the rest
++/// of its batch, because something visible is not in it) or reading is paused.
++bool ready_for_batch();
++void add(uint32_t name_key, uint64_t file_time, const char *canonical_name);
++void start_batch(const char *canonical_path);
++
++/// Drops the files the worker has not opened yet. Call before anything that makes the knob wait for the same USB stick.
++void abort_batch();
++
++/// abort_batch() and no new batch for a while: a file was picked and its G-code scan needs the same worker.
++void pause();
++
++/// Draws the cached thumbnail centred in \p icon_rect; false = not loaded / none (caller draws the placeholder).
++bool draw(uint32_t name_key, Rect16 icon_rect, Color back);
+ 
+ } // namespace buza_file_thumbs
+diff --git a/src/gui/lazyfilelist.hpp b/src/gui/lazyfilelist.hpp
+index a393b00..08b159d 100644
+--- a/src/gui/lazyfilelist.hpp
++++ b/src/gui/lazyfilelist.hpp
+@@ -26,6 +26,12 @@ public:
+         return std::make_pair(rec.name.canonical(), rec.type);
+     }
+ 
++#if BUZA_ROT90
++    /// @param windowIndex index within the window (i.e. [0 - window_size-1])
++    /// @return creation/modification time stamp of the entry
++    uint64_t time_at(size_t windowIndex) const { return files_data[indices_data[windowIndex]].time; }
++#endif
++
+     /// @return total number of files/entries in a directory
+     int TotalFilesCount() const { return totalFiles; }
+ 
+diff --git a/src/gui/screen_filebrowser.cpp b/src/gui/screen_filebrowser.cpp
+index 44dbae6..278b15c 100644
+--- a/src/gui/screen_filebrowser.cpp
++++ b/src/gui/screen_filebrowser.cpp
+@@ -14,6 +14,9 @@
+ #include <guiconfig/GuiDefaults.hpp>
+ #include <buddy/filename_defs.hpp>
+ #include <option/has_internal_storage_flash.h>
++#if BUZA_ROT90
++    #include "buza_file_thumbs.hpp"
++#endif
+ #if HAS_INTERNAL_STORAGE_FLASH()
+     #include "screen/screen_menu_storage_selection.hpp"
+ #endif
+@@ -55,7 +58,7 @@ void screen_filebrowser_data_t::windowEvent([[maybe_unused]] window_t *sender, G
+     case GUI_event_t::LOOP: // If media is removed during preprint, the even won't come
+         checkMissingMedia(GuiMediaEventsHandler::Get());
+ #if BUZA_ROT90
+-        browser().buza_thumb_step(); // v2: one 16x16 preview per pass, after the rows are on screen
++        browser().buza_thumb_step(); // v2: 16x16 previews, read in the background
+ #endif
+         break;
+     case GUI_event_t::CHILD_CLICK: {
+@@ -98,6 +101,9 @@ void screen_filebrowser_data_t::printTheFile() {
+         log_error(GUI, "Failed to prepare file path for print");
+         return;
+     }
++#if BUZA_ROT90
++    buza_file_thumbs::pause(); // the same worker scans the picked G-code, let it start right away
++#endif
+     marlin_client::print_start(path.data());
+ }
+ 
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 9b5d377..6370f7b 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -19,10 +19,6 @@
+ #include <config_store/store_instance.hpp>
+ #if BUZA_ROT90
+     #include "buza_file_thumbs.hpp"
+-    #include <gcode/gcode_reader_any.hpp>
+-    #include <qoi_decoder.hpp>
+-    #include <buddy/filename_defs.hpp>
+-    #include <cstdio>
+ #endif
+ #if _DEBUG
+     #include "bsod.h"
+@@ -55,6 +51,10 @@ void window_file_list_t::set_scroll_offset(int set) {
+         return;
+     }
+ 
++#if BUZA_ROT90
++    buza_file_thumbs::abort_batch(); // ldv reads the directory now, the worker must not hold the USB stick for a whole batch
++#endif
++
+     // -1/+1 because ldv counts ".." as index -1
+     // The ldv window is sized to match the screen, so it can reach any scroll_offset
+     // within the menu's max_scroll_offset. Adopt the offset it actually set to stay
+@@ -72,7 +72,7 @@ bool window_file_list_t::IsPathRoot(const char *path) const {
+ 
+ void window_file_list_t::Load(WF_Sort_t sort, const char *canonical_at_cursor, const char *top_canonical) {
+ #if BUZA_ROT90
+-    buza_file_thumbs::clear(); // keys are file names: another directory may have the same ones
++    buza_file_thumbs::set_dir(canonical_path);
+ #endif
+     ldv.ChangeDirectory(
+         canonical_path,
+@@ -190,53 +190,43 @@ static_assert(sizeof(BuzaFileItem) == sizeof(WindowMenuItem));
+ constexpr const img::Resource *buza_minis[] = { &img::buza_nothumb_16x16, &img::buza_nothumb_box_16x16, &img::buza_nothumb_b_16x16 };
+ } // namespace
+ 
+-bool window_file_list_t::buza_thumb_step() {
++static_assert(buza_file_thumbs::cache_size >= window_file_list_t::item_buffer_size); // a visible picture is never evicted
++
++window_file_list_t::~window_file_list_t() {
++    buza_file_thumbs::abort_batch();
++}
++
++void window_file_list_t::buza_thumb_step() {
++    using buza_file_thumbs::Status;
+     if (IsInvalid()) {
+-        return false; // rows first (with placeholders), files afterwards
++        return; // rows first (with placeholders), pictures afterwards
+     }
+-    for (int i = 0, e = ldv.VisibleFilesCount(); i < e; ++i) {
++
++    // Look at every visible row before anything is added: check() also keeps them from being evicted
++    uint32_t missing = 0; // bit = visible row
++    const int count = ldv.VisibleFilesCount();
++    for (int i = 0; i < count; ++i) {
+         const auto [name, type] = ldv.display_name_at(i);
+         if (!name || type != LDV::EntryType::FILE) {
+             continue;
+         }
+-        const uint32_t key = buza_file_thumbs::key_of(name);
+-        if (buza_file_thumbs::touch(key)) {
+-            continue; // loaded, or known to have none
+-        }
+-
+-        std::array<char, filename_defs::path_buffer_size> path;
+-        snprintf(path.data(), path.size(), "%s/%s", canonical_path, ldv.canonical_name_at(i).first);
+-        uint8_t *buf = buza_file_thumbs::begin_store(key);
+-        size_t len = 0;
+-        {
+-            AnyGcodeFormatReader gcode { path.data() };
+-            AbstractByteReader *reader = gcode.is_open() ? gcode->stream_thumbnail_start(16, 16, IGcodeReader::ImgType::QOI) : nullptr;
+-            while (reader && len <= buza_file_thumbs::max_qoi_bytes) {
+-                std::byte chunk[64];
+-                const auto got = reader->read(chunk);
+-                if (got.empty()) {
+-                    break;
+-                }
+-                if (len + got.size() > buza_file_thumbs::max_qoi_bytes) {
+-                    len = buza_file_thumbs::max_qoi_bytes + 1; // too big for the cache: keep the placeholder
+-                    break;
+-                }
+-                memcpy(buf + len, got.data(), got.size());
+-                len += got.size();
+-            }
++        const Status status = buza_file_thumbs::check(buza_file_thumbs::key_of(name), ldv.time_at(i));
++        if (status == Status::missing) {
++            missing |= 1u << i;
++        } else if (IWindowMenuItem *item = status == Status::fresh ? item_at(scroll_offset() + i) : nullptr) {
++            item->InValidateIcon();
+         }
+-        // trust only a QOI that says 16x16 (and fits)
+-        std::span<const std::byte, qoi::Decoder::HEADER_SIZE> hdr { reinterpret_cast<const std::byte *>(buf), qoi::Decoder::HEADER_SIZE };
+-        const bool ok = len > qoi::Decoder::HEADER_SIZE && len <= buza_file_thumbs::max_qoi_bytes
+-            && qoi::Decoder::get_image_width(hdr) == 16 && qoi::Decoder::get_image_height(hdr) == 16;
+-        buza_file_thumbs::commit(key, ok ? len : 0);
++    }
++    if (!missing || !buza_file_thumbs::ready_for_batch()) {
++        return;
++    }
+ 
+-        if (IWindowMenuItem *item = ok ? item_at(scroll_offset() + i) : nullptr) {
+-            item->InValidateIcon();
++    for (int i = 0; i < count; ++i) {
++        if (missing & (1u << i)) {
++            buza_file_thumbs::add(buza_file_thumbs::key_of(ldv.display_name_at(i).first), ldv.time_at(i), ldv.canonical_name_at(i).first);
+         }
+-        return true;
+     }
+-    return false;
++    buza_file_thumbs::start_batch(canonical_path);
+ }
+ #endif
+ 
+diff --git a/src/gui/window_file_list.hpp b/src/gui/window_file_list.hpp
+index ffae661..6bd5368 100644
+--- a/src/gui/window_file_list.hpp
++++ b/src/gui/window_file_list.hpp
+@@ -77,9 +77,11 @@ public:
+     const char *get_root() const { return root; }
+ 
+ #if BUZA_ROT90
+-    /// GUI v2 file previews: load the 16x16 QOI of ONE visible file that is not cached yet and redraw its icon.
+-    /// Call once per GUI loop pass. @return true if a file was read (more may follow)
+-    bool buza_thumb_step();
++    ~window_file_list_t();
++
++    /// GUI v2 file previews: redraws the icons whose 16x16 picture has arrived and has the missing ones read in the
++    /// background. Never reads a file itself. Call once per GUI loop pass.
++    void buza_thumb_step();
+ #endif
+ 
+ protected:
+-- 
+2.56.1.windows.1
+

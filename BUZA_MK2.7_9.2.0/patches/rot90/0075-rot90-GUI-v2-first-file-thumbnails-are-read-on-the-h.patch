@@ -1,0 +1,458 @@
+From 58a802dc0d775ea84a63a3fef3290b43bcf93025 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:24:30 +0100
+Subject: [PATCH] rot90 GUI v2: first file thumbnails are read on the home
+ screen already
+
+A second after the home screen opens or a stick is inserted the worker lists the USB root and fills
+the thumbnail cache, never during a print. The Print tile says "USB" meanwhile.
+Placeholders keep their colours on the focused row, like the real thumbnails.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_file_thumbs.cpp | 107 +++++++++++++++++++++++++++++++++--
+ src/gui/buza_file_thumbs.hpp |  37 ++++++------
+ src/gui/screen_home.cpp      |  28 ++++++++-
+ src/gui/window_file_list.cpp |  36 +++---------
+ src/gui/window_file_list.hpp |   4 ++
+ 5 files changed, 159 insertions(+), 53 deletions(-)
+
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index 63953ff..4eec314 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -2,9 +2,11 @@
+ /// BUZA_ROT90 landscape GUI v2: file-list 16x16 thumbnail cache, see buza_file_thumbs.hpp.
+ #include "buza_file_thumbs.hpp"
+ #include "buza_printing_widgets.hpp"
++#include "lazyfilelist.hpp"
+ #include "qoi_decoder.hpp"
+ #include "st7789v.hpp"
+ #include "string_view_utf8.hpp"
++#include "window_file_list.hpp"
+ 
+ #include <algorithm>
+ #include <array>
+@@ -13,6 +15,8 @@
+ #include <cstring>
+ 
+ #include <buddy/filename_defs.hpp>
++#include <buddy/storage.hpp>
++#include <usb_host.h>
+ #include <common/async_job/async_job.hpp>
+ #include <common/timing.h>
+ #include <gcode/gcode_reader_any.hpp>
+@@ -25,6 +29,14 @@ namespace {
+     /// Everything else belongs to the GUI task.
+     enum class State : uint8_t { empty, loading, fresh, loaded, none };
+ 
++    /// What the GUI task has to do about a file
++    enum class Status : uint8_t {
++        known, ///< nothing: loaded, or known to have no 16x16 QOI
++        fresh, ///< loaded since the last call
++        loading, ///< the worker has it in its batch
++        missing, ///< not read yet, or the file has changed
++    };
++
+     constexpr int16_t side = 16;
+     constexpr size_t pixel_count = side * side;
+ 
+@@ -63,6 +75,16 @@ namespace {
+     } batch;
+     AsyncJob job;
+ 
++    enum class Prefetch : uint8_t { waiting, listing, reading, done };
++    Prefetch prefetch = Prefetch::done;
++    uint32_t prefetch_since = 0;
++    constexpr int32_t prefetch_delay_ms = 1000;
++
++    /// The rows the file list opens with: "Return" and six files. The worker owns it while prefetch is listing.
++    constexpr int prefetch_rows = GuiDefaults::RectScreenNoHeader.Height() / IWindowMenu::default_item_height;
++    static_assert(prefetch_rows <= int(cache_size));
++    __attribute__((section(".ccmram"))) LazyDirView<prefetch_rows> root_view;
++
+     constexpr uint32_t fold(uint64_t time) {
+         return static_cast<uint32_t>(time ^ (time >> 32));
+     }
+@@ -128,7 +150,11 @@ namespace {
+             snprintf(path.data(), path.size(), "%s/%s", batch.dir.data(), item.name.data());
+             AnyGcodeFormatReader gcode { path.data() };
+             AbstractByteReader *reader = gcode.is_open() ? gcode->stream_thumbnail_start(side, side, IGcodeReader::ImgType::QOI) : nullptr;
+-            cache[item.entry].state = (reader && decode(cache_pixels[item.entry], *reader)) ? State::fresh : State::none;
++            const bool ok = reader && decode(cache_pixels[item.entry], *reader);
++            if (!ok && !usb_host::is_media_inserted()) {
++                return; // the stick is gone, not the picture: what stays in the loading state is read again next time
++            }
++            cache[item.entry].state = ok ? State::fresh : State::none;
+         }
+     }
+ 
+@@ -171,10 +197,15 @@ uint32_t key_of(const char *display_name) {
+     return key_of(string_view_utf8::MakeRAM(display_name));
+ }
+ 
+-void set_dir(const char *canonical_path) {
++/// Known pictures of the directory are found from now on
++static void select_dir(const char *canonical_path) {
+     // one more step: "/usb/A" + file "B" and "/usb/B" + file "A" must not meet in one key
+     dir_key = buza_fnv1a_step(key_of(canonical_path), '/');
+     abort_batch();
++}
++
++void set_dir(const char *canonical_path) {
++    select_dir(canonical_path);
+     for (auto &e : cache) {
+         if (e.state == State::none) {
+             e.state = State::empty; // may have been a USB hiccup, try again with every opened list
+@@ -182,7 +213,8 @@ void set_dir(const char *canonical_path) {
+     }
+ }
+ 
+-Status check(uint32_t name_key, uint64_t file_time) {
++/// Also keeps the entry from being evicted
++static Status check(uint32_t name_key, uint64_t file_time) {
+     Entry *e = find(name_key);
+     if (!e || e->time != fold(file_time)) {
+         return Status::missing;
+@@ -199,7 +231,9 @@ Status check(uint32_t name_key, uint64_t file_time) {
+     }
+ }
+ 
+-bool ready_for_batch() {
++/// True = a new batch can be filled with add() and started. False = the worker still runs (it is told to drop the rest
++/// of its batch, because something visible is not in it) or reading is paused.
++static bool ready_for_batch() {
+     paused = paused && ticks_diff(ticks_ms(), pause_start) < pause_ms;
+     if (paused) {
+         return false;
+@@ -218,7 +252,7 @@ bool ready_for_batch() {
+     return true;
+ }
+ 
+-void add(uint32_t name_key, uint64_t file_time, const char *canonical_name) {
++static void add(uint32_t name_key, uint64_t file_time, const char *canonical_name) {
+     if (batch.count == batch.items.size()) {
+         return;
+     }
+@@ -243,13 +277,74 @@ void add(uint32_t name_key, uint64_t file_time, const char *canonical_name) {
+     strlcpy(item.name.data(), canonical_name, item.name.size());
+ }
+ 
+-void start_batch(const char *canonical_path) {
++static void start_batch(const char *canonical_path) {
+     if (batch.count) {
+         strlcpy(batch.dir.data(), canonical_path, batch.dir.size());
+         job.issue(&read_batch);
+     }
+ }
+ 
++Rows update(const LazyDirViewBase &rows, const char *canonical_path) {
++    // Look at every row before anything is added: check() also keeps them from being evicted
++    Rows result;
++    uint32_t missing = 0; // bit = row
++    const int count = rows.VisibleFilesCount();
++    for (int i = 0; i < count; ++i) {
++        const auto [name, type] = rows.display_name_at(i);
++        if (!name || type != FileSort::EntryType::FILE) {
++            continue;
++        }
++        const Status status = check(key_of(name), rows.time_at(i));
++        missing |= uint32_t(status == Status::missing) << i;
++        result.fresh |= uint32_t(status == Status::fresh) << i;
++        result.reading |= status == Status::missing || status == Status::loading;
++    }
++
++    if (missing && ready_for_batch()) {
++        for (int i = 0; i < count; ++i) {
++            if (missing >> i & 1) {
++                add(key_of(rows.display_name_at(i).first), rows.time_at(i), rows.canonical_name_at(i).first);
++            }
++        }
++        start_batch(canonical_path);
++    }
++    return result;
++}
++
++void prefetch_start() {
++    prefetch = Prefetch::waiting;
++    prefetch_since = ticks_ms();
++}
++
++bool prefetch_step() {
++    const char *const root = storage::root(storage::Type::usb);
++    switch (prefetch) {
++    case Prefetch::waiting:
++        if (ticks_diff(ticks_ms(), prefetch_since) >= prefetch_delay_ms && !job.is_active()) {
++            prefetch = Prefetch::listing;
++            job.issue([root, policy = sort_policy(GuiFileSort::Get())](AsyncJobExecutionControl &) {
++                root_view.ChangeDirectory(root, policy);
++            });
++        }
++        return false;
++    case Prefetch::listing:
++        if (!job.is_active()) {
++            select_dir(root);
++            prefetch = Prefetch::reading;
++        }
++        return false;
++    case Prefetch::reading:
++        if (update(root_view, root).reading) {
++            return true;
++        }
++        prefetch = Prefetch::done;
++        return false;
++    case Prefetch::done:
++        return false;
++    }
++    return false;
++}
++
+ void abort_batch() {
+     batch.abort = true;
+ }
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index 7f47cd2..675f786 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -2,9 +2,9 @@
+ /// BUZA_ROT90 landscape GUI v2: 16x16 G-code previews in the file list (owners' T10).
+ ///
+ /// Rule number one: the knob never waits for the USB stick. Rows are drawn at once with a 16x16 placeholder mini
+-/// (sphere / box / B, the same pick as the big placeholder); window_file_list_t::buza_thumb_step() only says which
+-/// visible pictures are missing and the AsyncJob worker (lower priority than the display task) reads them. A scroll
+-/// drops the rest of the batch and the next one starts with what is visible now.
++/// (sphere / box / B, the same pick as the big placeholder); update() only finds out which visible pictures are missing
++/// and the AsyncJob worker (lower priority than the display task) reads them. A scroll drops the rest of the batch and
++/// the next one starts with what is visible now. The home screen has the first rows of the USB root read in advance.
+ ///
+ /// The cache keeps decoded pixels with alpha: the size is the same for every 16x16 picture (compressed QOIs range from
+ /// ~150 to 1302 B) and the icon blends on the black row and on the orange focus bar. It survives closing the browser;
+@@ -16,6 +16,7 @@
+ #include <cstdint>
+ #include <display_helper.h> // Rect16, Color
+ 
++class LazyDirViewBase;
+ class string_view_utf8;
+ 
+ namespace buza_file_thumbs {
+@@ -24,28 +25,28 @@ namespace buza_file_thumbs {
+ uint32_t key_of(const string_view_utf8 &display_name);
+ uint32_t key_of(const char *display_name);
+ 
+-/// The 7 visible rows and a few neighbours: scrolling back and reopening the list need no USB stick at all.
+-/// 640 B of CCM RAM each, this many fit there.
+-inline constexpr size_t cache_size = 11;
++/// The visible rows and a few neighbours: scrolling back and reopening the list need no USB stick at all.
++/// 640 B of CCM RAM each, this many fit there next to the prefetched directory view.
++inline constexpr size_t cache_size = 9;
+ 
+ /// The list shows \p canonical_path from now on. Known pictures stay cached.
+ void set_dir(const char *canonical_path);
+ 
+-enum class Status : uint8_t {
+-    known, ///< loaded, or known to have no 16x16 QOI
+-    fresh, ///< loaded since the last call: redraw the icon
+-    loading, ///< the worker has it in its batch
+-    missing, ///< not read yet, or the file has changed
++struct Rows {
++    uint32_t fresh = 0; ///< bit = row whose picture has arrived since the last call: redraw its icon
++    bool reading = false; ///< some pictures are still on their way
+ };
+ 
+-/// Call for every visible file on each GUI pass: it also keeps the entry from being evicted.
+-Status check(uint32_t name_key, uint64_t file_time);
++/// Call on each GUI pass with the visible rows: keeps their pictures in the cache and has the missing ones read in the
++/// background. Never reads a file itself.
++Rows update(const LazyDirViewBase &rows, const char *canonical_path);
+ 
+-/// True = a new batch can be filled with add() and started. False = the worker still runs (it is told to drop the rest
+-/// of its batch, because something visible is not in it) or reading is paused.
+-bool ready_for_batch();
+-void add(uint32_t name_key, uint64_t file_time, const char *canonical_name);
+-void start_batch(const char *canonical_path);
++/// Home screen (T22): a second after prefetch_start(), so that a quick click on Print never meets it, the worker lists
++/// the USB root and reads the pictures of its first screenful of files. Nobody waits for it, abort_batch() ends it.
++void prefetch_start();
++
++/// Call on each GUI pass of the home screen while a stick is inserted. \returns true while pictures are being read
++bool prefetch_step();
+ 
+ /// Drops the files the worker has not opened yet. Call before anything that makes the knob wait for the same USB stick.
+ void abort_batch();
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index 4b2ca42..3ba2df0 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -35,6 +35,9 @@
+ 
+ #include <raii/auto_restore.hpp>
+ #include "lazyfilelist.hpp"
++#if BUZA_ROT90
++    #include "buza_file_thumbs.hpp"
++#endif
+ #include "i18n.h"
+ #include "i2c.hpp"
+ #include "netdev.h"
+@@ -107,6 +110,7 @@ static constexpr const WindowMultiIconButton::Pngs icons[] = {
+ 
+ constexpr size_t labelPrintId = 0;
+ [[maybe_unused]] constexpr size_t labelNoUSBId = 6;
++[[maybe_unused]] constexpr size_t labelReadingUSBId = 7;
+ constexpr size_t iconNonMMUId = 2;
+ constexpr size_t iconMMUId = 6;
+ constexpr size_t buttonFilamentIndex = 2;
+@@ -172,7 +176,10 @@ const char *labels[] = {
+     N_("Control"),
+     N_("Settings"),
+     N_("Info"),
+-    N_("No USB") // label variant for first button
++    N_("No USB"), // label variant for first button
++#if BUZA_ROT90
++    N_("USB"), // the same, pictures are being read from the stick
++#endif
+ };
+ 
+ bool screen_home_data_t::usbWasAlreadyInserted = false;
+@@ -319,10 +326,16 @@ screen_home_data_t::screen_home_data_t()
+     } else {
+         usbWasAlreadyInserted = true;
+     }
++#if BUZA_ROT90
++    buza_file_thumbs::prefetch_start();
++#endif
+     ever_been_opened = true;
+ }
+ 
+ screen_home_data_t::~screen_home_data_t() {
++#if BUZA_ROT90
++    buza_file_thumbs::abort_batch();
++#endif
+     GuiMediaEventsHandler::ConsumeOneClickPrinting();
+ }
+ 
+@@ -461,6 +474,9 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+             if (!usbInserted) {
+                 usbInserted = true;
+                 printBtnEna();
++#if BUZA_ROT90
++                buza_file_thumbs::prefetch_start();
++#endif
+                 if (!usbWasAlreadyInserted) {
+                     w_buttons[0].SetFocus(); // print button
+                     usbWasAlreadyInserted = true;
+@@ -470,6 +486,9 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+         case MediaState_t::removed:
+             if (usbInserted) {
+                 usbInserted = false;
++#if BUZA_ROT90
++                buza_file_thumbs::abort_batch();
++#endif
+                 printBtnDis();
+             }
+             break;
+@@ -482,6 +501,13 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+     if (event == GUI_event_t::LOOP) {
+         filamentBtnSetState();
+ 
++#if BUZA_ROT90
++        if (usbInserted) {
++            // the same text again costs nothing, the tile is redrawn only when it changes
++            w_buttons[0].SetText(_(labels[buza_file_thumbs::prefetch_step() ? labelReadingUSBId : labelPrintId]));
++        }
++#endif
++
+ #if HAS_POWER_PANIC()
+         if (TaskDeps::check(TaskDeps::Dependency::autostart_done) && !power_panic::is_power_panic_resuming())
+ #endif
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 6370f7b..58469fc 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -76,7 +76,7 @@ void window_file_list_t::Load(WF_Sort_t sort, const char *canonical_at_cursor, c
+ #endif
+     ldv.ChangeDirectory(
+         canonical_path,
+-        (sort == WF_SORT_BY_NAME) ? LDV::SortPolicy::BY_NAME : LDV::SortPolicy::BY_CRMOD_DATETIME,
++        sort_policy(sort),
+         top_canonical ?: canonical_at_cursor);
+ 
+     // Now, ldv has adjusted its window offset and we need to synchronize scroll_offset with it properly.
+@@ -172,16 +172,16 @@ window_file_list_t::window_file_list_t(window_t *parent, Rect16 rc, const char *
+ 
+ #if BUZA_ROT90
+ namespace {
+-/// File row: the cached real 16x16 thumbnail if it is loaded, else the placeholder mini set as its icon (which the
+-/// focus rop turns white on the orange bar). No members: it must fit the WindowMenuItem slot of the item buffer.
++/// File row: the cached real 16x16 thumbnail if it is loaded, else the placeholder mini set as its icon. Both keep their
++/// colours on the orange bar, so no focus rop. No members: it must fit the WindowMenuItem slot of the item buffer.
+ class BuzaFileItem final : public WindowMenuItem {
+ public:
+     using WindowMenuItem::WindowMenuItem;
+ 
+ protected:
+-    void printIcon(Rect16 icon_rect, ropfn raster_op, Color color_back) const override {
++    void printIcon(Rect16 icon_rect, ropfn, Color color_back) const override {
+         if (!buza_file_thumbs::draw(buza_file_thumbs::key_of(GetLabel()), icon_rect, color_back)) {
+-            WindowMenuItem::printIcon(icon_rect, raster_op, color_back);
++            WindowMenuItem::printIcon(icon_rect, ropfn {}, color_back);
+         }
+     }
+ };
+@@ -197,36 +197,16 @@ window_file_list_t::~window_file_list_t() {
+ }
+ 
+ void window_file_list_t::buza_thumb_step() {
+-    using buza_file_thumbs::Status;
+     if (IsInvalid()) {
+         return; // rows first (with placeholders), pictures afterwards
+     }
+ 
+-    // Look at every visible row before anything is added: check() also keeps them from being evicted
+-    uint32_t missing = 0; // bit = visible row
+-    const int count = ldv.VisibleFilesCount();
+-    for (int i = 0; i < count; ++i) {
+-        const auto [name, type] = ldv.display_name_at(i);
+-        if (!name || type != LDV::EntryType::FILE) {
+-            continue;
+-        }
+-        const Status status = buza_file_thumbs::check(buza_file_thumbs::key_of(name), ldv.time_at(i));
+-        if (status == Status::missing) {
+-            missing |= 1u << i;
+-        } else if (IWindowMenuItem *item = status == Status::fresh ? item_at(scroll_offset() + i) : nullptr) {
++    const uint32_t fresh = buza_file_thumbs::update(ldv, canonical_path).fresh;
++    for (int i = 0; fresh >> i; ++i) {
++        if (IWindowMenuItem *item = (fresh >> i & 1) ? item_at(scroll_offset() + i) : nullptr) {
+             item->InValidateIcon();
+         }
+     }
+-    if (!missing || !buza_file_thumbs::ready_for_batch()) {
+-        return;
+-    }
+-
+-    for (int i = 0; i < count; ++i) {
+-        if (missing & (1u << i)) {
+-            buza_file_thumbs::add(buza_file_thumbs::key_of(ldv.display_name_at(i).first), ldv.time_at(i), ldv.canonical_name_at(i).first);
+-        }
+-    }
+-    buza_file_thumbs::start_batch(canonical_path);
+ }
+ #endif
+ 
+diff --git a/src/gui/window_file_list.hpp b/src/gui/window_file_list.hpp
+index 6bd5368..52eb9e5 100644
+--- a/src/gui/window_file_list.hpp
++++ b/src/gui/window_file_list.hpp
+@@ -26,6 +26,10 @@ typedef enum {
+     WF_SORT_BY_NAME
+ } WF_Sort_t;
+ 
++constexpr FileSort::SortPolicy sort_policy(WF_Sort_t sort) {
++    return sort == WF_SORT_BY_NAME ? FileSort::SortPolicy::BY_NAME : FileSort::SortPolicy::BY_CRMOD_DATETIME;
++}
++
+ class GuiFileSort {
+     WF_Sort_t sort;
+ 
+-- 
+2.56.1.windows.1
+

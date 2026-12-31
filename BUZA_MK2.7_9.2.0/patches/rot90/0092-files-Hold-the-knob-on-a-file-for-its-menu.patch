@@ -1,0 +1,702 @@
+From 03d8cce8d6bc65c14007af6d6ee79bb8378fcbc5 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 09:58:02 +0100
+Subject: [PATCH] files: Hold the knob on a file for its menu
+
+Info, Rename, Move to, Delete, Sort by; new folders, too. A bubble over the list with an arrow to the file, the list behind
+is not redrawn. The ending of a file stays as it is, a file being printed or uploaded is refused.
+Pepik Cajzl has already renamed all his prints to "final_final2".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/print_utils.cpp                |  27 ++-
+ src/common/print_utils.hpp                |   3 +
+ src/gui/CMakeLists.txt                    |   2 +-
+ src/gui/buza_file_menu.cpp                | 183 ++++++++++++++++
+ src/gui/buza_file_menu.hpp                |  38 ++++
+ src/gui/screen_filebrowser.cpp            |   5 +
+ src/gui/window_filebrowser.cpp            | 247 ++++++++++++++++++++++
+ src/gui/window_filebrowser.hpp            |  28 +++
+ src/guiapi/include/i_window_menu_item.hpp |   1 +
+ src/guiapi/src/i_window_menu_item.cpp     |   4 +-
+ 10 files changed, 526 insertions(+), 12 deletions(-)
+ create mode 100644 src/gui/buza_file_menu.cpp
+ create mode 100644 src/gui/buza_file_menu.hpp
+
+diff --git a/src/common/print_utils.cpp b/src/common/print_utils.cpp
+index 485c4a0..e6b1918 100644
+--- a/src/common/print_utils.cpp
++++ b/src/common/print_utils.cpp
+@@ -100,7 +100,8 @@ void print_utils_loop() {
+     }
+ }
+ 
+-DeleteResult remove_file(const char *path) {
++/// Success = nobody prints or receives the file any more
++static DeleteResult release_file(const char *path) {
+     if (marlin_vars().media_SFN_path.equals(path)) {
+         switch (printer_state::get_state()) {
+         case printer_state::DeviceState::Finished:
+@@ -125,16 +126,24 @@ DeleteResult remove_file(const char *path) {
+     if (transfers::is_valid_transfer(mp)) {
+         return DeleteResult::ActiveTransfer;
+     }
++    return DeleteResult::Success;
++}
+ 
+-    int result = remove(path);
+-    if (result == -1) {
+-        if (errno == EBUSY) {
+-            return DeleteResult::Busy;
+-        } else {
+-            return DeleteResult::GeneralError;
+-        }
++static DeleteResult from_posix(int result) {
++    if (result == 0) {
++        return DeleteResult::Success;
+     }
+-    return DeleteResult::Success;
++    return errno == EBUSY ? DeleteResult::Busy : DeleteResult::GeneralError;
++}
++
++DeleteResult remove_file(const char *path) {
++    const DeleteResult released = release_file(path);
++    return released == DeleteResult::Success ? from_posix(remove(path)) : released;
++}
++
++DeleteResult rename_file(const char *path, const char *new_path) {
++    const DeleteResult released = release_file(path);
++    return released == DeleteResult::Success ? from_posix(rename(path, new_path)) : released;
+ }
+ 
+ uint8_t get_num_of_enabled_tools() {
+diff --git a/src/common/print_utils.hpp b/src/common/print_utils.hpp
+index de71fab..91dcd46 100644
+--- a/src/common/print_utils.hpp
++++ b/src/common/print_utils.hpp
+@@ -14,6 +14,9 @@ enum DeleteResult {
+ 
+ DeleteResult remove_file(const char *path);
+ 
++/// Renames or moves a file or a folder. Refuses the same files as remove_file(); errno says more about GeneralError.
++DeleteResult rename_file(const char *path, const char *new_path);
++
+ /// For XL, returns number of enabled dwarves.
+ /// For MMU, returns number of MMU slots
+ /// Otherwise returns 1
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 72dd825..650228b 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_file_thumbs.cpp buza_file_title.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_file_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_file_menu.cpp b/src/gui/buza_file_menu.cpp
+new file mode 100644
+index 0000000..260c2dc
+--- /dev/null
++++ b/src/gui/buza_file_menu.cpp
+@@ -0,0 +1,183 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: bubble menu of the file list, see buza_file_menu.hpp.
++#include "buza_file_menu.hpp"
++
++#include <algorithm>
++
++#include <IDialog.hpp>
++#include <MItem_tools.hpp>
++#include <ScreenHandler.hpp>
++#include <guiconfig/GuiDefaults.hpp>
++#include <img_resources.hpp>
++#include <usb_host.h>
++#include <window_menu_virtual.hpp>
++
++namespace buza_file_menu {
++
++namespace {
++    constexpr Color card_color = Color::from_raw(0x2A2A2A);
++
++    constexpr int16_t arrow_width = 8;
++    constexpr int16_t title_height = 24;
++    constexpr int16_t bottom_height = 6;
++    constexpr int16_t side_width = 4;
++    constexpr int16_t screen_margin = 2;
++
++    constexpr int16_t left = 32; ///< the pictures of the files are left of it
++    constexpr int16_t right = GuiDefaults::ScreenWidth - 8;
++
++    constexpr IWindowMenuItemColorScheme card_scheme {
++        .back { .focused = GuiDefaults::MenuColorFocusedBack, .unfocused = card_color },
++        .behind = card_color,
++    };
++
++    const char *label(Action action) {
++        switch (action) {
++        case Action::info:
++            return N_("Info");
++        case Action::rename:
++            return N_("Rename");
++        case Action::move:
++            return N_("Move to");
++        case Action::remove:
++            return N_("Delete");
++        case Action::move_here:
++            return N_("Move here");
++        case Action::cancel_move:
++            return N_("Cancel move");
++        case Action::new_folder:
++            return N_("New folder");
++        case Action::back:
++            return N_("Back");
++        case Action::sort: // has its own item
++        case Action::none:
++            break;
++        }
++        return "";
++    }
++
++    /// Menu item in the colours of the bubble
++    template <typename Item>
++    class CardItem final : public Item {
++    public:
++        template <typename... Args>
++        explicit CardItem(Args &&...args)
++            : Item(std::forward<Args>(args)...) {
++            this->set_color_scheme(&card_scheme);
++            this->buza_wide_label = true;
++        }
++    };
++
++    class Menu final : public WindowMenuVirtualSized<max_actions, sizeof(CardItem<MI_SORT_FILES>)> {
++    public:
++        Menu(window_t *parent, Rect16 rect, std::span<const Action> actions)
++            : WindowMenuVirtualSized(parent, rect, CloseScreenReturnBehavior::yes)
++            , actions(actions) {
++            SetBackColor(card_color);
++            setup_items();
++        }
++
++        int item_count() const final {
++            return actions.size();
++        }
++
++        Action picked = Action::none;
++
++    protected:
++        void setup_item(ItemVariant &variant, int index) final {
++            const Action action = actions[index];
++            if (action == Action::sort) {
++                variant.emplace<CardItem<MI_SORT_FILES>>().set_behavior(MenuItemSelectMenu::Behavior::quick_cycle);
++            } else {
++                variant.emplace<CardItem<WindowMenuItem>>(_(label(action)), action == Action::back ? &img::folder_up_16x16 : nullptr);
++            }
++        }
++
++        void windowEvent(window_t *sender, GUI_event_t event, void *param) final {
++            const auto index = focused_item_index();
++            if (event == GUI_event_t::CLICK && index && actions[*index] != Action::sort) {
++                picked = actions[*index];
++                Screens::Access()->close_dialog();
++                return;
++            }
++            WindowMenuVirtualSized::windowEvent(sender, event, param);
++        }
++
++    private:
++        std::span<const Action> actions;
++    };
++
++    class Bubble final : public IDialog {
++    public:
++        Bubble(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions)
++            : IDialog(place(row, actions.size()))
++            , title(title)
++            , title_tail_from(title_tail_from)
++            , arrow_tip(row.Top() + row.Height() / 2)
++            , menu(this, menu_rect(GetRect()), actions) {
++            flags.paints_whole_rect = false; // the list stays above and below the arrow
++            CaptureNormalWindow(menu);
++        }
++
++        Action picked() const {
++            return menu.picked;
++        }
++
++    protected:
++        void unconditionalDraw() final {
++            const Rect16 rc = GetRect();
++            const Rect16 items = menu.GetRect();
++            const int16_t card_left = rc.Left() + arrow_width;
++            const int16_t card_width = rc.Width() - arrow_width;
++            const int16_t items_bottom = items.Top() + items.Height();
++
++            // Only what the items don't cover, so nothing is drawn twice
++            render_rounded_rect(Rect16(card_left, rc.Top(), card_width, title_height), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_TOP_RIGHT);
++            render_rect(Rect16(card_left, items.Top(), side_width, items.Height()), card_color);
++            render_rect(Rect16(items.Left() + items.Width(), items.Top(), side_width, items.Height()), card_color);
++            render_rounded_rect(Rect16(card_left, items_bottom, card_width, bottom_height), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_BOT_LEFT | MIC_BOT_RIGHT);
++
++            for (int16_t i = 0; i < arrow_width; ++i) {
++                render_rect(Rect16(rc.Left() + i, arrow_tip - i, 1, 2 * i + 1), card_color);
++            }
++
++            constexpr int16_t text_height = height(Font::small);
++            constexpr int16_t text_left = side_width + GuiDefaults::MenuItemCornerRadius; // as the labels
++            render_text_with_tail(Rect16(card_left + text_left, rc.Top() + (title_height - text_height) / 2, card_width - 2 * text_left, text_height),
++                title, 0, title_tail_from, Font::small, card_color, COLOR_WHITE, COLOR_LIGHT_GRAY, {}, Align_t::LeftTop());
++        }
++
++    private:
++        /// Centred on the row if the screen has room for it
++        static Rect16 place(Rect16 row, size_t action_count) {
++            const int16_t h = title_height + action_count * IWindowMenu::default_item_height + bottom_height;
++            const int16_t top = std::clamp<int16_t>(row.Top() + row.Height() / 2 - h / 2,
++                GuiDefaults::HeaderHeight + screen_margin, GuiDefaults::ScreenHeight - screen_margin - h);
++            return Rect16(left, top, right - left, h);
++        }
++
++        static constexpr Rect16 menu_rect(Rect16 rc) {
++            return Rect16(rc.Left() + arrow_width + side_width, rc.Top() + title_height,
++                rc.Width() - arrow_width - 2 * side_width, rc.Height() - title_height - bottom_height);
++        }
++
++        static_assert(GuiDefaults::HeaderHeight + title_height + max_actions * IWindowMenu::default_item_height + bottom_height + 2 * screen_margin <= GuiDefaults::ScreenHeight);
++
++        string_view_utf8 title;
++        uint16_t title_tail_from;
++        int16_t arrow_tip;
++        Menu menu;
++    };
++} // namespace
++
++Action exec(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions) {
++    Bubble bubble(row, title, title_tail_from, actions);
++    Screens::Access()->gui_loop_until_dialog_closed([] {
++        if (!usb_host::is_media_inserted()) {
++            Screens::Access()->close_dialog();
++        }
++    });
++    return bubble.picked();
++}
++
++} // namespace buza_file_menu
+diff --git a/src/gui/buza_file_menu.hpp b/src/gui/buza_file_menu.hpp
+new file mode 100644
+index 0000000..ef6a90f
+--- /dev/null
++++ b/src/gui/buza_file_menu.hpp
+@@ -0,0 +1,38 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: menu of one row of the file list, a bubble over the list (hold the knob on the row).
++///
++/// The display keeps what was drawn on it and the list is not drawn while a dialog is open, so the rows and pictures
++/// around the bubble simply stay there. No pixels are saved or restored.
++/// Pepik Cajzl sticks his notes on the tram timetable: the rest of it still counts.
++#pragma once
++
++#include <cstdint>
++#include <span>
++
++#include <display_helper.h> // Rect16
++#include <i18n.h>
++
++namespace buza_file_menu {
++
++enum class Action : uint8_t {
++    none, ///< closed without a choice, e.g. the stick is gone
++    info,
++    rename,
++    move, ///< the user picks the folder next
++    remove,
++    move_here,
++    cancel_move,
++    new_folder,
++    sort, ///< switched right in the menu (GuiFileSort), never returned
++    back,
++};
++
++/// At most this many actions fit in the bubble
++inline constexpr uint8_t max_actions = 6;
++
++/// Blocks until the user picks something. Takes the focus of the menu items, the caller gives it back to its own one.
++/// \param row the row the bubble belongs to, the arrow points at it
++/// \param title one line, grey from the character \p title_tail_from on
++Action exec(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions);
++
++} // namespace buza_file_menu
+diff --git a/src/gui/screen_filebrowser.cpp b/src/gui/screen_filebrowser.cpp
+index d6c428e..5c8f17a 100644
+--- a/src/gui/screen_filebrowser.cpp
++++ b/src/gui/screen_filebrowser.cpp
+@@ -75,6 +75,11 @@ void screen_filebrowser_data_t::windowEvent([[maybe_unused]] window_t *sender, G
+         case WindowFileBrowser::event_conversion_union::Action::file_selected:
+             printTheFile();
+             return;
++#if BUZA_ROT90
++        case WindowFileBrowser::event_conversion_union::Action::moving_changed:
++            header.SetText(browser().is_moving() ? _("Hold to move here") : _("USB"));
++            return;
++#endif
+         }
+     } break;
+     default:
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index b4becfe..35871f3 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -11,6 +11,18 @@
+ #include <buddy/filename_defs.hpp>
+ #include <buddy/storage.hpp>
+ #include <algorithm>
++#if BUZA_ROT90
++    #include "ScreenHandler.hpp"
++    #include "buza_file_menu.hpp"
++    #include "buza_file_thumbs.hpp"
++    #include "buza_file_title.hpp"
++    #include "dialog_text_input.hpp"
++    #include "print_utils.hpp"
++    #include <filename_type.hpp>
++    #include <lfn.h>
++    #include <sys/stat.h>
++    #include <time.h>
++#endif
+ 
+ LOG_COMPONENT_REF(GUI);
+ 
+@@ -70,6 +82,15 @@ void WindowFileBrowser::windowEvent(window_t *sender, GUI_event_t event, void *p
+         go_up();
+         return;
+ 
++#if BUZA_ROT90
++    case GUI_event_t::HELD_RELEASED:
++        // Comes to every window of the screen, also to those behind a dialog
++        if (Screens::Access()->Get()->GetCapturedWindow() == this) {
++            open_menu();
++        }
++        return;
++#endif
++
+     default:
+         break;
+     }
+@@ -129,6 +150,11 @@ void WindowFileBrowser::handle_click() {
+     }
+ 
+     // Item is a file -> report file click to the parent
++#if BUZA_ROT90
++    else if (is_moving()) {
++        open_menu(); // the files only stand in the way now
++    }
++#endif
+     else if (auto parent = GetParent()) {
+         event_conversion_union un {
+             .action = event_conversion_union::Action::file_selected,
+@@ -169,3 +195,224 @@ void WindowFileBrowser::go_up() {
+     // However, the text is not visible on the screen yet...
+     // header.SetText(strrchr(canonical_path, '/'));
+ }
++
++#if BUZA_ROT90
++void WindowFileBrowser::open_menu() {
++    using enum buza_file_menu::Action;
++    static constexpr std::array file_actions { info, rename, move, remove, sort, back };
++    static constexpr std::array folder_actions { rename, remove, new_folder, sort, back };
++    static constexpr std::array return_actions { new_folder, sort, back };
++    static constexpr std::array moving_actions { move_here, new_folder, cancel_move, back };
++
++    const auto slot = focused_slot();
++    if (!slot) {
++        return;
++    }
++
++    bool is_file;
++    const char *name = current_display(&is_file);
++    string_view_utf8 title = string_view_utf8::MakeRAM(name);
++    uint16_t title_tail_from = UINT16_MAX;
++    std::span<const buza_file_menu::Action> actions = folder_actions;
++    if (is_moving()) {
++        title = _("Move file here?");
++        actions = moving_actions;
++    } else if (is_file) {
++        title = string_view_utf8::MakeRAM(print_file_title(name));
++        title_tail_from = buza_title_data_start(print_file_title(name));
++        actions = file_actions;
++    } else if (strcmp(name, dirUp) == 0) {
++        title = _("This folder");
++        actions = return_actions;
++    }
++
++    const auto focused = focused_item_index();
++    const WF_Sort_t previous_sort = GuiFileSort::Get();
++    const auto action = buza_file_menu::exec(slot_rect(*slot), title, title_tail_from, actions);
++    move_focus_to_index(focused);
++
++    if (GuiFileSort::Get() != previous_sort) {
++        std::array<char, filename_defs::short_filename_buffer_size> cursor;
++        strlcpy(cursor.data(), current_canonical(), cursor.size());
++        reload(cursor.data());
++    }
++
++    switch (action) {
++    case info:
++        show_info();
++        break;
++    case rename:
++        rename_item();
++        break;
++    case move: {
++        std::array<char, filename_defs::path_buffer_size> path;
++        WriteNameToPrint(path.data(), path.size());
++        set_moving(path.data());
++        break;
++    }
++    case remove:
++        remove_item();
++        break;
++    case move_here:
++        move_file_here();
++        break;
++    case cancel_move:
++        set_moving("");
++        break;
++    case new_folder:
++        create_folder();
++        break;
++    case sort:
++    case back:
++    case none:
++        break;
++    }
++}
++
++void WindowFileBrowser::show_info() {
++    std::array<char, filename_defs::path_buffer_size> path;
++    WriteNameToPrint(path.data(), path.size());
++    struct stat st;
++    struct tm changed;
++    if (stat(path.data(), &st) != 0 || !localtime_r(&st.st_mtime, &changed)) {
++        MsgBoxError(_("The file can't be read."), Responses_Ok);
++        return;
++    }
++
++    // The slicer's data go on their own line, the whole name is too wide for one
++    const char *const name = current_display();
++    const int title_length = std::min<int>(buza_title_data_start(print_file_title(name)), strlen(name));
++    const unsigned tenths_of_mb = (st.st_size + 50'000) / 100'000;
++    std::array<char, filename_defs::filename_buffer_size + 64> text;
++    snprintf(text.data(), text.size(), "%.*s\n%s\n\nSize     %u.%u MB\nChanged  %d.%d.%d %02d:%02d",
++        title_length, name, name + title_length, tenths_of_mb / 10, tenths_of_mb % 10,
++        changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
++
++    MsgBoxBuilder {
++        .type = MsgBoxType::titled,
++        .text = string_view_utf8::MakeRAM(text.data()),
++        .title = _("Info"),
++        .responses = { Response::Back },
++    }
++        .exec();
++}
++
++void WindowFileBrowser::rename_item() {
++    bool is_file;
++    const char *const name = current_display(&is_file);
++    const size_t title_length = is_file ? print_file_title(name).size() : strlen(name);
++    const char *const ending = name + title_length; // stays as it is, the printer knows G-codes by it
++
++    std::array<char, filename_defs::filename_buffer_size> title;
++    strlcpy(title.data(), name, title_length + 1);
++    if (!DialogTextInput::exec(_("New name"), std::span(title.data(), title.size() - strlen(ending)))
++        || std::string_view(title.data()) == std::string_view(name, title_length)) {
++        return;
++    }
++
++    std::array<char, filename_defs::path_buffer_size> path;
++    WriteNameToPrint(path.data(), path.size());
++    put_here(path.data(), title.data(), ending);
++}
++
++void WindowFileBrowser::create_folder() {
++    std::array<char, 32> name {};
++    if (DialogTextInput::exec(_("Name of the folder"), name)) {
++        put_here(nullptr, name.data(), "");
++    }
++}
++
++void WindowFileBrowser::set_moving(const char *path) {
++    strlcpy(moving_from.data(), path, moving_from.size());
++    event_conversion_union un {
++        .action = event_conversion_union::Action::moving_changed,
++    };
++    GetParent()->WindowEvent(this, GUI_event_t::CHILD_CLICK, un.pvoid);
++}
++
++void WindowFileBrowser::move_file_here() {
++    std::array<char, filename_defs::filename_buffer_size> name; // the path has only the short one
++    get_LFN(name.data(), name.size(), moving_from.data());
++
++    const char *const slash_char = strrchr(moving_from.data(), slash);
++    const std::string_view old_dir(moving_from.data(), slash_char - moving_from.data());
++    if (old_dir != canonical_path) {
++        put_here(moving_from.data(), name.data(), "");
++    }
++    set_moving("");
++}
++
++/// Why a file operation has failed, errno is still the one it has set
++static string_view_utf8 failure_text(DeleteResult result) {
++    switch (result) {
++    case DeleteResult::Busy:
++        return _("The file is being used.");
++    case DeleteResult::ActiveTransfer:
++        return _("The file is still being uploaded.");
++    case DeleteResult::GeneralError:
++    case DeleteResult::Success:
++        break;
++    }
++    return errno == EEXIST ? _("This name is already used here.") : _("The USB drive has refused it.");
++}
++
++void WindowFileBrowser::put_here(const char *from, const char *name, const char *ending) {
++    // The list does not show names with a dot at the beginning, the others are not allowed on FAT
++    if (name[0] == '\0' || name[0] == '.' || strpbrk(name, "\\/:*?\"<>|")) {
++        MsgBoxError(_("This name can't be used."), Responses_Ok);
++        return;
++    }
++
++    std::array<char, filename_defs::hybrid_path_buffer_size> path;
++    snprintf(path.data(), path.size(), "%s/%s%s", canonical_path, name, ending);
++
++    buza_file_thumbs::release_files();
++    const DeleteResult result = from ? rename_file(from, path.data())
++        : mkdir(path.data(), 0777) == 0 ? DeleteResult::Success
++                                        : DeleteResult::GeneralError;
++    if (result != DeleteResult::Success) {
++        MsgBoxError(failure_text(result), Responses_Ok);
++        return;
++    }
++
++    get_SFN_path(path);
++    reload(strrchr(path.data(), slash) + 1);
++}
++
++void WindowFileBrowser::remove_item() {
++    bool is_file;
++    const char *const name = current_display(&is_file);
++    std::array<char, filename_defs::filename_buffer_size + 48> text;
++    snprintf(text.data(), text.size(), "%s\n\nIt can't be undone.", name);
++    const Response response = MsgBoxBuilder {
++        .type = MsgBoxType::titled,
++        .text = string_view_utf8::MakeRAM(text.data()),
++        .title = is_file ? _("Delete file?") : _("Delete folder?"),
++        .responses = { Response::Back, Response::Yes },
++    }
++                                  .exec();
++    if (response != Response::Yes) {
++        return;
++    }
++
++    // The next row gets the cursor, the previous one if there is none
++    const int slot = *focused_slot();
++    std::array<char, filename_defs::short_filename_buffer_size> cursor;
++    strlcpy(cursor.data(), ldv.canonical_name_at(slot + 1 < current_items_on_screen_count() ? slot + 1 : std::max(slot - 1, 0)).first, cursor.size());
++
++    std::array<char, filename_defs::path_buffer_size> path;
++    WriteNameToPrint(path.data(), path.size());
++    buza_file_thumbs::release_files();
++    const DeleteResult result = remove_file(path.data());
++    if (result != DeleteResult::Success) {
++        MsgBoxError(!is_file && errno == EACCES ? _("Only an empty folder can be deleted.") : failure_text(result), Responses_Ok);
++        return;
++    }
++    reload(cursor.data());
++}
++
++void WindowFileBrowser::reload(const char *canonical_at_cursor) {
++    // the top row is not in the directory, there is nothing to look for
++    Load(GuiFileSort::Get(), strcmp(canonical_at_cursor, dirUp) == 0 ? nullptr : canonical_at_cursor, nullptr);
++}
++#endif
+diff --git a/src/gui/window_filebrowser.hpp b/src/gui/window_filebrowser.hpp
+index 1efc680..7322f24 100644
+--- a/src/gui/window_filebrowser.hpp
++++ b/src/gui/window_filebrowser.hpp
+@@ -18,9 +18,17 @@ public:
+         enum class Action {
+             file_selected,
+             go_home,
++#if BUZA_ROT90
++            moving_changed, ///< see is_moving()
++#endif
+         } action;
+     };
+ 
++#if BUZA_ROT90
++    /// The user has picked a file to move and looks for its new folder
++    bool is_moving() const { return moving_from[0] != '\0'; }
++#endif
++
+ protected:
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ 
+@@ -29,4 +37,24 @@ private:
+     void handle_click();
+ 
+     void go_up();
++
++#if BUZA_ROT90
++    /// Menu of the focused row (hold the knob), everything below is started from it
++    void open_menu();
++    void show_info();
++    void rename_item();
++    void remove_item();
++    void create_folder();
++    void move_file_here();
++
++    /// Starts with the path of the file to move, ends with an empty one
++    void set_moving(const char *path);
++
++    /// Gives the file \p from (nullptr = a new folder) the name \p name + \p ending in the shown directory
++    void put_here(const char *from, const char *name, const char *ending);
++
++    void reload(const char *canonical_at_cursor);
++
++    std::array<char, filename_defs::path_buffer_size> moving_from {};
++#endif
+ };
+diff --git a/src/guiapi/include/i_window_menu_item.hpp b/src/guiapi/include/i_window_menu_item.hpp
+index cd55345..61ebad6 100644
+--- a/src/guiapi/include/i_window_menu_item.hpp
++++ b/src/guiapi/include/i_window_menu_item.hpp
+@@ -77,6 +77,7 @@ struct IWindowMenuItemColorScheme {
+         .unfocused = GuiDefaults::MenuColorBack,
+     };
+     ROpPair rop {};
++    Color behind = GuiDefaults::MenuColorBack; ///< BUZA_ROT90: around the rounded corners of the item
+ };
+ 
+ /*****************************************************************************/
+diff --git a/src/guiapi/src/i_window_menu_item.cpp b/src/guiapi/src/i_window_menu_item.cpp
+index 570799b..ebe1d53 100644
+--- a/src/guiapi/src/i_window_menu_item.cpp
++++ b/src/guiapi/src/i_window_menu_item.cpp
+@@ -335,9 +335,9 @@ void IWindowMenuItem::Print(Rect16 rect) {
+         const int16_t label_left = std::clamp<int16_t>(label_rect.Left(), item_rect.Left(), item_right);
+         const int16_t label_right = std::clamp<int16_t>(label_rect.Left() + label_rect.Width(), label_left, item_right);
+         render_rounded_rect(Rect16::fromLTRB(item_rect.Left(), item_rect.Top(), label_left, item_rect.EndPoint().y),
+-            GuiDefaults::MenuColorBack, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
++            scheme->behind, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_LEFT | MIC_BOT_LEFT);
+         render_rounded_rect(Rect16::fromLTRB(label_right, item_rect.Top(), item_right, item_rect.EndPoint().y),
+-            GuiDefaults::MenuColorBack, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_RIGHT | MIC_BOT_RIGHT);
++            scheme->behind, mi_color_back, GuiDefaults::MenuItemCornerRadius, MIC_TOP_RIGHT | MIC_BOT_RIGHT);
+     }
+     if (IsIconInvalid()) {
+         printIcon(getIconRect(rect), raster_op, mi_color_back);
+-- 
+2.56.1.windows.1
+

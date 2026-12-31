@@ -1,0 +1,44 @@
+From 52be7aba0ec9ae72758f1199884ae41d2e117dd5 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 21:04:12 +0100
+Subject: [PATCH 72/72] rot90 GUI v2: keyboard keys show all four characters
+ [+112 B]
+
+The label was squeezed between the rounded corners: 38 px of a 48 px key, three characters of 11 px. "pqrs" was shown as
+"pqr", "wxyz" as "wxy". A one-line label too wide for that now goes into the full-width band between the top and the bottom
+corners. The hidden characters could always be typed. Found by the owner on a printer, the fix is not yet run there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/guiapi/src/window_text.cpp | 15 +++++++++++++--
+ 1 file changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/guiapi/src/window_text.cpp b/src/guiapi/src/window_text.cpp
+index b295950..e3d01c1 100644
+--- a/src/guiapi/src/window_text.cpp
++++ b/src/guiapi/src/window_text.cpp
+@@ -32,8 +32,19 @@ void do_draw(Rect16 rect, const string_view_utf8 &text, Font font, Color parent_
+     if (has_round_corners) {
+         render_rounded_rect(rect, parent_background, clr_text_background, rounding_rad, rounding_flag);
+ 
+-        rect = Rect16::Width_t { static_cast<uint16_t>(rect.Width() - rounding_rad * 2) };
+-        rect = Rect16::X_t { static_cast<int16_t>(rect.Left() + rounding_rad) };
++        // The text must not paint over the corners, so it goes between the left and the right ones.
++        // BUZA_ROT90: a one-line label too wide for that ("pqrs" on a keyboard key) goes between the top and the bottom ones
++        // and gets the full width. Pepik Cajzl types without S and wonders who stole his "salina".
++#if BUZA_ROT90
++        const font_t *f = resource_font(font);
++        const int text_width = padding.left + text.computeNumUtf8Chars() * f->w + padding.right;
++        const int text_height = padding.top + f->h + padding.bottom;
++        const bool full_width = text_flags.multiline == is_multiline::no
++            && text_width > rect.Width() - 2 * rounding_rad && text_height <= rect.Height() - 2 * rounding_rad;
++#else
++        constexpr bool full_width = false;
++#endif
++        rect.CutPadding(full_width ? padding_ui8_t { 0, rounding_rad, 0, rounding_rad } : padding_ui8_t { rounding_rad, 0, rounding_rad, 0 });
+     }
+ 
+     render_text_align(rect, text, font,
+-- 
+2.56.1.windows.1
+

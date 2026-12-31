@@ -1,0 +1,70 @@
+From 0959144908ae3d46a50333d387f7cb25f3e9fcda Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:24:29 +0100
+Subject: [PATCH] rot90 GUI v2: pre-print column with Time and Material only
+
+"Time" instead of "Print time", the weight belongs to Material, the label "Used" is gone. The column is about
+centred on the thumbnail.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen/screen_print_preview.cpp | 20 +++++++++-----------
+ 1 file changed, 9 insertions(+), 11 deletions(-)
+
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index f760049..5a30f3a 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -76,8 +76,8 @@ namespace frames {
+ 
+ #if BUZA_ROT90
+ /// GUI v2 pre-print screen (approved mockup v8): file name in the header (set by the screen), 220x124 thumbnail
+-/// at (8,32) through BuzaThumbSlot (best QOI or the placeholder), info column x236..312 (Print time big, Material,
+-/// Used small), Back LEFT / Print RIGHT 148x40 at y168 (radio sorts Back left, Print stays the default focus).
++/// at (8,32) through BuzaThumbSlot (best QOI or the placeholder), info column x236..312 (Time big; Material = type and
++/// weight), about centred on the thumbnail. Back LEFT / Print RIGHT 148x40 at y168 (radio sorts Back left, Print stays the default focus).
+ /// Responses and every check after Print are Prusa's FSM, untouched. Pepik Cajzl reads only the Print button.
+ class FrameThumbnailPreview {
+     static constexpr int16_t col_x = 236;
+@@ -86,23 +86,22 @@ class FrameThumbnailPreview {
+ public:
+     FrameThumbnailPreview(window_frame_t *parent)
+         : thumbnail(parent, Rect16(8, 32, 220, 124))
+-        , lbl_time(parent, Rect16(col_x, 32, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Print time"))
+-        , val_time(parent, Rect16(col_x, 48, col_w, 22), is_multiline::no)
+-        , lbl_material(parent, Rect16(col_x, 80, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Material"))
+-        , val_material(parent, Rect16(col_x, 96, col_w, 16), is_multiline::no)
+-        , lbl_used(parent, Rect16(col_x, 120, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Used"))
+-        , val_used(parent, Rect16(col_x, 136, col_w, 16), is_multiline::no)
++        , lbl_time(parent, Rect16(col_x, 50, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Time"))
++        , val_time(parent, Rect16(col_x, 66, col_w, 22), is_multiline::no)
++        , lbl_material(parent, Rect16(col_x, 98, col_w, 16), is_multiline::no, is_closed_on_click_t::no, _("Material"))
++        , val_material(parent, Rect16(col_x, 114, col_w, 16), is_multiline::no)
++        , val_used(parent, Rect16(col_x, 130, col_w, 16), is_multiline::no)
+         , radio(parent, Rect16(8, 168, 304, 40)) {
+ 
+         debug_assert(GCodeInfo::getInstance().is_loaded() && "GCodeInfo must be initialized before ScreenPrintPreview is created");
+         radio.SetBtnCount(2);
+         parent->CaptureNormalWindow(radio);
+ 
+-        for (window_text_t *t : { &lbl_time, &lbl_material, &lbl_used, &val_material, &val_used }) {
++        for (window_text_t *t : { &lbl_time, &lbl_material, &val_material, &val_used }) {
+             t->set_font(Font::small);
+             t->SetPadding({ 0, 0, 0, 0 });
+         }
+-        for (window_text_t *t : { &lbl_time, &lbl_material, &lbl_used }) {
++        for (window_text_t *t : { &lbl_time, &lbl_material }) {
+             t->SetTextColor(COLOR_LIGHT_GRAY);
+         }
+         val_time.SetPadding({ 0, 0, 0, 0 });
+@@ -147,7 +146,6 @@ private:
+     window_text_t val_time;
+     window_text_t lbl_material;
+     window_text_t val_material;
+-    window_text_t lbl_used;
+     window_text_t val_used;
+     RadioButtonPreview radio;
+     char time_buf[16];
+-- 
+2.56.1.windows.1
+

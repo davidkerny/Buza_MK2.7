@@ -1,0 +1,432 @@
+From a96c4a470fcd5f4a1ac0ab117365989ac601b938 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 10:24:24 +0100
+Subject: [PATCH] preheat: Hold the knob on a filament for its menu
+
+Info or Edit, Move to top, Reorder, Hide or Show: the same things and the same stored values as in Settings, Manage
+Filaments. The bubble of the file menu is a general one now (buza_item_menu).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/filament_list.cpp                  |   7 ++
+ src/common/filament_list.hpp                  |   3 +
+ src/gui/CMakeLists.txt                        |   2 +-
+ ...{buza_file_menu.cpp => buza_item_menu.cpp} |  36 +++---
+ ...{buza_file_menu.hpp => buza_item_menu.hpp} |  24 +++-
+ .../filament/screen_filaments_reorder.cpp     |   5 +-
+ src/gui/screen/screen_preheat.cpp             | 103 +++++++++++++++++-
+ src/gui/window_filebrowser.cpp                |  17 ++-
+ 8 files changed, 161 insertions(+), 36 deletions(-)
+ rename src/gui/{buza_file_menu.cpp => buza_item_menu.cpp} (85%)
+ rename src/gui/{buza_file_menu.hpp => buza_item_menu.hpp} (61%)
+
+diff --git a/src/common/filament_list.cpp b/src/common/filament_list.cpp
+index 3d93bf3..59c57b0 100644
+--- a/src/common/filament_list.cpp
++++ b/src/common/filament_list.cpp
+@@ -146,4 +146,11 @@ void generate_filament_list(FilamentList &list, const GenerateFilamentListConfig
+     // Unless we're filtering, we should always end up returning all the filaments
+     debug_assert(list.size() == all_filament_types.size() || config.visible_only || !std::holds_alternative<NoTool>(config.compatible_with_tool));
+ }
++
++void store_filament_order(const FilamentList &list) {
++    // The config store array is bigger than ours, we gotta copy
++    decltype(config_store_ns::CurrentStore::filament_order)::value_type data;
++    std::copy(list.begin(), list.end(), data.begin());
++    config_store().filament_order.set(data);
++}
+ #endif
+diff --git a/src/common/filament_list.hpp b/src/common/filament_list.hpp
+index 9c4372d..ece4e93 100644
+--- a/src/common/filament_list.hpp
++++ b/src/common/filament_list.hpp
+@@ -41,3 +41,6 @@ extern const GenerateFilamentListConfig management_generate_filament_list_config
+ /// Generates a filament list based on the provided \p config.
+ /// The result is stored in \p list. (But some slots might be unused).
+ void generate_filament_list(FilamentList &list, const GenerateFilamentListConfig &config);
++
++/// Stores the order of \p list as the user ordering (config_store().filament_order)
++void store_filament_order(const FilamentList &list);
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 650228b..a6f4e4c 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_file_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/buza_file_menu.cpp b/src/gui/buza_item_menu.cpp
+similarity index 85%
+rename from src/gui/buza_file_menu.cpp
+rename to src/gui/buza_item_menu.cpp
+index 260c2dc..0318967 100644
+--- a/src/gui/buza_file_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -1,6 +1,6 @@
+ /// @file
+-/// BUZA_ROT90 landscape GUI v2: bubble menu of the file list, see buza_file_menu.hpp.
+-#include "buza_file_menu.hpp"
++/// BUZA_ROT90 landscape GUI v2: bubble menu of one row of a list, see buza_item_menu.hpp.
++#include "buza_item_menu.hpp"
+ 
+ #include <algorithm>
+ 
+@@ -9,10 +9,9 @@
+ #include <ScreenHandler.hpp>
+ #include <guiconfig/GuiDefaults.hpp>
+ #include <img_resources.hpp>
+-#include <usb_host.h>
+ #include <window_menu_virtual.hpp>
+ 
+-namespace buza_file_menu {
++namespace buza_item_menu {
+ 
+ namespace {
+     constexpr Color card_color = Color::from_raw(0x2A2A2A);
+@@ -23,7 +22,6 @@ namespace {
+     constexpr int16_t side_width = 4;
+     constexpr int16_t screen_margin = 2;
+ 
+-    constexpr int16_t left = 32; ///< the pictures of the files are left of it
+     constexpr int16_t right = GuiDefaults::ScreenWidth - 8;
+ 
+     constexpr IWindowMenuItemColorScheme card_scheme {
+@@ -47,6 +45,16 @@ namespace {
+             return N_("Cancel move");
+         case Action::new_folder:
+             return N_("New folder");
++        case Action::edit:
++            return N_("Edit");
++        case Action::move_to_top:
++            return N_("Move to top");
++        case Action::reorder:
++            return N_("Reorder");
++        case Action::hide:
++            return N_("Hide");
++        case Action::show:
++            return N_("Show");
+         case Action::back:
+             return N_("Back");
+         case Action::sort: // has its own item
+@@ -109,8 +117,8 @@ namespace {
+ 
+     class Bubble final : public IDialog {
+     public:
+-        Bubble(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions)
+-            : IDialog(place(row, actions.size()))
++        Bubble(Rect16 row, int16_t left, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions)
++            : IDialog(place(row, left, actions.size()))
+             , title(title)
+             , title_tail_from(title_tail_from)
+             , arrow_tip(row.Top() + row.Height() / 2)
+@@ -149,7 +157,7 @@ namespace {
+ 
+     private:
+         /// Centred on the row if the screen has room for it
+-        static Rect16 place(Rect16 row, size_t action_count) {
++        static Rect16 place(Rect16 row, int16_t left, size_t action_count) {
+             const int16_t h = title_height + action_count * IWindowMenu::default_item_height + bottom_height;
+             const int16_t top = std::clamp<int16_t>(row.Top() + row.Height() / 2 - h / 2,
+                 GuiDefaults::HeaderHeight + screen_margin, GuiDefaults::ScreenHeight - screen_margin - h);
+@@ -170,14 +178,10 @@ namespace {
+     };
+ } // namespace
+ 
+-Action exec(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions) {
+-    Bubble bubble(row, title, title_tail_from, actions);
+-    Screens::Access()->gui_loop_until_dialog_closed([] {
+-        if (!usb_host::is_media_inserted()) {
+-            Screens::Access()->close_dialog();
+-        }
+-    });
++Action exec(Rect16 row, int16_t left, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions, stdext::inplace_function<void()> loop) {
++    Bubble bubble(row, left, title, title_tail_from, actions);
++    Screens::Access()->gui_loop_until_dialog_closed(loop);
+     return bubble.picked();
+ }
+ 
+-} // namespace buza_file_menu
++} // namespace buza_item_menu
+diff --git a/src/gui/buza_file_menu.hpp b/src/gui/buza_item_menu.hpp
+similarity index 61%
+rename from src/gui/buza_file_menu.hpp
+rename to src/gui/buza_item_menu.hpp
+index ef6a90f..24194cd 100644
+--- a/src/gui/buza_file_menu.hpp
++++ b/src/gui/buza_item_menu.hpp
+@@ -1,5 +1,6 @@
+ /// @file
+-/// BUZA_ROT90 landscape GUI v2: menu of one row of the file list, a bubble over the list (hold the knob on the row).
++/// BUZA_ROT90 landscape GUI v2: menu of one row of a list, a bubble over the list (hold the knob on the row).
++/// Files: WindowFileBrowser, filaments: screen_preheat.cpp.
+ ///
+ /// The display keeps what was drawn on it and the list is not drawn while a dialog is open, so the rows and pictures
+ /// around the bubble simply stay there. No pixels are saved or restored.
+@@ -11,12 +12,16 @@
+ 
+ #include <display_helper.h> // Rect16
+ #include <i18n.h>
++#include <inplace_function.hpp>
+ 
+-namespace buza_file_menu {
++namespace buza_item_menu {
+ 
+ enum class Action : uint8_t {
+     none, ///< closed without a choice, e.g. the stick is gone
++    back,
+     info,
++
++    // files
+     rename,
+     move, ///< the user picks the folder next
+     remove,
+@@ -24,7 +29,13 @@ enum class Action : uint8_t {
+     cancel_move,
+     new_folder,
+     sort, ///< switched right in the menu (GuiFileSort), never returned
+-    back,
++
++    // filaments
++    edit,
++    move_to_top,
++    reorder,
++    hide,
++    show,
+ };
+ 
+ /// At most this many actions fit in the bubble
+@@ -32,7 +43,10 @@ inline constexpr uint8_t max_actions = 6;
+ 
+ /// Blocks until the user picks something. Takes the focus of the menu items, the caller gives it back to its own one.
+ /// \param row the row the bubble belongs to, the arrow points at it
++/// \param left the arrow starts here, what is left of it stays visible
+ /// \param title one line, grey from the character \p title_tail_from on
+-Action exec(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions);
++/// \param loop called all the time, may close the dialog
++Action exec(Rect16 row, int16_t left, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions,
++    stdext::inplace_function<void()> loop = {});
+ 
+-} // namespace buza_file_menu
++} // namespace buza_item_menu
+diff --git a/src/gui/screen/filament/screen_filaments_reorder.cpp b/src/gui/screen/filament/screen_filaments_reorder.cpp
+index 6ccfd06..f5be51d 100644
+--- a/src/gui/screen/filament/screen_filaments_reorder.cpp
++++ b/src/gui/screen/filament/screen_filaments_reorder.cpp
+@@ -134,10 +134,7 @@ WindowMenuFilamentsReorder::WindowMenuFilamentsReorder(window_t *parent, Rect16
+ WindowMenuFilamentsReorder::~WindowMenuFilamentsReorder() {
+     // Save the changes only on exiting to reduce config store writes
+     if (changed) {
+-        // The config store array is bigger than ours, we gotta memcpy
+-        decltype(config_store_ns::CurrentStore::filament_order)::value_type data;
+-        std::copy(filament_list.begin(), filament_list.end(), data.begin());
+-        config_store().filament_order.set(data);
++        store_filament_order(filament_list);
+     }
+ }
+ 
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index a210e98..221e822 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -17,6 +17,11 @@
+ #include <feature/compatibility_checks/filament_compatibility.hpp>
+ #include <gui/standard_frame/frame_wait.hpp>
+ #include <filament_to_load.hpp>
++#if BUZA_ROT90
++    #include <buza_item_menu.hpp>
++    #include <encoded_filament.hpp>
++    #include <gui/screen/filament/screen_filaments_reorder.hpp>
++#endif
+ 
+ #if HAS_ANFC()
+     #include <feature/openprinttag/tool_tag.hpp>
+@@ -88,8 +93,14 @@ public:
+ protected:
+     void update_list();
+ #if BUZA_ROT90
+-    /// The filament in the printer (or the first one) is what people want here, not Return
++    /// The filament in the printer is what people want here, not Return
+     void focus_loaded_filament();
++
++    /// Focuses the first one if \p filament is not in the list
++    void focus_filament(FilamentType filament);
++
++    /// Menu of the focused filament, the same things as in Settings, Manage Filaments
++    void open_filament_menu();
+ #endif
+     void setup_item(ItemVariant &variant, int index) final;
+ 
+@@ -208,15 +219,90 @@ void WindowMenuPreheat::set_data(const PreheatData &data) {
+ 
+ #if BUZA_ROT90
+ void WindowMenuPreheat::focus_loaded_filament() {
++    const auto *one_tool = std::get_if<VirtualToolIndex>(&tool);
++    focus_filament(config_store().get_filament_type(one_tool ? *one_tool : VirtualToolIndex::from_raw(0)));
++}
++
++void WindowMenuPreheat::focus_filament(FilamentType filament) {
+     if (filament_list.empty()) {
+         return;
+     }
+-    const auto *one_tool = std::get_if<VirtualToolIndex>(&tool);
+-    const FilamentType loaded = config_store().get_filament_type(one_tool ? *one_tool : VirtualToolIndex::from_raw(0));
+-    const auto found = std::ranges::find(filament_list, loaded);
++    const auto found = std::ranges::find(filament_list, filament);
+     const size_t pos = found == filament_list.end() ? 0 : found - filament_list.begin();
+     move_focus_to_index(index_mapping.to_index<Item::filament_section>(pos));
+ }
++
++void WindowMenuPreheat::open_filament_menu() {
++    using enum buza_item_menu::Action;
++
++    const auto index = focused_item_index();
++    const auto slot = focused_slot();
++    if (!index || !slot) {
++        return;
++    }
++    const auto [item, pos] = index_mapping.from_index(*index);
++    if (item != Item::filament_section) {
++        return;
++    }
++
++    const FilamentType filament = filament_list[pos];
++    const FilamentTypeParameters params = filament.parameters();
++    std::array<char, filament_name_buffer_size + sizeof(" 999/999")> title;
++    snprintf(title.data(), title.size(), "%s %u/%u", params.name.data(), params.nozzle_temperature, params.heatbed_temperature);
++    const std::array actions {
++        filament.is_customizable() ? edit : info,
++        move_to_top,
++        reorder,
++        filament.is_visible() ? hide : show,
++        back,
++    };
++
++    static constexpr int16_t menu_left = 116; // right of the longest name
++    const auto action = buza_item_menu::exec(slot_rect(*slot), menu_left, string_view_utf8::MakeRAM(title.data()), strlen(params.name.data()), actions);
++    move_focus_to_index(index);
++
++    switch (action) {
++
++    case info:
++    case edit:
++        Screens::Access()->Open(ScreenFactory::ScreenWithArg<ScreenFilamentDetail, EncodedFilamentType>(filament));
++        break;
++
++    case move_to_top: {
++        FilamentList order;
++        generate_filament_list(order, management_generate_filament_list_config);
++        const auto found = std::ranges::find(order, filament);
++        std::rotate(order.begin(), found, found + 1);
++        store_filament_order(order);
++        filament.set_visible(true); // as in ScreenFilamentsReorder
++        update_list();
++        focus_filament(filament);
++        break;
++    }
++
++    case reorder:
++        Screens::Access()->Open(ScreenFactory::Screen<ScreenFilamentsReorder>);
++        break;
++
++    case hide:
++        filament.set_visible(false);
++        update_list();
++        // the next one comes to its place; Pepik Cajzl hides PLA like this and then he looks for it in the cellar
++        if (!filament_list.empty()) {
++            move_focus_to_index(index_mapping.to_index<Item::filament_section>(std::min<size_t>(pos, filament_list.size() - 1)));
++        }
++        break;
++
++    case show:
++        filament.set_visible(true);
++        update_list();
++        focus_filament(filament);
++        break;
++
++    default:
++        break;
++    }
++}
+ #endif
+ 
+ void WindowMenuPreheat::set_show_all_filaments(bool set) {
+@@ -332,6 +418,15 @@ void WindowMenuPreheat::screenEvent(window_t *sender, GUI_event_t event, void *p
+         }
+         break;
+ 
++#if BUZA_ROT90
++    case GUI_event_t::HELD_RELEASED:
++        // Comes to every window of the screen, also to those behind a dialog
++        if (Screens::Access()->Get()->GetCapturedWindow() == this) {
++            open_filament_menu();
++        }
++        return;
++#endif
++
+     default:
+         break;
+     }
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 35871f3..113a8b9 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -13,7 +13,8 @@
+ #include <algorithm>
+ #if BUZA_ROT90
+     #include "ScreenHandler.hpp"
+-    #include "buza_file_menu.hpp"
++    #include "buza_item_menu.hpp"
++    #include <usb_host.h>
+     #include "buza_file_thumbs.hpp"
+     #include "buza_file_title.hpp"
+     #include "dialog_text_input.hpp"
+@@ -198,7 +199,7 @@ void WindowFileBrowser::go_up() {
+ 
+ #if BUZA_ROT90
+ void WindowFileBrowser::open_menu() {
+-    using enum buza_file_menu::Action;
++    using enum buza_item_menu::Action;
+     static constexpr std::array file_actions { info, rename, move, remove, sort, back };
+     static constexpr std::array folder_actions { rename, remove, new_folder, sort, back };
+     static constexpr std::array return_actions { new_folder, sort, back };
+@@ -213,7 +214,7 @@ void WindowFileBrowser::open_menu() {
+     const char *name = current_display(&is_file);
+     string_view_utf8 title = string_view_utf8::MakeRAM(name);
+     uint16_t title_tail_from = UINT16_MAX;
+-    std::span<const buza_file_menu::Action> actions = folder_actions;
++    std::span<const buza_item_menu::Action> actions = folder_actions;
+     if (is_moving()) {
+         title = _("Move file here?");
+         actions = moving_actions;
+@@ -228,7 +229,12 @@ void WindowFileBrowser::open_menu() {
+ 
+     const auto focused = focused_item_index();
+     const WF_Sort_t previous_sort = GuiFileSort::Get();
+-    const auto action = buza_file_menu::exec(slot_rect(*slot), title, title_tail_from, actions);
++    static constexpr int16_t menu_left = 32; // right of the pictures of the files
++    const auto action = buza_item_menu::exec(slot_rect(*slot), menu_left, title, title_tail_from, actions, [] {
++        if (!usb_host::is_media_inserted()) {
++            Screens::Access()->close_dialog();
++        }
++    });
+     move_focus_to_index(focused);
+ 
+     if (GuiFileSort::Get() != previous_sort) {
+@@ -263,8 +269,7 @@ void WindowFileBrowser::open_menu() {
+         create_folder();
+         break;
+     case sort:
+-    case back:
+-    case none:
++    default:
+         break;
+     }
+ }
+-- 
+2.56.1.windows.1
+

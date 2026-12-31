@@ -1,0 +1,514 @@
+From 314df81c14dcb76f7b798186c719bef6f7cbca9a Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 23:46:07 +0100
+Subject: [PATCH 81/84] gui: Read the big thumbnail faster and say "Loading..."
+ meanwhile
+
+One pass over the thumbnail headers instead of two, the stdio buffer starts on a disk sector (one request to the stick per
+buffer, not two) and the base64 text is decoded in pieces, not letter by letter. The slot shows a grey plate with
+"Loading..." until the picture comes. Data that end too early leave black behind, not the rest of the plate.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/gcode/gcode_reader_binary.cpp    |  38 +++++---
+ src/common/gcode/gcode_reader_binary.hpp    |   5 +-
+ src/common/gcode/gcode_reader_interface.cpp |  20 ++++
+ src/common/gcode/gcode_reader_interface.hpp |  12 ++-
+ src/common/gcode/gcode_reader_plaintext.cpp | 103 ++++++++++----------
+ src/common/gcode/gcode_reader_plaintext.hpp |   6 +-
+ src/gui/buza_printing_widgets.cpp           |  20 ++--
+ src/gui/buza_printing_widgets.hpp           |   8 +-
+ src/guiapi/include/st7789v.hpp              |   3 +-
+ src/guiapi/src/st7789v.cpp                  |   7 +-
+ 10 files changed, 133 insertions(+), 89 deletions(-)
+
+diff --git a/src/common/gcode/gcode_reader_binary.cpp b/src/common/gcode/gcode_reader_binary.cpp
+index 6289459..ff5733f 100644
+--- a/src/common/gcode/gcode_reader_binary.cpp
++++ b/src/common/gcode/gcode_reader_binary.cpp
+@@ -740,13 +740,27 @@ bool PrusaPackGcodeReader::is_readable_metadata(const BlockHeader &header) {
+     return true;
+ }
+ 
++AbstractByteReader *PrusaPackGcodeReader::start_thumbnail(const BlockHeader &block_header) {
++    set_ptr_stream_getc(&PrusaPackGcodeReader::stream_getc_file);
++    stream.reset();
++    stream.current_plain_block_header = block_header;
++    stream.block_remaining_bytes_compressed = block_header.uncompressed_size; // thumbnail is read as-is, no decompression, so use uncompressed size
++    stream_mode_ = StreamMode::thumbnail;
++    thumbnail_reader.file = file.get();
++    thumbnail_reader.size = block_header.uncompressed_size;
++    return &thumbnail_reader;
++}
++
+ #if BUZA_ROT90
+-IGcodeReader::ThumbnailDetails PrusaPackGcodeReader::buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) {
++AbstractByteReader *PrusaPackGcodeReader::buza_stream_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h, ThumbnailDetails &best) {
++    best = {};
+     struct {
+-        ThumbnailDetails best;
++        ThumbnailDetails &best;
+         uint16_t slot_w;
+         uint16_t slot_h;
+-    } ctx { {}, slot_w, slot_h };
++        BlockHeader header;
++        long pos;
++    } ctx { best, slot_w, slot_h, {}, 0 };
+     // thumbnails come before the first G-code block; only block headers are read
+     iterate_blocks(false, [this, &ctx](BlockHeader &block_header) {
+         if ((EBlockType)block_header.type == EBlockType::GCode) {
+@@ -759,11 +773,16 @@ IGcodeReader::ThumbnailDetails PrusaPackGcodeReader::buza_best_qoi_thumbnail(uin
+         if (details.has_value() && details->type == ImgType::QOI
+             && buza_thumb_better(details->width, details->height, ctx.best.width, ctx.best.height, ctx.slot_w, ctx.slot_h)) {
+             ctx.best = *details;
++            ctx.header = block_header;
++            ctx.pos = ftell(file.get());
+         }
+         return IterateResult_t::Continue;
+     });
+-    stream_mode_ = StreamMode::none;
+-    return ctx.best;
++    if (best.width == 0 || !buza_seek_by_sectors(ctx.pos)) {
++        stream_mode_ = StreamMode::none;
++        return nullptr;
++    }
++    return start_thumbnail(ctx.header);
+ }
+ #endif
+ 
+@@ -809,14 +828,7 @@ AbstractByteReader *PrusaPackGcodeReader::stream_thumbnail_start(uint16_t expect
+         return nullptr;
+     }
+ 
+-    set_ptr_stream_getc(&PrusaPackGcodeReader::stream_getc_file);
+-    stream.reset();
+-    stream.current_plain_block_header = *header;
+-    stream.block_remaining_bytes_compressed = header->uncompressed_size; // thumbnail is read as-is, no decompression, so use uncompressed size
+-    stream_mode_ = StreamMode::thumbnail;
+-    thumbnail_reader.file = file.get();
+-    thumbnail_reader.size = header->uncompressed_size;
+-    return &thumbnail_reader;
++    return start_thumbnail(*header);
+ }
+ 
+ uint32_t PrusaPackGcodeReader::get_gcode_stream_size_estimate() {
+diff --git a/src/common/gcode/gcode_reader_binary.hpp b/src/common/gcode/gcode_reader_binary.hpp
+index 67b64bc..8f242f7 100644
+--- a/src/common/gcode/gcode_reader_binary.hpp
++++ b/src/common/gcode/gcode_reader_binary.hpp
+@@ -40,7 +40,7 @@ public:
+     virtual Result_t stream_gcode_start(uint32_t offset = 0, bool ignore_crc = false, const Index *index = nullptr) override;
+     virtual AbstractByteReader *stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger = false) override;
+ #if BUZA_ROT90
+-    virtual ThumbnailDetails buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) override;
++    virtual AbstractByteReader *buza_stream_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h, ThumbnailDetails &best) override;
+ #endif
+     virtual Result_t stream_get_line(GcodeBuffer &buffer, Continuations) override;
+     // Call this only after already decrypting the asymmetric stuff for encrypted gcodes
+@@ -204,6 +204,9 @@ private:
+     };
+     ThumbnailReader thumbnail_reader;
+ 
++    /// The file must stand at the data of the thumbnail
++    AbstractByteReader *start_thumbnail(const bgcode::core::BlockHeader &block_header);
++
+     std::optional<ThumbnailDetails> thumbnail_details(const bgcode::core::BlockHeader &block_header);
+ 
+     /**
+diff --git a/src/common/gcode/gcode_reader_interface.cpp b/src/common/gcode/gcode_reader_interface.cpp
+index 8a65559..61afbc4 100644
+--- a/src/common/gcode/gcode_reader_interface.cpp
++++ b/src/common/gcode/gcode_reader_interface.cpp
+@@ -1,5 +1,6 @@
+ #include "gcode_reader_interface.hpp"
+ 
++#include <array>
+ #include <type_traits>
+ #include <errno.h>
+ #include "core/core_impl.hpp"
+@@ -134,6 +135,25 @@ bool GcodeReaderCommon::range_valid(size_t start, size_t end) const {
+     return inside(validity->valid_head) || inside(validity->valid_tail);
+ }
+ 
++#if BUZA_ROT90
++bool GcodeReaderCommon::buza_seek_by_sectors(size_t pos) {
++    constexpr size_t sector_size = 512;
++    size_t to_skip = pos % sector_size;
++    if (fseek(file.get(), pos - to_skip, SEEK_SET) != 0) {
++        return false;
++    }
++    std::array<char, 64> skipped;
++    while (to_skip > 0) {
++        const size_t got = fread(skipped.data(), 1, std::min(to_skip, skipped.size()), file.get());
++        if (got == 0) {
++            return false;
++        }
++        to_skip -= got;
++    }
++    return true;
++}
++#endif
++
+ void GcodeReaderCommon::update_validity(const char *filename) {
+ #if !defined(UNITTESTS) // validity update is disabled for unit tests, because it drags in lots of dependencies
+     using transfers::PartialFile;
+diff --git a/src/common/gcode/gcode_reader_interface.hpp b/src/common/gcode/gcode_reader_interface.hpp
+index 4049fb2..a776460 100644
+--- a/src/common/gcode/gcode_reader_interface.hpp
++++ b/src/common/gcode/gcode_reader_interface.hpp
+@@ -161,9 +161,9 @@ public:
+      */
+     virtual AbstractByteReader *stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger = false) = 0;
+ #if BUZA_ROT90
+-    /// BUZA_ROT90: the QOI thumbnail that suits a slot_w x slot_h slot best (buza_thumb_better), scanning only the
+-    /// thumbnail headers; width 0 = the file has no QOI thumbnail. Stream it afterwards with stream_thumbnail_start.
+-    virtual ThumbnailDetails buza_best_qoi_thumbnail([[maybe_unused]] uint16_t slot_w, [[maybe_unused]] uint16_t slot_h) { return {}; }
++    /// BUZA_ROT90: starts streaming the QOI thumbnail that suits a slot_w x slot_h slot best (buza_thumb_better), found
++    /// in one pass over the thumbnail headers. \p best gets its details. nullptr = the file has no QOI thumbnail.
++    virtual AbstractByteReader *buza_stream_best_qoi_thumbnail([[maybe_unused]] uint16_t slot_w, [[maybe_unused]] uint16_t slot_h, [[maybe_unused]] ThumbnailDetails &best) { return nullptr; }
+ #endif
+ #if 0
+     // #error dead code found by automatic analyses (see BFW-5461)
+@@ -353,6 +353,12 @@ protected:
+      */
+     bool range_valid(size_t start, size_t end) const;
+ 
++#if BUZA_ROT90
++    /// fseek() for reading a longer piece: the stdio buffer starts on a disk sector, so the stick gets one request per
++    /// buffer. A buffer that starts anywhere is read sector by sector (FatFs), which doubles the requests.
++    bool buza_seek_by_sectors(size_t pos);
++#endif
++
+ private:
+     /// If set to not null, the reader is considered to be in an unrecoverable error state
+     const char *error_str_ = nullptr;
+diff --git a/src/common/gcode/gcode_reader_plaintext.cpp b/src/common/gcode/gcode_reader_plaintext.cpp
+index ffdb57a..da6db7e 100644
+--- a/src/common/gcode/gcode_reader_plaintext.cpp
++++ b/src/common/gcode/gcode_reader_plaintext.cpp
+@@ -2,7 +2,6 @@
+ #include "plain_gcode_metadata_limits.hpp"
+ 
+ #include "lang/i18n.h"
+-#include <errno.h> // for EAGAIN
+ #include <filename_type.hpp>
+ #include <sys/stat.h>
+ #include <cinttypes>
+@@ -52,11 +51,7 @@ AbstractByteReader *PlainGcodeReader::stream_thumbnail_start(uint16_t expected_w
+             continue;
+         }
+         if (details->matches(expected_width, expected_height, expected_type, allow_larger)) {
+-            stream_mode_ = StreamMode::thumbnail;
+-            thumbnail_reader.gcode_reader = this;
+-            thumbnail_reader.thumbnail_size = details->num_bytes;
+-            thumbnail_reader.base64_decoder.reset();
+-            return &thumbnail_reader;
++            return start_thumbnail(*details);
+         } else {
+             // Optimization: seek to the end of this thumbnail.
+             //
+@@ -73,11 +68,20 @@ AbstractByteReader *PlainGcodeReader::stream_thumbnail_start(uint16_t expected_w
+     return nullptr;
+ }
+ 
++AbstractByteReader *PlainGcodeReader::start_thumbnail(const ThumbnailDetails &details) {
++    stream_mode_ = StreamMode::thumbnail;
++    thumbnail_reader.gcode_reader = this;
++    thumbnail_reader.thumbnail_size = details.num_bytes;
++    thumbnail_reader.base64_decoder.reset();
++    return &thumbnail_reader;
++}
++
+ #if BUZA_ROT90
+-IGcodeReader::ThumbnailDetails PlainGcodeReader::buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) {
++AbstractByteReader *PlainGcodeReader::buza_stream_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h, ThumbnailDetails &best) {
+     // same scan as stream_thumbnail_start, but over all thumbnail headers (data skipped by fseek)
+     static const size_t MAX_SEARCH_LINES = 2048;
+-    ThumbnailDetails best {};
++    best = {};
++    long best_pos = 0;
+     if (fseek(file.get(), 0, SEEK_SET) == 0) {
+         GcodeBuffer buffer;
+         unsigned int lines_searched = 0;
+@@ -89,12 +93,16 @@ IGcodeReader::ThumbnailDetails PlainGcodeReader::buza_best_qoi_thumbnail(uint16_
+             }
+             if (details->type == ImgType::QOI && buza_thumb_better(details->width, details->height, best.width, best.height, slot_w, slot_h)) {
+                 best = *details;
++                best_pos = ftell(file.get());
+             }
+             fseek(file.get(), details->num_bytes, SEEK_CUR);
+         }
+     }
+-    stream_mode_ = StreamMode::none;
+-    return best;
++    if (best.width == 0 || !buza_seek_by_sectors(best_pos)) {
++        stream_mode_ = StreamMode::none;
++        return nullptr;
++    }
++    return start_thumbnail(best);
+ }
+ 
+ void PlainGcodeReader::buza_skip_thumbnail(const GcodeBuffer &buffer) {
+@@ -193,60 +201,47 @@ IGcodeReader::Result_t PlainGcodeReader::stream_get_line(GcodeBuffer &buffer, Co
+ }
+ 
+ WritableBytes PlainGcodeReader::ThumbnailReader::read(WritableBytes buffer) {
+-    // TODO implement reading multiple bytes at a time
+-    size_t n = buffer.size();
+-    size_t pos = 0;
+-    auto data = buffer.data();
+-    while (n != pos) {
+-        char c;
+-        if (getc(c) == IGcodeReader::Result_t::RESULT_OK) {
+-            data[pos++] = (std::byte)c;
+-        } else {
+-            break;
+-        }
+-    }
+-    return { data, pos };
+-}
+-
+-IGcodeReader::Result_t PlainGcodeReader::ThumbnailReader::getc(char &out) {
+     FILE *file = gcode_reader->file.get();
+-    long pos = ftell(file);
+-    while (true) {
+-        if (thumbnail_size == 0) {
+-            return Result_t::RESULT_EOF;
+-        }
+-        if (!gcode_reader->range_valid(pos, pos + 1)) {
+-            return Result_t::RESULT_OUT_OF_RANGE;
+-        }
+-        int c = fgetc(file);
+-        if (feof(file)) {
+-            return Result_t::RESULT_EOF;
++    size_t filled = 0;
++    // The text is read into the free end of the buffer and decoded in place: a character makes one byte at most, so the
++    // output never overtakes the input. The bytes are fewer than the characters, hence the loop.
++    while (filled < buffer.size() && thumbnail_size > 0) {
++        const WritableBytes free = buffer.subspan(filled);
++        const size_t wanted = std::min<size_t>(free.size(), thumbnail_size);
++        const long pos = ftell(file);
++        if (!gcode_reader->range_valid(pos, pos + wanted)) {
++            break;
+         }
+-        if (ferror(file) && errno == EAGAIN) {
+-            return Result_t::RESULT_ERROR;
++        const size_t got = fread(free.data(), 1, wanted, file);
++        if (got == 0) {
++            break;
+         }
+-        pos++;
+ 
+-        // skip non-base64 characters
+-        if (c == '\r' || c == '\n' || c == ' ' || c == ';') {
+-            continue;
+-        }
+-        --thumbnail_size;
++        for (const std::byte byte : free.first(got)) {
++            const char c = static_cast<char>(byte);
++            // skip non-base64 characters
++            if (c == '\r' || c == '\n' || c == ' ' || c == ';') {
++                continue;
++            }
++            --thumbnail_size;
+ 
+-        using Result = base64::Base64Decoder::DecodeResult;
+-        switch (base64_decoder.decode(c, reinterpret_cast<std::byte &>(out))) {
++            using Result = base64::Base64Decoder::DecodeResult;
++            switch (base64_decoder.decode(c, buffer[filled])) {
+ 
+-        case Result::error:
+-            return Result_t::RESULT_ERROR;
++            case Result::error:
++                thumbnail_size = 0; // nothing sensible can follow
++                return buffer.first(filled);
+ 
+-        case Result::new_output:
+-            return Result_t::RESULT_OK;
++            case Result::new_output:
++                ++filled;
++                break;
+ 
+-        case Result::no_output:
+-            // Continue loop
+-            break;
++            case Result::no_output:
++                break;
++            }
+         }
+     }
++    return buffer.first(filled);
+ }
+ 
+ uint32_t PlainGcodeReader::get_gcode_stream_size_estimate() {
+diff --git a/src/common/gcode/gcode_reader_plaintext.hpp b/src/common/gcode/gcode_reader_plaintext.hpp
+index 06638ce..5d75b77 100644
+--- a/src/common/gcode/gcode_reader_plaintext.hpp
++++ b/src/common/gcode/gcode_reader_plaintext.hpp
+@@ -18,7 +18,7 @@ public:
+     virtual Result_t stream_gcode_start(uint32_t offset = 0, bool ignore_crc = false, const Index *index = nullptr) override;
+     virtual AbstractByteReader *stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger = false) override;
+ #if BUZA_ROT90
+-    virtual ThumbnailDetails buza_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h) override;
++    virtual AbstractByteReader *buza_stream_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h, ThumbnailDetails &best) override;
+ #endif
+     virtual Result_t stream_get_line(GcodeBuffer &buffer, Continuations) override;
+     virtual uint32_t get_gcode_stream_size_estimate() override;
+@@ -53,7 +53,9 @@ private:
+         base64::Base64Decoder base64_decoder;
+ 
+         WritableBytes read(WritableBytes buffer) final;
+-        Result_t getc(char &out);
+     };
+     ThumbnailReader thumbnail_reader;
++
++    /// The file must stand behind the header of the thumbnail
++    AbstractByteReader *start_thumbnail(const ThumbnailDetails &details);
+ };
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 71f86dd..2c2e2ac 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -2,6 +2,7 @@
+ /// BUZA_ROT90 landscape GUI v2 printing screen widgets, see buza_printing_widgets.hpp.
+ #include "buza_printing_widgets.hpp"
+ #include "display.hpp"
++#include "display_helper.h"
+ #include "img_resources.hpp"
+ #include "gcode_info.hpp"
+ #include "gcode_reader_interface.hpp"
+@@ -27,7 +28,7 @@ void BuzaThumbSlot::show() {
+ }
+ 
+ void BuzaThumbSlot::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+-    // Invalid = the black is not on the display yet, and neither are the texts: LOOP comes before the drawing
++    // Invalid = "Loading..." is not on the display yet, and neither are the texts: LOOP comes before the drawing
+     if (event == GUI_event_t::LOOP && state == State::queued && !IsInvalid()) {
+         state = State::shown;
+         placeholder = buza_nothumb_pick(GCodeInfo::getInstance().GetGcodeFilename());
+@@ -53,7 +54,10 @@ uint8_t buza_nothumb_pick(const char *lfn) {
+ void BuzaThumbSlot::unconditionalDraw() {
+     const Rect16 slot = GetRect();
+     if (state != State::shown) {
+-        display::fill_rect(slot, GetBackColor());
++        const int16_t text_h = height(Font::small);
++        display::draw_rounded_rect(slot, GetBackColor(), COLOR_VERY_DARK_GRAY, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
++        render_text_align(Rect16(slot.Left(), slot.Top() + (slot.Height() - text_h) / 2, slot.Width(), text_h), _("Loading..."),
++            Font::small, COLOR_VERY_DARK_GRAY, COLOR_GRAY, {}, text_flags(Align_t::Center()));
+         return;
+     }
+     if (!draw_thumbnail(slot)) {
+@@ -72,11 +76,8 @@ bool BuzaThumbSlot::draw_thumbnail(Rect16 slot) {
+     if (!gcode_reader.is_open()) {
+         return false;
+     }
+-    const auto best = gcode_reader->buza_best_qoi_thumbnail(slot.Width(), slot.Height());
+-    if (best.width == 0) {
+-        return false;
+-    }
+-    AbstractByteReader *reader = gcode_reader->stream_thumbnail_start(best.width, best.height, IGcodeReader::ImgType::QOI);
++    IGcodeReader::ThumbnailDetails best;
++    AbstractByteReader *reader = gcode_reader->buza_stream_best_qoi_thumbnail(slot.Width(), slot.Height(), best);
+     if (!reader) {
+         return false;
+     }
+@@ -98,7 +99,10 @@ bool BuzaThumbSlot::draw_thumbnail(Rect16 slot) {
+     }
+     // centred; left/top may be negative for a big image, st7789v_draw_qoi_clip keeps only the slot part
+     const Rect16 img_rc(slot.Left() + (slot.Width() - w) / 2, slot.Top() + (slot.Height() - h) / 2, w, h);
+-    st7789v_draw_qoi_clip(img_rc, slot, *reader, GetBackColor());
++    const int16_t missing = st7789v_draw_qoi_clip(img_rc, slot, *reader, GetBackColor());
++    if (missing <= slot.Bottom()) { // the stick is gone or the file is damaged: nothing of "Loading..." may stay there
++        display::fill_rect(Rect16(slot.Left(), missing, slot.Width(), slot.Bottom() + 1 - missing), GetBackColor());
++    }
+     display::round_corners(img_rc.Intersection(slot), GetBackColor(), GuiDefaults::BuzaCornerRadius);
+     return true;
+ }
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index 076446e..21558aa 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -9,14 +9,14 @@
+ /// both dimensions, else the largest smaller one (buza_thumb_better), centred and cropped to the slot, black
+ /// around a smaller one, corners rounded like the buttons. No QOI thumbnail or a broken header: one of three placeholder pictures (sphere, box, B; 136x124), picked by
+ /// a hash of the file name (LFN, buza_nothumb_pick; the file list uses the same pick for its 16x16 minis) - the same file always gets the same one, and it never changes on a redraw.
+-/// The slot is black first and reads the file one GUI loop later, so the texts and buttons never wait for the stick.
++/// The slot says "Loading..." first and reads the file one GUI loop later, so the texts and buttons never wait for the stick.
+ /// The file is opened only while drawing (reader on the stack), so the screen keeps no extra RAM and nothing
+ /// holds the USB file during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
+ class BuzaThumbSlot : public window_t {
+ public:
+     BuzaThumbSlot(window_t *parent, Rect16 rect);
+ 
+-    void hold(); ///< black until show(), the file must not be read yet
++    void hold(); ///< "Loading..." until show(), the file must not be read yet
+     void show(); ///< the file can be read, does nothing if the picture is already there
+ 
+ protected:
+@@ -25,8 +25,8 @@ protected:
+ 
+ private:
+     enum class State : uint8_t {
+-        held, ///< black, waits for show()
+-        queued, ///< black, the next GUI loop draws the picture
++        held, ///< "Loading...", waits for show()
++        queued, ///< "Loading...", the next GUI loop draws the picture
+         shown,
+     };
+ 
+diff --git a/src/guiapi/include/st7789v.hpp b/src/guiapi/include/st7789v.hpp
+index fd6fe15..f3dd07d 100644
+--- a/src/guiapi/include/st7789v.hpp
++++ b/src/guiapi/include/st7789v.hpp
+@@ -45,7 +45,8 @@ extern void st7789v_fill_rect_colorFormat565(uint16_t rect_x, uint16_t rect_y, u
+ void st7789v_draw_qoi_ex(Rect16 rect, AbstractByteReader &reader, Color back_color, ropfn rop);
+ #if BUZA_ROT90
+ /// BUZA_ROT90: draw a QOI 1:1 at img_rect, but only the part inside clip (thumbnail slot crop)
+-void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &reader, Color back_color, ropfn rop = {});
++/// \returns the first row that is not complete, a row below \p clip if the data did not end too early
++int16_t st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &reader, Color back_color, ropfn rop = {});
+ #endif
+ 
+ inline void st7789v_set_backlight([[maybe_unused]] uint8_t bck) {}
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index 03ce968..0d7acdc 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -772,7 +772,7 @@ void st7789v_ctrl_set(uint8_t ctrl) {
+ // restarts each row at the clipped left edge, so it breaks for images cut on the left; this one tracks the
+ // position in image coordinates. Prusa's entry point now just calls it with clip = image (same pixels as before).
+ // Pepík Cajzl crops photos with scissors on the monitor; works too, once.
+-void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &reader, Color back_color, ropfn rop) {
++int16_t st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &reader, Color back_color, ropfn rop) {
+     debug_assert(!st7789v_buff_borrowed && "Buffer lent to someone");
+ 
+     point_i16_t pos = img_rect.TopLeft(); // position of the next decoded pixel, image coordinates = screen coordinates
+@@ -787,7 +787,7 @@ void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &rea
+     const int16_t image_right = img_rect.Right(); // Decoder emits full image rows regardless of clipping
+     clip = clip.Intersection(img_rect).Intersection(Rect16(0, 0, ST7789V_COLS, ST7789V_ROWS));
+     if (clip.IsEmpty()) {
+-        return;
++        return img_rect.Bottom() + 1;
+     }
+ 
+     st7789v_cmd_caset(clip.Left(), clip.Right());
+@@ -818,7 +818,7 @@ void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &rea
+                     if (orig_pos.y > clip.Bottom()) { // Rest of the picture is clipped away
+                         st7789v_wr(p_buf.data(), o_data - p_buf.begin());
+                         st7789v_set_cs();
+-                        return;
++                        return orig_pos.y;
+                     }
+                     continue;
+                 }
+@@ -840,6 +840,7 @@ void st7789v_draw_qoi_clip(Rect16 img_rect, Rect16 clip, AbstractByteReader &rea
+ 
+     st7789v_wr(p_buf.data(), o_data - p_buf.begin());
+     st7789v_set_cs();
++    return pos.y;
+ }
+ 
+ void st7789v_draw_qoi_ex(Rect16 subrect, AbstractByteReader &reader, Color back_color, ropfn rop) {
+-- 
+2.56.1.windows.1
+

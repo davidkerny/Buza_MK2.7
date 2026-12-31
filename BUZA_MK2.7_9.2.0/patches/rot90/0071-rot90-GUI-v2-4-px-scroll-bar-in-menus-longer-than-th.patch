@@ -1,0 +1,34 @@
+From 18bcceb02ef5c7b11aaa495ac5e04b01e58bc86b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 21:04:12 +0100
+Subject: [PATCH 71/72] rot90 GUI v2: 4 px scroll bar in menus longer than the
+ screen
+
+MenuScrollbar was already in every WindowExtendedMenu, only its width was 0 on the MINI display. A scroll step repaints
+the bar strip only (~1.3 kB on SPI). Not yet run on a printer.
+Pepik Cajzl never knew how much of the menu was left, so he always ordered twice.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/guiconfig/GuiDefaults.hpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index f0c1e3c..bac2ea5 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -212,7 +212,11 @@ struct GuiDefaults {
+     // New menu feature settings
+ #if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+     static constexpr size_t MenuUseFixedUnitWidth = 28; // 0 == calculate in runtime
++    #if BUZA_ROT90
++    static constexpr Rect16::Width_t MenuScrollbarWidth = 4; // BUZA_ROT90: visible only when the menu is longer than the screen
++    #else
+     static constexpr Rect16::Width_t MenuScrollbarWidth = 0;
++    #endif
+     static constexpr uint8_t MenuItemCornerRadius = 5;
+     static constexpr padding_ui8_t MenuItemDelimiterPadding = padding_ui8_t({ 6, 0, 6, 0 });
+     static constexpr padding_ui8_t MenuPaddingItems = padding_ui8_t({ 6, 6, 6, 6 });
+-- 
+2.56.1.windows.1
+

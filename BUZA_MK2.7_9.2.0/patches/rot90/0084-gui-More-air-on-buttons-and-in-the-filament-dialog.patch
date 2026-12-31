@@ -1,0 +1,152 @@
+From 001b0c096e0d9b64787b07f33fef0c10d60c5d0e Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 23:46:08 +0100
+Subject: [PATCH 84/84] gui: More air on buttons and in the filament dialog
+
+5 px between glyph and label (was 3), one constant for both kinds of buttons; the little house 1 px up; an empty line
+between the percentage and the instruction in the filament dialog.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_text_button.cpp                 |   2 --
+ src/gui/buza_text_button.hpp                 |   5 ++++-
+ src/gui/dialogs/i_radio_button.cpp           |  10 ++++++----
+ src/gui/res/png/buza_home_16x16.png          | Bin 342 -> 337 bytes
+ src/gui/res/png/buza_home_16x16_disabled.png | Bin 375 -> 364 bytes
+ src/gui/screen/screen_filament_change.cpp    |   3 ++-
+ 6 files changed, 12 insertions(+), 8 deletions(-)
+
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index c8bcbe6..beda88f 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -11,8 +11,6 @@ namespace {
+ constexpr Color btn_fill = Color::from_raw(0x3A3A3A); // owners' darker grey (stock #4D4D4D)
+ constexpr Color btn_disabled_fg = Color::from_raw(0x8A8A8A);
+ constexpr Color btn_alert_fg = Color::from_raw(0xFF8A70); // COLOR_RED_ALERT vanishes on grey, lightened
+-constexpr int icon_w = 16;
+-constexpr int icon_gap = 3; // owners: 6 px pushed 'Resume' (16+6+66 = 88 px) against the edge of a 96 px button
+ } // namespace
+ 
+ BuzaTextButton::BuzaTextButton(window_t *parent, Rect16 rc, const Pngs *res, ButtonCallback cb)
+diff --git a/src/gui/buza_text_button.hpp b/src/gui/buza_text_button.hpp
+index 11d75bf..c7459a6 100644
+--- a/src/gui/buza_text_button.hpp
++++ b/src/gui/buza_text_button.hpp
+@@ -6,7 +6,7 @@
+ #include "window_icon.hpp" // ButtonCallback, WindowMultiIconButton::Pngs
+ #include "window_text.hpp" // string_view_utf8
+ 
+-/// Grey (#3A3A3A) rounded rect, Prusa orange when focused; glyph + 3 px gap + label, centred.
++/// Grey (#3A3A3A) rounded rect, Prusa orange when focused; glyph + gap + label, centred.
+ /// Shadowed = disabled: #8A8A8A text and glyph. A label too wide for Font::normal falls back to Font::small.
+ /// Icons: normal (not focused), focused, disabled; normal != focused marks an alert button (Stop) whose
+ /// label is drawn #FF8A70 when not focused. Driven exactly like WindowMultiIconButton (knob focus, click,
+@@ -15,6 +15,9 @@ class BuzaTextButton : public window_t {
+ public:
+     using Pngs = WindowMultiIconButton::Pngs;
+ 
++    static constexpr int icon_w = 16;
++    static constexpr int icon_gap = 5; ///< 6 would push 'Resume' (16+6+66 = 88 px) against the edge of a 96 px button
++
+     BuzaTextButton(window_t *parent, Rect16 rc, const Pngs *res, ButtonCallback cb);
+ 
+     /// nullptr = text only (transient states like "Pausing")
+diff --git a/src/gui/dialogs/i_radio_button.cpp b/src/gui/dialogs/i_radio_button.cpp
+index ca9df70..3828534 100644
+--- a/src/gui/dialogs/i_radio_button.cpp
++++ b/src/gui/dialogs/i_radio_button.cpp
+@@ -4,6 +4,7 @@
+ #include "fonts.hpp"
+ #include "gui.hpp"
+ #include "display.hpp"
++#include "buza_text_button.hpp"
+ #include <gui/event/knob_event.hpp>
+ #include <client_response_texts.hpp>
+ #include <marlin_client.hpp>
+@@ -322,7 +323,8 @@ static void button_draw(Rect16 rc_btn, Color back_color, Color parent_color, con
+     char label[24];
+     const string_view_utf8 shown = buza_sentence_case_copy(text, label, sizeof(label)) ? string_view_utf8::MakeRAM(label) : text;
+     // 16x16 glyph only for responses that have one (white, so not on a white focused button) and only if the
+-    // glyph + 3 px + label still fit in Font::normal; the block is centred like on BuzaTextButton
++    // glyph + gap + label still fit in Font::normal; the block is centred like on BuzaTextButton
++    constexpr int glyph_part = BuzaTextButton::icon_w + BuzaTextButton::icon_gap;
+     const img::Resource *glyph = nullptr;
+     if (text_cl == COLOR_WHITE) {
+         switch (resp) {
+@@ -341,10 +343,10 @@ static void button_draw(Rect16 rc_btn, Color back_color, Color parent_color, con
+         }
+     }
+     const int text_w = shown.computeNumUtf8Chars() * width(ButtonFont);
+-    if (glyph && 16 + 3 + text_w <= rc_btn.Width()) {
+-        const int x0 = rc_btn.Left() + (rc_btn.Width() - (16 + 3 + text_w)) / 2;
++    if (glyph && glyph_part + text_w <= rc_btn.Width()) {
++        const int x0 = rc_btn.Left() + (rc_btn.Width() - (glyph_part + text_w)) / 2;
+         display::draw_img(point_ui16(x0, rc_btn.Top() + (rc_btn.Height() - 16) / 2), *glyph, button_cl, ropfn {});
+-        render_text_align(Rect16(x0 + 19, rc_btn.Top(), text_w, rc_btn.Height()), shown, ButtonFont, button_cl, text_cl, { 0, 0, 0, 0 }, Align_t::LeftCenter());
++        render_text_align(Rect16(x0 + glyph_part, rc_btn.Top(), text_w, rc_btn.Height()), shown, ButtonFont, button_cl, text_cl, { 0, 0, 0, 0 }, Align_t::LeftCenter());
+         return;
+     }
+     const Font font = auto_select_font({ .text = shown, .rect = rc_btn, .largest = ButtonFont, .smallest = Font::small, .multiline = false }).value_or(Font::small);
+diff --git a/src/gui/res/png/buza_home_16x16.png b/src/gui/res/png/buza_home_16x16.png
+index aa89ffa04b2697031dc366665fcf2ef87f035b08..a1f8160d06ba7c8959db4c2ff1c586f1e3482f29 100644
+GIT binary patch
+delta 310
+zcmV-60m=T>0?`7HB!3u5L_t(|+P#xKN(4a=g}<KZML`2K(%3UBcnTvULt#_#1m3|j
+zm>8RS2r&@BBPg!8f(x=e&%i1uYRA+EMNe0~S3lF;MG_<Efd(7^`@lU=fz=vQQnudK
+zJxLFemXfCCtC^q0PMAu1)-MK03rS~VNuqcX#B&p`EP-Q|xPOdQj$%g(`&k&ZAgMFQ
+zNf0-!V+j7s*g+@hJXLc+H1~NY*OIn6paUL(V_;!>0VP>H;tSvg*vKdF7Ah@mq`9Qe
+z)ZLNmI?LVzJE2kmu7E?cQ}Z`lw@p)P2()y^zJPc8{z$RG_<c=*m?+NPhnW8(u=`CA
+z>>3$hGZ3r!JufyHOYjZc+I#>{A@&N~dE3B?Kc(`=Yy3a_0K*@tp@O~zQ2+n{07*qo
+IM6N<$g5Lv*<^TWy
+
+delta 315
+zcmV-B0mS~%0@ebMB!3-AL_t(|+KrPvN`yfShM)Oa6tqw~YfoUY;3=%EEQM{w6L<&D
+zU}J6TDJ(?r2#PDN;DY#luZ0Q3aaIh3nMvL^KTMJ&u|g8y&J2t_P+mbUM&1SXja<7(
+zNv#$;cO>0PT1uLlt+x1<?0~7H2Yt&ZX(8#P7bKD=fjl?zr+)=-nKf8?nIqX{2=7^F
+zH6baR;V6&?{gyG<&tnBy(rJ^;2~pkVm0U{N$o7?Yz#*`(w`>lg#xFhtu7I`n2cAQw
+zrL{Dd^wv~&;Jj?n3$PV3CEx<sGd(u@VCSZBY7LH|nXz}^#qO_-Z!~;q$1?_sy_ew2
+zVMl(<cLKHz3^cGFfYt2ooAd&F0N2(Zz<uyN0XJSY@aU_Q{#fUK$rsDIs_`OctvUbz
+N002ovPDHLkV1kNsl)nG~
+
+diff --git a/src/gui/res/png/buza_home_16x16_disabled.png b/src/gui/res/png/buza_home_16x16_disabled.png
+index b32460588e6d9ba7be13c31795f7ff52b29a4b2a..f766baf66b27ff9e543e1d9bb257f45b20ee9c1a 100644
+GIT binary patch
+delta 337
+zcmV-X0j~b{0_*~iB!4qWL_t(|+NIJlYZPG+2H<CRKRLk@j8&}d?d~t6w2)LO{Q)7r
+zKuCLC+B;IE5$vp#aIGYjX(az4Da0Te;@zIjtPFb_E&O2E@0*$Tot=57nog$%PJ<Pm
+zVH=-Ou<R$+e*r(m2YkXLz~x^ACBPG$;RQxm;Pntmemuah0DphPR*=<rjN|ybdCL7m
+zQ0@UY5pS`^EZ*~owRKcjVmE=?1nyd`!#~5DD6sBku#a~MTt~%hRoDuLIKiWi`3qj+
+zCV{J-Wt9%_7Nbtv#emMY_?ZSgPQ>S-k~$m>o}@|@j_^EeFZ`?cjssIl3aolN@dIDu
+z{;d~lJC*vIl}d?n?@fwzGul|BDpcs?dzcbS_?tA74T3wokN)5?#jbIhmg_3~>yoN`
+j$1B6<0y_i#*8iU006tGDZ2$o|00000NkvXXu0mjf+RvkP
+
+delta 348
+zcmV-i0i*ux0`~%tB!50hL_t(|+Ktn{N?cJ82JqkgBP+N8O=q1xkYZoKGDS#b=>v#Q
+zAlPn~c9&FXgmhMlY#X#o6Y>sPh$1Swd)H>JjMrW8!f?--Z@zENnVC}zheJ!g0`pjx
+zXch&POUPA_H}NIN^?L;>%<vJ%_=5qai$uBtb&v-*!)Np`!GF#ok-S;KQ;<)v5n?4i
+z;Afm}oMK-D>LuhV@Fr?9iv2jSri=_zd{5*ik=v`bofu(163p8g?BaJKmyt1B5jMjC
+zeqpUu{)ex)N#vqqxl4OEM6ZtHPofUf6!?JqRN#IRK94Rb!%<;9Wh(FkpTf4oKZ}1q
+zICY(XS!X8ha8(uS>kihmUFuF&7Rq<85>}=+@@kNZ=tA4R)f8BVze+WEBk+i$xF7sa
+u*d<QWa9xCdUZ*U#__pMA{>9b;fAb8fJ5YLkuIds10000<MNUMnLSTYjRHY99
+
+diff --git a/src/gui/screen/screen_filament_change.cpp b/src/gui/screen/screen_filament_change.cpp
+index 9b50108..0b05203 100644
+--- a/src/gui/screen/screen_filament_change.cpp
++++ b/src/gui/screen/screen_filament_change.cpp
+@@ -109,10 +109,11 @@ static const constexpr int RADIO_BUTTON_H = GuiDefaults::ButtonHeight + GuiDefau
+ static const constexpr int TITLE_TOP = 70;
+ #if BUZA_ROT90
+ static const constexpr int PROGRESS_TOP = 27;
++static const constexpr int LABEL_TOP = PROGRESS_TOP + PROGRESS_H + height(Font::small); // an empty line under the %
+ #else
+ static const constexpr int PROGRESS_TOP = GuiDefaults::EnableDialogBigLayout ? 100 : 30;
+-#endif
+ static const constexpr int LABEL_TOP = GuiDefaults::EnableDialogBigLayout ? 180 : PROGRESS_TOP + PROGRESS_H;
++#endif
+ static const constexpr int PROGRESS_BAR_X_PAD = GuiDefaults::EnableDialogBigLayout ? 24 : 10;
+ 
+ static constexpr Rect16 notice_title_rect = { 86, 44, 374, 22 };
+-- 
+2.56.1.windows.1
+

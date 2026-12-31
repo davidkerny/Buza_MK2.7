@@ -1,0 +1,717 @@
+From fac946e817e6c5ce76a663420001739ae7e46a95 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 09:58:00 +0100
+Subject: [PATCH] gui: One look of all dialogs
+
+Orange title, grey line, text below, the biggest font that fits, the same places everywhere. Quick pause and the Connect
+registration get a landscape layout, a warning has its link on one line. A closed dialog does not leave a black flash.
+Shorter texts of the fan errors, the loaded filament and the other filament type.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/guiconfig/GuiDefaults.hpp             | 11 ++++
+ .../yaml/buddy-error-codes.yaml               | 10 ++--
+ src/gui/MItem_filament.hpp                    |  2 +-
+ src/gui/dialogs/DialogConnectReg.cpp          | 16 ++++++
+ src/gui/dialogs/dialog_text_input.cpp         | 31 +++++++++-
+ src/gui/dialogs/i_radio_button.cpp            |  2 +-
+ src/gui/dialogs/window_dlg_quickpause.cpp     | 17 ++++++
+ src/gui/dialogs/window_dlg_quickpause.hpp     |  3 +
+ src/gui/screen/print/frame_compat_checks.cpp  |  5 ++
+ src/gui/standard_frame/frame_prompt.cpp       | 20 +++++++
+ src/gui/standard_frame/frame_prompt.hpp       | 11 +++-
+ src/gui/standard_frame/frame_qr_prompt.cpp    | 45 +++++++++++----
+ src/gui/standard_frame/frame_qr_prompt.hpp    | 14 ++++-
+ src/gui/standard_frame/frame_text_prompt.cpp  |  3 +
+ src/guiapi/include/window_msgbox.hpp          |  4 ++
+ src/guiapi/src/window_frame.cpp               |  4 ++
+ src/guiapi/src/window_icon.cpp                |  5 ++
+ src/guiapi/src/window_msgbox.cpp              | 57 +++++++++----------
+ 18 files changed, 211 insertions(+), 49 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 2df90f0..99cb033 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -245,7 +245,18 @@ struct GuiDefaults {
+     static constexpr Rect16 FileBrowserRect = Rect16::CutPadding(RectScreenNoHeader, FileBrowserPadding);
+ 
+     // New msgbox
++#if BUZA_ROT90
++    static constexpr uint8_t DefaultCornerRadius = BuzaCornerRadius;
++    // GUI v2: one look of all dialogs, an orange title, a grey line and the text below. The places are those of FramePrompt.
++    static constexpr int16_t DialogMargin = 16;
++    static constexpr int16_t DialogWidth = ScreenWidth - 2 * DialogMargin;
++    static constexpr Rect16 DialogTitleRect { DialogMargin, HeaderHeight, DialogWidth, 32 }; // the text is at its bottom
++    static constexpr Rect16 DialogLineRect { DialogMargin, HeaderHeight + 36, DialogWidth, 2 };
++    static constexpr int16_t DialogTextTop = HeaderHeight + 54;
++    static constexpr int16_t DialogTextTopNoTitle = HeaderHeight + 16;
++#else
+     static constexpr uint8_t DefaultCornerRadius = 8;
++#endif
+ #if HAS_MINI_DISPLAY() || HAS_MOCK_DISPLAY()
+     static const constexpr Rect16 RedscreenTitleRect = Rect16(10, 24, GuiDefaults::ScreenWidth - 20, 20);
+ #if BUZA_ROT90
+diff --git a/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml b/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
+index b225a75..6314fe9 100644
+--- a/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
++++ b/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
+@@ -1666,7 +1666,7 @@ Errors:
+   - code: "XX805"
+     printers: [MINI]
+     title: "Warning"
+-    text: "This G-code was set up for another filament type."
++    text: "G-code for another filament type."
+     id: "PRINT_PREVIEW_WRONG_FILAMENT"
+     type: "CONNECT"
+     approved: true
+@@ -1756,8 +1756,8 @@ Errors:
+     approved: true
+ 
+   - code: "XX816"
+-    title: "Warning"
+-    text: "Print fan not spinning. Check for debris and inspect the wiring."
++    title: "Print fan error"
++    text: "Print fan not spinning.\nCheck for debris.\nInspect wiring."
+     id: "PRINT_FAN_ERROR"
+     type: "CONNECT"
+     gui_layout: "warning_dialog"
+@@ -1875,8 +1875,8 @@ Errors:
+     approved: true
+ 
+   - code: "XX828"
+-    title: "Warning"
+-    text: "Hotend fan not spinning. Check for debris and inspect the wiring."
++    title: "Hotend fan error"
++    text: "Hotend fan not spinning.\nCheck for debris.\nInspect wiring."
+     id: "HOTEND_FAN_ERROR"
+     type: "CONNECT"
+     gui_layout: "warning_dialog"
+diff --git a/src/gui/MItem_filament.hpp b/src/gui/MItem_filament.hpp
+index f31f38f..e004208 100644
+--- a/src/gui/MItem_filament.hpp
++++ b/src/gui/MItem_filament.hpp
+@@ -7,7 +7,7 @@
+ 
+ class MI_LOAD : public IWindowMenuItem {
+     constexpr static const char *const label = N_("Load Filament");
+-    constexpr static const char *const warning_loaded = N_("Filament appears to be already loaded, are you sure you want to load it anyway?");
++    constexpr static const char *const warning_loaded = N_("Filament already loaded. Load anyway?");
+ 
+ public:
+     MI_LOAD();
+diff --git a/src/gui/dialogs/DialogConnectReg.cpp b/src/gui/dialogs/DialogConnectReg.cpp
+index 63aa3af..3a40c0d 100644
+--- a/src/gui/dialogs/DialogConnectReg.cpp
++++ b/src/gui/dialogs/DialogConnectReg.cpp
+@@ -125,6 +125,10 @@ void DialogConnectRegister::windowEvent(window_t *sender, GUI_event_t event, voi
+             case ConnectionStatus::RegistrationDone: {
+                 hideDetails();
+                 text_state.SetRect(Positioner::textRectState());
++#if BUZA_ROT90
++                text_state.set_font(Font::normal);
++                text_state.SetAlignment(Align_t::Center());
++#endif
+                 text_state.SetText(_("Registration successful, continue at connect.prusa3d.com"));
+                 connect_client::leave_registration();
+                 left_registration = true;
+@@ -224,10 +228,16 @@ void DialogConnectRegister::showQR(window_t &qr) {
+         text_detail.SetRect(Positioner::textRectDetail(true));
+         text_state.SetAlignment(Align_t::Left());
+         text_detail.SetAlignment(Align_t::Left());
++#if BUZA_ROT90
++        text_state.set_font(Font::small);
++        text_detail.set_font(Font::small); // 25 characters of the code beside the QR
++#endif
+         text_state.Show();
+         text_detail.Show();
+         qr.Show();
++#if !BUZA_ROT90 // no room
+         icon_phone.Show();
++#endif
+         qr_rect = true;
+     }
+ }
+@@ -240,6 +250,8 @@ constexpr Rect16 DialogConnectRegister::Positioner::qrcodeRect() {
+         qrcodeWidth,
+         qrcodeHeight
+     };
++#elif BUZA_ROT90
++    return Rect16 { 184, 40, 132, 132 }; // right column, 4 px per module
+ #else
+     return Rect16 { 160 - qrcodeWidth / 2, 200 - qrcodeHeight / 2, qrcodeWidth, qrcodeHeight };
+ #endif
+@@ -286,6 +298,8 @@ constexpr Rect16 DialogConnectRegister::Positioner::textRectState([[maybe_unused
+     } else {
+         return textRect(WizardDefaults::row_h * 2, WizardDefaults::row_h * 2);
+     }
++#elif BUZA_ROT90
++    return final ? Rect16 { 8, 40, 176, 78 } : Rect16 { GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop, GuiDefaults::DialogWidth, 72 };
+ #else
+     return Rect16 { WizardDefaults::col_0, WizardDefaults::row_0, textWidth, WizardDefaults::txt_h * 4 };
+ #endif
+@@ -314,6 +328,8 @@ constexpr Rect16 DialogConnectRegister::Positioner::textRectDetail([[maybe_unuse
+         return textRect(WizardDefaults::Y_space - textHeight - WizardDefaults::row_1);
+     }
+ 
++#elif BUZA_ROT90
++    return Rect16 { 8, 130, 176, 39 };
+ #else
+     return Rect16 { WizardDefaults::col_0, WizardDefaults::row_0 + WizardDefaults::txt_h * 4, textWidth, WizardDefaults::txt_h * 2 };
+ #endif
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index adc249e..afb9d68 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -10,6 +10,33 @@
+ using namespace dialog_text_input;
+ 
+ namespace {
++#if BUZA_ROT90
++// GUI v2: grey keys, Prusa orange under the focus, white letters
++constexpr color_scheme button_text_color_scheme = {
++    .normal = COLOR_WHITE,
++    .focused = COLOR_WHITE,
++    .shadowed = COLOR_DARK_GRAY,
++    .focused_and_shadowed = COLOR_GRAY,
++};
++
++constexpr color_scheme button_background_color_scheme = {
++    .normal = Color::from_raw(0x3A3A3A),
++    .focused = COLOR_ORANGE,
++    .shadowed = COLOR_BLACK,
++    .focused_and_shadowed = COLOR_DARK_GRAY,
++};
++
++constexpr color_scheme special_button_background_color_scheme = {
++    .normal = COLOR_DARK_GRAY,
++    .focused = COLOR_ORANGE,
++    .shadowed = COLOR_BLACK,
++    .focused_and_shadowed = COLOR_DARK_GRAY,
++};
++
++constexpr Color edit_char_color = COLOR_WHITE;
++#else
++constexpr Color edit_char_color = COLOR_YELLOW;
++
+ constexpr color_scheme button_text_color_scheme = {
+     .normal = COLOR_WHITE,
+     .focused = COLOR_VERY_DARK_GRAY,
+@@ -31,6 +58,8 @@ constexpr color_scheme special_button_background_color_scheme = {
+     .focused_and_shadowed = COLOR_DARK_GRAY,
+ };
+ 
++#endif
++
+ constexpr Rect16 buttons_rect = Rect16::fromLTRB(buttons_rect_margin, GuiDefaults::HeaderHeight + 72, GuiDefaults::ScreenWidth - buttons_rect_margin, GuiDefaults::ScreenHeight - buttons_rect_margin);
+ constexpr Font prompt_font = Font::small;
+ constexpr uint16_t max_prompt_length = (buttons_rect.Width() - (2 * button_padding)) / resource_font_size(prompt_font).w;
+@@ -156,7 +185,7 @@ void DialogTextInput::setup_ui() {
+             wnd.SetRect(Rect16::fromLTRB(r, y, buttons_rect.Right() - button_padding, b));
+             wnd.set_font(Font::big);
+             wnd.SetText(string_view_utf8::MakeRAM(edit_char_buffer_.data()));
+-            wnd.SetTextColor(COLOR_YELLOW);
++            wnd.SetTextColor(edit_char_color);
+             wnd.SetAlignment(Align_t::LeftCenter());
+             wnd.set_enabled(false);
+ 
+diff --git a/src/gui/dialogs/i_radio_button.cpp b/src/gui/dialogs/i_radio_button.cpp
+index 3828534..1dee11c 100644
+--- a/src/gui/dialogs/i_radio_button.cpp
++++ b/src/gui/dialogs/i_radio_button.cpp
+@@ -329,7 +329,7 @@ static void button_draw(Rect16 rc_btn, Color back_color, Color parent_color, con
+     if (text_cl == COLOR_WHITE) {
+         switch (resp) {
+         case Response::Back:
+-            glyph = &img::buza_back_16x16;
++            glyph = &img::folder_up_16x16;
+             break;
+         case Response::Print:
+         case Response::Resume:
+diff --git a/src/gui/dialogs/window_dlg_quickpause.cpp b/src/gui/dialogs/window_dlg_quickpause.cpp
+index a8fe51d..d3aa0a2 100644
+--- a/src/gui/dialogs/window_dlg_quickpause.cpp
++++ b/src/gui/dialogs/window_dlg_quickpause.cpp
+@@ -18,10 +18,18 @@ constexpr static const char *quick_pause_txt = find_error(ErrCode::CONNECT_QUICK
+ 
+ DialogQuickPause::DialogQuickPause(fsm::BaseData data)
+     : IDialogMarlin(GuiDefaults::RectScreenBody)
++#if BUZA_ROT90 // the look of FramePrompt, the G-code is the title
++    , icon(this, {}, nullptr)
++    , text(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop, GuiDefaults::DialogWidth, GuiDefaults::GetButtonRect(GuiDefaults::RectScreenBody).Top() - GuiDefaults::DialogTextTop), is_multiline::yes, is_closed_on_click_t::yes, _(quick_pause_txt))
++    , gcode_name(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTitleRect.Bottom() - height(GuiDefaults::FontBig) + 1, GuiDefaults::DialogWidth, height(GuiDefaults::FontBig)))
++    , title_line(this, GuiDefaults::DialogLineRect)
++    , radio(this, GuiDefaults::GetButtonRect(GuiDefaults::RectScreenBody), PhasesQuickPause::QuickPaused) {
++#else
+     , icon(this, GuiDefaults::MessageIconRect, &img::warning_48x48)
+     , text(this, GuiDefaults::MessageTextRect, is_multiline::yes, is_closed_on_click_t::yes, _(quick_pause_txt))
+     , gcode_name(this, Rect16(GuiDefaults::MsgBoxLayoutRect.Left(), 45, GuiDefaults::MsgBoxLayoutRect.Width(), 21))
+     , radio(this, GuiDefaults::GetButtonRect_AvoidFooter(GuiDefaults::RectScreenBody), PhasesQuickPause::QuickPaused) {
++#endif
+ 
+     const char *msg = nullptr;
+     memcpy(&msg, (uint32_t *)data.GetData().data(), sizeof(uint32_t));
+@@ -32,7 +40,11 @@ DialogQuickPause::DialogQuickPause(fsm::BaseData data)
+         // Run it through gettext: a translatable (N_-marked) string gets localized; raw strings
+         // not in the catalog pass through unchanged.
+         text.SetText(_(msg));
++#if BUZA_ROT90
++        gcode_name.SetText(_("Paused"));
++#else
+         gcode_name.Hide();
++#endif
+     } else if (marlin_vars().print_state == marlin_server::State::Printing) {
+         auto lock = MarlinVarsLockGuard();
+         static char buff[filename_defs::filename_buffer_size] = { 0 };
+@@ -44,5 +56,10 @@ DialogQuickPause::DialogQuickPause(fsm::BaseData data)
+ #endif
+     }
+ 
++#if BUZA_ROT90
++    gcode_name.SetTextColor(COLOR_BRAND);
++    title_line.SetBackColor(COLOR_DARK_GRAY);
++    text.auto_select_font(Font::normal);
++#endif
+     CaptureNormalWindow(radio);
+ }
+diff --git a/src/gui/dialogs/window_dlg_quickpause.hpp b/src/gui/dialogs/window_dlg_quickpause.hpp
+index daf6305..113e4c4 100644
+--- a/src/gui/dialogs/window_dlg_quickpause.hpp
++++ b/src/gui/dialogs/window_dlg_quickpause.hpp
+@@ -11,6 +11,9 @@ class DialogQuickPause : public IDialogMarlin {
+     window_icon_t icon;
+     window_text_t text;
+     window_roll_text_t gcode_name;
++#if BUZA_ROT90
++    BasicWindow title_line;
++#endif
+     RadioButtonFSM radio;
+ 
+ public:
+diff --git a/src/gui/screen/print/frame_compat_checks.cpp b/src/gui/screen/print/frame_compat_checks.cpp
+index 05fb27c..0fb045f 100644
+--- a/src/gui/screen/print/frame_compat_checks.cpp
++++ b/src/gui/screen/print/frame_compat_checks.cpp
+@@ -99,6 +99,9 @@ FrameCompatibilityChecks::FrameCompatibilityChecks(window_frame_t *parent, FSMAn
+ #if HAS_MINI_DISPLAY()
+     title_.set_font(Font::small);
+ #endif
++#if BUZA_ROT90
++    title_.SetTextColor(COLOR_BRAND);
++#endif
+ 
+     title_line_.SetBackColor(COLOR_DARK_GRAY);
+ 
+@@ -107,7 +110,9 @@ FrameCompatibilityChecks::FrameCompatibilityChecks(window_frame_t *parent, FSMAn
+         StackLayoutItem {
+             .height = 32,
+             .margin_side = 16,
++#if !BUZA_ROT90 // as in FramePrompt
+             .margin_top = 4,
++#endif
+             .margin_bottom = 4,
+         },
+ 
+diff --git a/src/gui/standard_frame/frame_prompt.cpp b/src/gui/standard_frame/frame_prompt.cpp
+index b74f04f..3086ff4 100644
+--- a/src/gui/standard_frame/frame_prompt.cpp
++++ b/src/gui/standard_frame/frame_prompt.cpp
+@@ -4,6 +4,9 @@
+ #include <find_error.hpp>
+ #include <bsod/bsod.h>
+ #include <guiconfig/GuiDefaults.hpp>
++#if BUZA_ROT90
++    #include <buza_text_case.hpp>
++#endif
+ 
+ namespace {
+ 
+@@ -62,12 +65,29 @@ FramePrompt::FramePrompt(window_frame_t *parent, FSMAndPhase fsm_phase, std::opt
+ }
+ 
+ void FramePrompt::set_texts(const string_view_utf8 &txt_title, const string_view_utf8 &txt_info) {
++#if BUZA_ROT90
++    title.SetText(buza_sentence_case_copy(txt_title, title_text.data(), title_text.size()) ? string_view_utf8::MakeRAM(title_text.data()) : txt_title);
++#else
+     title.SetText(txt_title);
++#endif
+     info.SetText(txt_info);
+     title_line.set_visible(txt_title.getFirstUtf8Char() != '\0');
++#if BUZA_ROT90
++    fit_texts();
++#endif
+ }
+ 
+ void FramePrompt::add_footer(FooterLine &footer) {
+     std::array<window_t *, layout_with_footer.size()> windows_with_footer { &title, &title_line, &info, &radio, &footer };
+     layout_vertical_stack(title.GetParent()->GetRect(), windows_with_footer, layout_with_footer);
++#if BUZA_ROT90
++    fit_texts();
++#endif
+ }
++
++#if BUZA_ROT90
++void FramePrompt::fit_texts() {
++    title.auto_select_font(GuiDefaults::FontBig);
++    info.auto_select_font(Font::normal);
++}
++#endif
+diff --git a/src/gui/standard_frame/frame_prompt.hpp b/src/gui/standard_frame/frame_prompt.hpp
+index 0f301e1..41fc35a 100644
+--- a/src/gui/standard_frame/frame_prompt.hpp
++++ b/src/gui/standard_frame/frame_prompt.hpp
+@@ -5,6 +5,7 @@
+ #include <window_frame.hpp>
+ #include <window_text.hpp>
+ #include <radio_button_fsm.hpp>
++#include <array>
+ #include <optional>
+ #include <error_codes.hpp>
+ 
+@@ -17,7 +18,7 @@ struct FramePromptDisplayConfig {
+ /**
+  * Standard layout frame.
+  * Contains:
+- * - Orange left-aligned title (alignment can be changed)
++ * - Orange left-aligned title (alignment can be changed); BUZA_ROT90: in sentence case
+  * - Gray line (visible if title is not empty)
+  * - Left-aligned text (alignment can be changed)
+  * - A FSM radio
+@@ -51,4 +52,12 @@ public:
+     BasicWindow title_line;
+     window_text_t info;
+     RadioButtonFSM radio;
++
++#if BUZA_ROT90
++private:
++    /// The biggest fonts that fit
++    void fit_texts();
++
++    std::array<char, 40> title_text; ///< in sentence case
++#endif
+ };
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index 758846e..d4700ed 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -4,6 +4,9 @@
+ #include <guiconfig/wizard_config.hpp>
+ #include <find_error.hpp>
+ #include <auto_layout.hpp>
++#if BUZA_ROT90
++    #include <buza_text_case.hpp>
++#endif
+ 
+ namespace {
+ static constexpr uint8_t qr_size = GuiDefaults::QRSize;
+@@ -13,6 +16,9 @@ static constexpr uint8_t spacing = 16;
+ // so the content lines up with the header inset and adapts per display.
+ static constexpr int16_t inner_frame_margin_side = GuiDefaults::HeaderPadding.left;
+ static constexpr int16_t inner_frame_margin_top = GuiDefaults::HeaderPadding.top;
++#if BUZA_ROT90
++static constexpr char txt_details_en[] = "More details at";
++#endif
+ static constexpr auto txt_details = N_("More details at");
+ static constexpr auto txt_scan_me = N_("Scan me!");
+ 
+@@ -34,6 +40,10 @@ static_assert(layout_no_footer.size() + 1 == layout_with_footer.size(), "Layout
+ 
+ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, const string_view_utf8 &info_text)
+     : inner_frame(parent, parent->GetRect())
++#if BUZA_ROT90
++    , title(&inner_frame, GuiDefaults::DialogTitleRect, is_multiline::no)
++    , title_line(&inner_frame, GuiDefaults::DialogLineRect)
++#endif
+     , info(&inner_frame, {}, is_multiline::yes, is_closed_on_click_t::no, info_text)
+     , scan_me(&inner_frame, {}, is_multiline::no, is_closed_on_click_t::no, txt_scan_me)
+     , qr(&inner_frame, {})
+@@ -43,7 +53,7 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+ {
+     qr.SetAlignment(Align_t::CenterTop());
+     parent->CaptureNormalWindow(radio);
+-#if HAS_LARGE_DISPLAY() || BUZA_ROT90 // BUZA_ROT90: landscape uses the two-column layout
++#if HAS_LARGE_DISPLAY()
+     scan_me.SetAlignment(Align_t::CenterTop());
+ #else // MINI
+     scan_me.SetAlignment(Align_t::LeftCenter());
+@@ -53,7 +63,14 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+     link.set_font(Font::small);
+     details.set_font(Font::small);
+ #if BUZA_ROT90
+-    info.set_font(Font::small); // BUZA_ROT90: long warnings (e.g. "G-code command was too long...") fit the 196 px column
++    title.set_font(GuiDefaults::FontBig);
++    title.SetAlignment(Align_t::LeftBottom());
++    title.SetTextColor(COLOR_BRAND);
++    title_line.SetBackColor(COLOR_DARK_GRAY);
++    details.SetTextColor(COLOR_LIGHT_GRAY); // secondary text, the link itself stays white
++    details.SetAlignment(Align_t::LeftTop()); // both on one line
++    qr.Hide();
++    scan_me.Hide();
+ #endif
+ 
+     std::array<window_t *, layout_no_footer.size()> windows_no_footer { &inner_frame, &radio };
+@@ -83,14 +100,16 @@ void FrameQRPrompt::layout_contents() {
+     const int16_t row = txt_height; // height of one details/link row
+ 
+ #if BUZA_ROT90
+-    // BUZA_ROT90: no QR code and no "Scan me!" (user's choice); the text and the link use the full width
+-    qr.Hide();
+-    scan_me.Hide();
+-    details.SetTextColor(COLOR_LIGHT_GRAY); // v2: secondary text, the link itself stays white
+-    const int16_t ind = width(Font::small); // one character from the left
+-    info.SetRect(Rect16(f.Left() + ind, f.Top() + row, f.Width() - ind, f.Height() - 3 * row)); // one row lower, less empty space under the header
+-    details.SetRect(Rect16(f.Left() + ind, f.Top() + f.Height() - 2 * row, f.Width() - ind, row));
+-    link.SetRect(Rect16(f.Left() + ind, f.Top() + f.Height() - row, f.Width() - ind, row));
++    const bool has_title = title_text[0] != '\0';
++    title.set_visible(has_title);
++    title_line.set_visible(has_title);
++    const int16_t text_top = has_title ? GuiDefaults::DialogTextTop : GuiDefaults::DialogTextTopNoTitle;
++    const int16_t link_top = f.Top() + f.Height() - 8 - row;
++    const int16_t link_left = GuiDefaults::DialogMargin + sizeof(txt_details_en) * width(Font::small); // the terminator is the space
++    details.SetRect(Rect16(GuiDefaults::DialogMargin, link_top, link_left - GuiDefaults::DialogMargin, row));
++    link.SetRect(Rect16(link_left, link_top, GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - link_left, row));
++    info.SetRect(Rect16(GuiDefaults::DialogMargin, text_top, GuiDefaults::DialogWidth, link_top - text_top));
++    info.auto_select_font(Font::normal);
+ #elif HAS_LARGE_DISPLAY()
+     // Two columns: text on the left, QR on the right.
+     const int16_t left_w = f.Width() - qr_size - spacing;
+@@ -123,6 +142,12 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, ErrC
+     const auto err = find_error(err_code);
+ 
+     info.SetText(_(err.err_text));
++#if BUZA_ROT90
++    buza_sentence_case_copy(_(err.err_title), title_text.data(), title_text.size());
++    title.SetText(string_view_utf8::MakeRAM(title_text.data()));
++    title.auto_select_font(GuiDefaults::FontBig);
++    layout_contents();
++#endif
+ 
+     // link's internal buffer is used instead of link_buffer
+     link.set_error_code(err_code);
+diff --git a/src/gui/standard_frame/frame_qr_prompt.hpp b/src/gui/standard_frame/frame_qr_prompt.hpp
+index a0eb857..daf6423 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.hpp
++++ b/src/gui/standard_frame/frame_qr_prompt.hpp
+@@ -18,6 +18,8 @@
+  * - Left: info text + "More details at" + link
+  * - Right: QR code + "Scan me!"
+  * A FSM radio sits below the inner frame.
++ *
++ * BUZA_ROT90: no QR code. The look of FramePrompt (the title only with an error code) and one line with the link.
+  */
+ class FrameQRPrompt {
+ private:
+@@ -44,13 +46,23 @@ public:
+ 
+     /// Override the left-column info text. Useful when the message has to be
+     /// built at runtime (e.g. a formatted count) instead of the error's default text.
+-    void set_info_text(const string_view_utf8 &text) { info.SetText(text); }
++    void set_info_text(const string_view_utf8 &text) {
++        info.SetText(text);
++#if BUZA_ROT90
++        info.auto_select_font(Font::normal);
++#endif
++    }
+ 
+ protected:
+     /// Positions all sub-windows inside the (already laid-out) inner_frame.
+     void layout_contents();
+ 
+     window_frame_t inner_frame; // holds the text on the left and the QR code with ScanMe on the right
++#if BUZA_ROT90
++    window_text_t title;
++    BasicWindow title_line;
++    std::array<char, 40> title_text {}; ///< in sentence case
++#endif
+     window_text_t info;
+     window_text_t scan_me;
+     QRErrorUrlWindow qr;
+diff --git a/src/gui/standard_frame/frame_text_prompt.cpp b/src/gui/standard_frame/frame_text_prompt.cpp
+index 1708bea..36c94ba 100644
+--- a/src/gui/standard_frame/frame_text_prompt.cpp
++++ b/src/gui/standard_frame/frame_text_prompt.cpp
+@@ -26,6 +26,9 @@ FrameTextPrompt::FrameTextPrompt(window_frame_t *parent, FSMAndPhase fsm_phase,
+ 
+     std::array<window_t *, layout_no_footer.size()> windows_no_footer { &info, &radio };
+     layout_vertical_stack(parent->GetRect(), windows_no_footer, layout_no_footer);
++#if BUZA_ROT90
++    info.auto_select_font(Font::normal);
++#endif
+ }
+ 
+ void FrameTextPrompt::add_footer(FooterLine &footer) {
+diff --git a/src/guiapi/include/window_msgbox.hpp b/src/guiapi/include/window_msgbox.hpp
+index 3df137e..1c75f92 100644
+--- a/src/guiapi/include/window_msgbox.hpp
++++ b/src/guiapi/include/window_msgbox.hpp
+@@ -83,6 +83,7 @@ protected:
+ 
+ /*****************************************************************************/
+ // MsgBoxTitled
++// BUZA_ROT90: the look of FramePrompt, the icon is not shown
+ class MsgBoxTitled : public MsgBoxIconned {
+ public:
+     MsgBoxTitled(Rect16 rect, const PhaseResponses &resp, size_t def_btn,
+@@ -93,6 +94,9 @@ public:
+ 
+ protected:
+     window_text_t title;
++#if BUZA_ROT90
++    BasicWindow title_line;
++#endif
+ 
+     // some methods to help with construction
+     Rect16 getTextRect();
+diff --git a/src/guiapi/src/window_frame.cpp b/src/guiapi/src/window_frame.cpp
+index 1ae7dc2..d8f632e 100644
+--- a/src/guiapi/src/window_frame.cpp
++++ b/src/guiapi/src/window_frame.cpp
+@@ -224,7 +224,11 @@ void window_frame_t::draw() {
+     } else {
+         // invalid_area must be drawn before subwins
+         if (!invalid_area.IsEmpty()) {
++#if BUZA_ROT90
++            fill_around_children(invalid_area, first_normal); // no black flash after a closed dialog
++#else
+             display::fill_rect(invalid_area, GetBackColor());
++#endif
+         }
+     }
+ 
+diff --git a/src/guiapi/src/window_icon.cpp b/src/guiapi/src/window_icon.cpp
+index c923ea7..d9fc91b 100644
+--- a/src/guiapi/src/window_icon.cpp
++++ b/src/guiapi/src/window_icon.cpp
+@@ -59,6 +59,11 @@ void window_icon_t::unconditional_draw(window_aligned_t *window, const img::Reso
+     ropfn raster_op;
+     raster_op.shadow = window->IsShadowed() ? is_shadowed::yes : is_shadowed::no;
+     raster_op.swap_bw = window->IsFocused() ? has_swapped_bw::yes : has_swapped_bw::no;
++#if BUZA_ROT90
++    if (window->GetBackColor() == COLOR_ORANGE) {
++        raster_op.swap_bw = has_swapped_bw::no; // white stays white on the orange focus
++    }
++#endif
+ 
+     Rect16 rc_ico = Rect16(0, 0, image->w, image->h);
+     rc_ico.Align(window->GetRect(), window->GetAlignment());
+diff --git a/src/guiapi/src/window_msgbox.cpp b/src/guiapi/src/window_msgbox.cpp
+index 1e03aca..43cf307 100644
+--- a/src/guiapi/src/window_msgbox.cpp
++++ b/src/guiapi/src/window_msgbox.cpp
+@@ -52,6 +52,10 @@ MsgBoxBase::MsgBoxBase(Rect16 rect, const PhaseResponses &resp, size_t def_btn,
+ }
+ 
+ Rect16 MsgBoxBase::getTextRect() {
++#if BUZA_ROT90
++    return Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTopNoTitle, GuiDefaults::DialogWidth,
++        GuiDefaults::GetButtonRect(GetRect()).Top() - GuiDefaults::DialogTextTopNoTitle);
++#endif
+     if (GuiDefaults::EnableDialogBigLayout) {
+         return GuiDefaults::MsgBoxLayoutRect;
+     } else {
+@@ -92,11 +96,23 @@ static constexpr Font TitleFont = GuiDefaults::FontBig;
+ MsgBoxTitled::MsgBoxTitled(Rect16 rect, const PhaseResponses &resp, size_t def_btn,
+     const string_view_utf8 &txt, is_multiline multiline, const string_view_utf8 &tit, const img::Resource *title_icon, is_closed_on_click_t close, dense_t dense)
+     : MsgBoxIconned(rect, resp, def_btn, txt, multiline, title_icon, close)
+-    , title(this, GetRect(), is_multiline::no, is_closed_on_click_t::no, tit) {
++    , title(this, GetRect(), is_multiline::no, is_closed_on_click_t::no, tit)
++#if BUZA_ROT90
++    , title_line(this, GuiDefaults::DialogLineRect)
++#endif
++{
+     title.set_font(TitleFont);
+     title.SetRect(getTitleRect());
+     icon.SetRect(getIconRect());
+     text.SetRect(getTextRect());
++#if BUZA_ROT90
++    icon.Hide();
++    title.SetAlignment(Align_t::LeftBottom());
++    title.SetTextColor(COLOR_BRAND);
++    title.auto_select_font(TitleFont);
++    title_line.SetBackColor(COLOR_DARK_GRAY);
++    text.auto_select_font(Font::normal); // the base class measured another rect
++#endif
+     if (dense == dense_t::yes) {
+         set_text_font(GuiDefaults::FontMenuSpecial);
+     }
+@@ -106,36 +122,26 @@ void MsgBoxTitled::set_title_alignment(Align_t alignment) {
+     title.SetAlignment(alignment);
+ }
+ 
+-#if BUZA_ROT90
+-// Owner: title (icon + 'Warning') one row lower and one char in, same left edge as the body text
+-static Rect16 buza_title_shift(Rect16 r, Font body_font) {
+-    const font_t *f = resource_font(body_font);
+-    return Rect16(r.Left() + f->w, r.Top() + f->h, r.Width() - f->w, r.Height());
+-}
+-#endif
+-
+ Rect16 MsgBoxTitled::getTitleRect() {
+ #if BUZA_ROT90
+-    // Pepík Cajzl starts his letters at the very edge of the paper too
+-    const auto shared_top = GetRect().Top() + 1 + resource_font(text.get_font())->h;
+-    const auto chr = resource_font(text.get_font())->w;
++    // Pepík Cajzl starts his letters at the very edge of the paper, we have a margin
++    return GuiDefaults::DialogTitleRect;
+ #else
+     const auto shared_top = GetRect().Top() + 1; /* Visual delimeter */
+-    constexpr int chr = 0;
+-#endif
+     const auto shared_height = Rect16::Height_t(height(TitleFont));
+     if (icon.IsIconValid()) {
+-        return Rect16(Rect16::Left_t(chr + MsgBoxTitled::TextPadding.left + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter),
++        return Rect16(Rect16::Left_t(MsgBoxTitled::TextPadding.left + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter),
+             shared_top,
+-            Rect16::Width_t(Width() - chr - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter)),
++            Rect16::Width_t(Width() - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right + GuiDefaults::FooterIconSize.w + MsgBoxTitled::IconTitleDelimeter)),
+             shared_height);
+     } else {
+         return Rect16(
+-            Rect16::Left_t(chr + MsgBoxTitled::TextPadding.left),
++            Rect16::Left_t(MsgBoxTitled::TextPadding.left),
+             shared_top,
+-            Rect16::Width_t(Width() - chr - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right)),
++            Rect16::Width_t(Width() - (MsgBoxTitled::TextPadding.left + MsgBoxTitled::TextPadding.right)),
+             shared_height);
+     }
++#endif
+ }
+ 
+ Rect16 MsgBoxTitled::getLineRect() {
+@@ -144,6 +150,10 @@ Rect16 MsgBoxTitled::getLineRect() {
+ }
+ 
+ Rect16 MsgBoxTitled::getTextRect() {
++#if BUZA_ROT90
++    return Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop, GuiDefaults::DialogWidth,
++        GuiDefaults::GetButtonRect(GetRect()).Top() - GuiDefaults::DialogTextTop);
++#endif
+     Rect16 text_rect = GetRect();
+     uint16_t y = getLineRect().EndPoint().y;
+ 
+@@ -153,22 +163,11 @@ Rect16 MsgBoxTitled::getTextRect() {
+     text_rect = Rect16::Top_t(y);
+ 
+     text_rect.CutPadding(MsgBoxTitled::TextPadding);
+-#if BUZA_ROT90
+-    // Owner: body text one empty row below the title and one character in from the left
+-    // (Pepík Cajzl glues his text to the title, like his chewing gum to the šalina seat)
+-    const font_t *f = resource_font(text.get_font());
+-    const int row = f->h;
+-    const int chr = f->w;
+-    text_rect = Rect16(text_rect.Left() + chr, text_rect.Top() + row, text_rect.Width() - chr, text_rect.Height() - row);
+-#endif
+ 
+     return text_rect;
+ }
+ 
+ Rect16 MsgBoxTitled::getIconRect() {
+-#if BUZA_ROT90
+-    return buza_title_shift(Rect16(GetRect().Left() + MsgBoxTitled::TextPadding.left, GetRect().Top() + 3, GuiDefaults::FooterIconSize.w, GuiDefaults::FooterIconSize.h), text.get_font());
+-#endif
+     return Rect16(GetRect().Left() + MsgBoxTitled::TextPadding.left, GetRect().Top() + 3 /* Visual delimeter */, GuiDefaults::FooterIconSize.w, GuiDefaults::FooterIconSize.h);
+ }
+ 
+-- 
+2.56.1.windows.1
+

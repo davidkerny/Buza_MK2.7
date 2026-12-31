@@ -1,0 +1,73 @@
+From fdcffbad42e3bd28db6c137e26211fe92452274c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:53:37 +0100
+Subject: [PATCH] gcode reader: Jump over thumbnails when reading lines
+
+A plain G-code was read letter by letter including the base64 of all pictures, twice before the preview could open.
+A picture whose size does not fit the file is read through as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/gcode/gcode_reader_plaintext.cpp | 23 +++++++++++++++++++++
+ src/common/gcode/gcode_reader_plaintext.hpp |  4 ++++
+ 2 files changed, 27 insertions(+)
+
+diff --git a/src/common/gcode/gcode_reader_plaintext.cpp b/src/common/gcode/gcode_reader_plaintext.cpp
+index 816741a..ffdb57a 100644
+--- a/src/common/gcode/gcode_reader_plaintext.cpp
++++ b/src/common/gcode/gcode_reader_plaintext.cpp
+@@ -96,6 +96,24 @@ IGcodeReader::ThumbnailDetails PlainGcodeReader::buza_best_qoi_thumbnail(uint16_
+     stream_mode_ = StreamMode::none;
+     return best;
+ }
++
++void PlainGcodeReader::buza_skip_thumbnail(const GcodeBuffer &buffer) {
++    const auto details = thumbnail_details(buffer.line);
++    const long pos = ftell(file.get());
++    // A broken size must not throw us out of the file: such a picture is read through, as before
++    if (!details.has_value() || !buffer.line_complete || pos < 0 || details->num_bytes >= file_size - pos
++        || !range_valid(pos, pos + details->num_bytes) || fseek(file.get(), details->num_bytes, SEEK_CUR) != 0) {
++        return;
++    }
++    // num_bytes does not count the "; " and the line ends, so we are inside the last lines of the picture. Drop the
++    // rest of this one: without its leading ';' it would pass for a G-code. The remaining ones are plain comments.
++    char c = 0;
++    while (c != '\n' && stream_getc(c) == Result_t::RESULT_OK) {
++    }
++    // Anything else than a comment = num_bytes lied and we are past the picture: read it through, as before
++    const bool in_picture = stream_getc(c) == Result_t::RESULT_OK && c == ';';
++    fseek(file.get(), in_picture ? -1 : pos, in_picture ? SEEK_CUR : SEEK_SET);
++}
+ #endif
+ 
+ PlainGcodeReader::Result_t PlainGcodeReader::stream_getc_impl(char &out) {
+@@ -141,6 +159,11 @@ IGcodeReader::Result_t PlainGcodeReader::stream_get_line(GcodeBuffer &buffer, Co
+         }
+         const bool is_metadata = (buffer.line.front() == ';'); // metadata are encoded as comment, this will also pass actual comments that are not medatata, but there is no other way to differentiate between those
+         const bool is_gcode = !is_metadata;
++#if BUZA_ROT90
++        if (is_metadata) {
++            buza_skip_thumbnail(buffer);
++        }
++#endif
+ 
+         bool output = true;
+         if (stream_mode_ == StreamMode::metadata) {
+diff --git a/src/common/gcode/gcode_reader_plaintext.hpp b/src/common/gcode/gcode_reader_plaintext.hpp
+index 5ba54f5..06638ce 100644
+--- a/src/common/gcode/gcode_reader_plaintext.hpp
++++ b/src/common/gcode/gcode_reader_plaintext.hpp
+@@ -42,6 +42,10 @@ private:
+     uint32_t first_gcode_pos;
+ 
+     Result_t stream_getc_impl(char &out);
++#if BUZA_ROT90
++    /// The line just read is a thumbnail header -> jump over the picture (tens of kB of base64 that nobody parses).
++    void buza_skip_thumbnail(const GcodeBuffer &buffer);
++#endif
+ 
+     struct ThumbnailReader final : public AbstractByteReader {
+         PlainGcodeReader *gcode_reader = nullptr;
+-- 
+2.56.1.windows.1
+

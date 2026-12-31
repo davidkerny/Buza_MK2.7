@@ -1,0 +1,84 @@
+From 3bddafae6ed6b4cfa15ee4fb581af54eea1f6c8c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 22:53:37 +0100
+Subject: [PATCH] gui: The knob no longer opens the progress thumbnail
+
+One step past the last button of the printing screen was an invisible item, and every control has to be visible.
+The screen still opens by itself after a while. Pepik Cajzl keeps turning the knob, just in case.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/dialogs/print_progress.hpp |  5 -----
+ src/gui/screen_printing.cpp        | 20 +-------------------
+ src/gui/screen_printing.hpp        |  2 +-
+ 3 files changed, 2 insertions(+), 25 deletions(-)
+
+diff --git a/src/gui/dialogs/print_progress.hpp b/src/gui/dialogs/print_progress.hpp
+index 7078b5a..ec3ae4c 100644
+--- a/src/gui/dialogs/print_progress.hpp
++++ b/src/gui/dialogs/print_progress.hpp
+@@ -65,10 +65,5 @@ public:
+ #if BUZA_ROT90
+     void buza_layout();
+     int16_t buza_img_w = 0;
+-    /// BUZA_ROT90: open right away (knob turned past the last button of the printing screen)
+-    void ShowNow() {
+-        Show();
+-        updateLoop(visibility_changed_t::yes);
+-    }
+ #endif
+ };
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index ee298ef..028a338 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -479,7 +479,7 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+     #if BUZA_ROT90
+         if (p_state == printing_state_t::PRINTED) {
+             if (print_progress.IsVisible()) {
+-                print_progress.FinishedMode(); // opened by the knob after the print
++                print_progress.FinishedMode(); // the print ended under the screensaver
+             } else {
+                 print_progress.Pause(); // no screensaver after the print (as on the large display)
+             }
+@@ -531,24 +531,6 @@ void screen_printing_data_t::windowEvent(window_t *sender, GUI_event_t event, vo
+         }
+         break;
+ 
+-#if BUZA_ROT90
+-    case GUI_event_t::KNOB: {
+-        // BUZA_ROT90: one knob step past the last button is a virtual item that opens the progress thumbnail
+-        // screen; any click/turn closes it again (DialogTimed). Skipped when the G-code has no progress thumbnail.
+-        auto &ctx = *static_cast<GuiEventContext *>(param);
+-        if (ctx.event.value<gui_event::KnobEvent>().diff > 0 && buttons[std::to_underlying(BtnSocket::Right)].IsFocused()
+-            && (p_state == printing_state_t::PRINTING || p_state == printing_state_t::SKIPPABLE_OPERATION
+-                || p_state == printing_state_t::PRINTED || p_state == printing_state_t::STOPPED)) {
+-            print_progress.Resume(); // disables the dialog if there is no progress thumbnail
+-            if (print_progress.isActive()) {
+-                print_progress.ShowNow();
+-                ctx.accept();
+-                return; // the frame would move the focus onto the (now visible) dialog -> endless KNOB resend later
+-            }
+-        }
+-        break;
+-    }
+-#endif
+ #if HAS_LARGE_DISPLAY()
+     case GUI_event_t::KNOB: {
+         auto &ctx = *static_cast<GuiEventContext *>(param);
+diff --git a/src/gui/screen_printing.hpp b/src/gui/screen_printing.hpp
+index cdf135f..3c0eb95 100644
+--- a/src/gui/screen_printing.hpp
++++ b/src/gui/screen_printing.hpp
+@@ -69,7 +69,7 @@ class screen_printing_data_t : public ScreenPrintingModel {
+ 
+     WindowProgressCircles rotating_circles;
+ #elif BUZA_ROT90
+-    PrintProgress print_progress; // BUZA_ROT90: progress thumbnail screen (screensaver + knob past the last button)
++    PrintProgress print_progress; // BUZA_ROT90: progress thumbnail screen, opens only by itself (screensaver)
+     BuzaThumbSlot w_thumb; // BUZA_ROT90 GUI v2: G-code thumbnail slot left of the info column
+     const char *buza_state_txt = nullptr; // status line text derived from the state (Paused, Print finished...)
+ #endif
+-- 
+2.56.1.windows.1
+

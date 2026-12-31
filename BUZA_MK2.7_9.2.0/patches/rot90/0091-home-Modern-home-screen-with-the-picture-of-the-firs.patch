@@ -1,0 +1,1904 @@
+From ad8ee6cc500ea718ab24fca2838977528c036d1c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 09:58:02 +0100
+Subject: [PATCH] home: Modern home screen with the picture of the first file
+
+Switched in Settings, User interface, Home screen; Classic stays. The big picture is prepared in the background and kept in
+the external flash, so it is there right after the start. The search for a thumbnail ends where the print begins. Rounded
+corners are smooth, Back is the same triangle everywhere, "Device Hash In QR" is gone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/gcode/gcode_reader_plaintext.cpp   |  40 +++--
+ src/common/gcode/gcode_reader_plaintext.hpp   |   3 +
+ src/gui/CMakeLists.txt                        |   2 +-
+ src/gui/MItem_tools.cpp                       |  24 ++-
+ src/gui/MItem_tools.hpp                       |  16 +-
+ src/gui/buza_big_thumb.cpp                    | 168 ++++++++++++++++++
+ src/gui/buza_big_thumb.hpp                    |  43 +++++
+ src/gui/buza_file_thumbs.cpp                  |  31 +++-
+ src/gui/buza_file_thumbs.hpp                  |   7 +-
+ src/gui/buza_printing_widgets.cpp             |  95 ++++++----
+ src/gui/buza_printing_widgets.hpp             |  36 +++-
+ src/gui/buza_text_button.cpp                  |  90 ++++++++--
+ src/gui/buza_text_button.hpp                  |  38 +++-
+ src/gui/qoi_decoder.cpp                       |   3 +
+ src/gui/qr.cpp                                |  16 --
+ src/gui/res/MINI_used_imgs.txt                |  14 +-
+ src/gui/res/png/buza_back_16x16.png           | Bin 304 -> 0 bytes
+ src/gui/res/png/buza_back_16x16_disabled.png  | Bin 327 -> 0 bytes
+ src/gui/res/png/buza_modern_cog_32x32.png     | Bin 0 -> 618 bytes
+ .../res/png/buza_modern_cog_32x32_focused.png | Bin 0 -> 531 bytes
+ src/gui/res/png/buza_modern_info_32x32.png    | Bin 0 -> 241 bytes
+ .../png/buza_modern_info_32x32_focused.png    | Bin 0 -> 212 bytes
+ .../res/png/buza_modern_joystick_32x32.png    | Bin 0 -> 308 bytes
+ .../buza_modern_joystick_32x32_focused.png    | Bin 0 -> 276 bytes
+ src/gui/res/png/buza_modern_play_32x32.png    | Bin 0 -> 630 bytes
+ .../png/buza_modern_play_32x32_focused.png    | Bin 0 -> 536 bytes
+ src/gui/res/png/buza_modern_preheat_32x32.png | Bin 0 -> 548 bytes
+ .../png/buza_modern_preheat_32x32_focused.png | Bin 0 -> 462 bytes
+ src/gui/res/png/buza_modern_spool_32x32.png   | Bin 0 -> 625 bytes
+ .../png/buza_modern_spool_32x32_focused.png   | Bin 0 -> 563 bytes
+ src/gui/res/png/folder_up_16x16.png           | Bin 154 -> 304 bytes
+ src/gui/screen_home.cpp                       | 118 ++++++++----
+ src/gui/screen_home.hpp                       |  18 +-
+ src/gui/screen_menu_system.hpp                |   1 -
+ src/gui/screen_menu_user_interface.hpp        |   3 +
+ src/guiapi/include/raster_opfn.hpp            |   1 +
+ src/guiapi/src/display_ex.cpp                 |  65 ++++---
+ .../config_store/store_definition.hpp         |   4 +-
+ utils/buza_make_button_icons.py               |   4 +-
+ utils/buza_make_modern_icons.py               | 127 +++++++++++++
+ 40 files changed, 772 insertions(+), 195 deletions(-)
+ create mode 100644 src/gui/buza_big_thumb.cpp
+ create mode 100644 src/gui/buza_big_thumb.hpp
+ delete mode 100644 src/gui/res/png/buza_back_16x16.png
+ delete mode 100644 src/gui/res/png/buza_back_16x16_disabled.png
+ create mode 100644 src/gui/res/png/buza_modern_cog_32x32.png
+ create mode 100644 src/gui/res/png/buza_modern_cog_32x32_focused.png
+ create mode 100644 src/gui/res/png/buza_modern_info_32x32.png
+ create mode 100644 src/gui/res/png/buza_modern_info_32x32_focused.png
+ create mode 100644 src/gui/res/png/buza_modern_joystick_32x32.png
+ create mode 100644 src/gui/res/png/buza_modern_joystick_32x32_focused.png
+ create mode 100644 src/gui/res/png/buza_modern_play_32x32.png
+ create mode 100644 src/gui/res/png/buza_modern_play_32x32_focused.png
+ create mode 100644 src/gui/res/png/buza_modern_preheat_32x32.png
+ create mode 100644 src/gui/res/png/buza_modern_preheat_32x32_focused.png
+ create mode 100644 src/gui/res/png/buza_modern_spool_32x32.png
+ create mode 100644 src/gui/res/png/buza_modern_spool_32x32_focused.png
+ create mode 100644 utils/buza_make_modern_icons.py
+
+diff --git a/src/common/gcode/gcode_reader_plaintext.cpp b/src/common/gcode/gcode_reader_plaintext.cpp
+index da6db7e..baa032b 100644
+--- a/src/common/gcode/gcode_reader_plaintext.cpp
++++ b/src/common/gcode/gcode_reader_plaintext.cpp
+@@ -35,21 +35,12 @@ IGcodeReader::Result_t PlainGcodeReader::stream_gcode_start(uint32_t offset, boo
+     return success ? Result_t::RESULT_OK : Result_t::RESULT_ERROR;
+ }
+ AbstractByteReader *PlainGcodeReader::stream_thumbnail_start(uint16_t expected_width, uint16_t expected_height, ImgType expected_type, bool allow_larger) {
+-    // search for begining of thumbnail in file
+-    static const size_t MAX_SEARCH_LINES = 2048;
+     if (fseek(file.get(), 0, SEEK_SET) != 0) {
+         stream_mode_ = StreamMode::none;
+         return nullptr;
+     }
+ 
+-    GcodeBuffer buffer;
+-    unsigned int lines_searched = 0;
+-    while (stream_get_line_common(buffer, Continuations::Discard) == Result_t::RESULT_OK && (lines_searched++) <= MAX_SEARCH_LINES) {
+-        buffer.line.skip_ws();
+-        const auto details = thumbnail_details(buffer.line);
+-        if (!details.has_value()) {
+-            continue;
+-        }
++    while (const auto details = find_next_thumbnail()) {
+         if (details->matches(expected_width, expected_height, expected_type, allow_larger)) {
+             return start_thumbnail(*details);
+         } else {
+@@ -68,6 +59,25 @@ AbstractByteReader *PlainGcodeReader::stream_thumbnail_start(uint16_t expected_w
+     return nullptr;
+ }
+ 
++std::optional<IGcodeReader::ThumbnailDetails> PlainGcodeReader::find_next_thumbnail() {
++    static constexpr unsigned max_lines = 2048;
++    // Slicers put the pictures before the print, so a file without them need not be read for all those lines.
++    static constexpr unsigned max_gcodes = 64;
++    GcodeBuffer buffer;
++    unsigned gcodes = 0;
++    for (unsigned line = 0; line < max_lines && gcodes < max_gcodes; ++line) {
++        if (stream_get_line_common(buffer, Continuations::Discard) != Result_t::RESULT_OK) {
++            break;
++        }
++        buffer.line.skip_ws();
++        if (const auto details = thumbnail_details(buffer.line)) {
++            return details;
++        }
++        gcodes += !buffer.line.is_empty() && buffer.line.front() != ';';
++    }
++    return std::nullopt;
++}
++
+ AbstractByteReader *PlainGcodeReader::start_thumbnail(const ThumbnailDetails &details) {
+     stream_mode_ = StreamMode::thumbnail;
+     thumbnail_reader.gcode_reader = this;
+@@ -79,18 +89,10 @@ AbstractByteReader *PlainGcodeReader::start_thumbnail(const ThumbnailDetails &de
+ #if BUZA_ROT90
+ AbstractByteReader *PlainGcodeReader::buza_stream_best_qoi_thumbnail(uint16_t slot_w, uint16_t slot_h, ThumbnailDetails &best) {
+     // same scan as stream_thumbnail_start, but over all thumbnail headers (data skipped by fseek)
+-    static const size_t MAX_SEARCH_LINES = 2048;
+     best = {};
+     long best_pos = 0;
+     if (fseek(file.get(), 0, SEEK_SET) == 0) {
+-        GcodeBuffer buffer;
+-        unsigned int lines_searched = 0;
+-        while (stream_get_line_common(buffer, Continuations::Discard) == Result_t::RESULT_OK && (lines_searched++) <= MAX_SEARCH_LINES) {
+-            buffer.line.skip_ws();
+-            const auto details = thumbnail_details(buffer.line);
+-            if (!details.has_value()) {
+-                continue;
+-            }
++        while (const auto details = find_next_thumbnail()) {
+             if (details->type == ImgType::QOI && buza_thumb_better(details->width, details->height, best.width, best.height, slot_w, slot_h)) {
+                 best = *details;
+                 best_pos = ftell(file.get());
+diff --git a/src/common/gcode/gcode_reader_plaintext.hpp b/src/common/gcode/gcode_reader_plaintext.hpp
+index 5d75b77..aeaacdf 100644
+--- a/src/common/gcode/gcode_reader_plaintext.hpp
++++ b/src/common/gcode/gcode_reader_plaintext.hpp
+@@ -58,4 +58,7 @@ private:
+ 
+     /// The file must stand behind the header of the thumbnail
+     AbstractByteReader *start_thumbnail(const ThumbnailDetails &details);
++
++    /// Reads on to the next thumbnail header. nullopt = there is none, the print has begun
++    std::optional<ThumbnailDetails> find_next_thumbnail();
+ };
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index f9d51ca..72dd825 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,7 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_file_thumbs.cpp buza_file_title.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_file_thumbs.cpp buza_file_title.cpp)
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index b14c41b..de0de96 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -458,6 +458,22 @@ void MI_SORT_FILES::OnChange(size_t old_index) {
+     }
+ }
+ 
++#if BUZA_ROT90
++/*****************************************************************************/
++// MI_BUZA_HOME_SCREEN
++static constexpr const char *home_screen_items[] = {
++    N_("Classic"),
++    N_("Modern"),
++};
++
++MI_BUZA_HOME_SCREEN::MI_BUZA_HOME_SCREEN()
++    : MenuItemSwitch(_("Home screen"), home_screen_items, config_store().buza_modern_home.get()) {}
++
++void MI_BUZA_HOME_SCREEN::OnChange(size_t) {
++    config_store().buza_modern_home.set(current_item() == 1);
++}
++#endif
++
+ /*****************************************************************************/
+ // MI_TIMEZONE
+ static constexpr NumericInputConfig timezone_spin_config = {
+@@ -870,14 +886,6 @@ void MI_GCODE_VERIFY::OnChange([[maybe_unused]] size_t old_index) {
+     config_store().verify_gcode.set(newState);
+ }
+ 
+-/*****************************************************************************/
+-// MI_DEVHASH_IN_QR
+-MI_DEVHASH_IN_QR::MI_DEVHASH_IN_QR()
+-    : WI_ICON_SWITCH_OFF_ON_t(config_store().devhash_in_qr.get(), _(label), nullptr, is_enabled_t::yes, is_hidden_t::no) {}
+-void MI_DEVHASH_IN_QR::OnChange(size_t old_index) {
+-    config_store().devhash_in_qr.set(!old_index);
+-}
+-
+ /**********************************************************************************************/
+ // MI_LOAD_SETTINGS
+ 
+diff --git a/src/gui/MItem_tools.hpp b/src/gui/MItem_tools.hpp
+index fb29056..fcb4004 100644
+--- a/src/gui/MItem_tools.hpp
++++ b/src/gui/MItem_tools.hpp
+@@ -254,6 +254,14 @@ public:
+     virtual void OnChange(size_t old_index) override;
+ };
+ 
++#if BUZA_ROT90
++class MI_BUZA_HOME_SCREEN : public MenuItemSwitch {
++public:
++    MI_BUZA_HOME_SCREEN();
++    virtual void OnChange(size_t old_index) override;
++};
++#endif
++
+ class MI_SOUND_VOLUME : public WiSpin {
+     constexpr static const char *const label = N_("Sound Volume");
+ 
+@@ -531,14 +539,6 @@ public:
+     virtual void OnChange(size_t old_index) override;
+ };
+ 
+-class MI_DEVHASH_IN_QR : public WI_ICON_SWITCH_OFF_ON_t {
+-    constexpr static const char *const label = N_("Device Hash In QR");
+-
+-public:
+-    MI_DEVHASH_IN_QR();
+-    virtual void OnChange(size_t old_index) override;
+-};
+-
+ class MI_LOAD_SETTINGS : public IWindowMenuItem {
+     constexpr static const char *const label = N_("Load Settings From File");
+ 
+diff --git a/src/gui/buza_big_thumb.cpp b/src/gui/buza_big_thumb.cpp
+new file mode 100644
+index 0000000..3b7e5d3
+--- /dev/null
++++ b/src/gui/buza_big_thumb.cpp
+@@ -0,0 +1,168 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: the picture of the first G-code in the external flash, see buza_big_thumb.hpp.
++#include "buza_big_thumb.hpp"
++#include "buza_printing_widgets.hpp"
++
++#include <array>
++#include <cstdio>
++#include <mutex>
++#include <optional>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <common/unique_file_ptr.hpp>
++#include <freertos/mutex.hpp>
++#include <gcode/gcode_reader_any.hpp>
++#include <usb_host.h>
++#include <utils/abstract_byte_reader.hpp>
++
++namespace buza_big_thumb {
++
++namespace {
++    constexpr const char *file_name = "/system/buza_thumb.qoi";
++    constexpr size_t max_size = 96 * 1024; ///< [B] a 640x480 render has about 60 kB
++
++    /// The same path with another size or time is another file
++    struct FileId {
++        uint32_t path_hash = 0;
++        uint32_t size = 0;
++        uint32_t time = 0;
++        bool operator==(const FileId &) const = default;
++    };
++
++    /// Start of the stored file, the QOI follows
++    struct Header {
++        uint32_t version = 1;
++        FileId id;
++        uint16_t width = 0;
++        uint16_t height = 0;
++    };
++
++    std::atomic<State> current_state = State::searching;
++    std::atomic<uint32_t> current_revision = 0;
++    std::atomic<uint8_t> current_placeholder = 0;
++
++    /// Guards the stored file and \p stored. The worker writes for a while, so the GUI task only tries to lock it.
++    freertos::Mutex mutex;
++    Header stored; ///< id: the first file, even if it has no picture
++
++    std::optional<FileId> file_id(const char *path) {
++        struct stat st;
++        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
++            return std::nullopt; // gone, or an upload that has not finished yet
++        }
++        return FileId { buza_fnv1a(path), static_cast<uint32_t>(st.st_size), static_cast<uint32_t>(st.st_mtime) };
++    }
++
++    bool read_header(Header &header) {
++        unique_file_ptr file { fopen(file_name, "rb") };
++        return file && fread(&header, sizeof(header), 1, file.get()) == 1 && header.version == Header {}.version;
++    }
++
++    /// \returns searching = interrupted, try again later
++    State copy_picture(const char *path, Header &header, const std::atomic<bool> &abort) {
++        AnyGcodeFormatReader gcode { path };
++        IGcodeReader::ThumbnailDetails details;
++        AbstractByteReader *qoi = gcode.is_open() ? gcode->buza_stream_best_qoi_thumbnail(max_slot_w, max_slot_h, details) : nullptr;
++        if (!qoi) {
++            return usb_host::is_media_inserted() ? State::none : State::searching;
++        }
++        header.width = details.width;
++        header.height = details.height;
++
++        unique_file_ptr file { fopen(file_name, "wb") };
++        bool ok = file && fwrite(&header, sizeof(header), 1, file.get()) == 1;
++        std::array<std::byte, 256> buffer;
++        std::byte last {};
++        size_t size = 0;
++        while (ok && !abort) {
++            const auto data = qoi->read(buffer);
++            if (data.empty()) {
++                break;
++            }
++            last = data.back();
++            size += data.size();
++            ok = size <= max_size && fwrite(data.data(), data.size(), 1, file.get()) == 1;
++        }
++        ok = file && fclose(file.release()) == 0 && ok;
++
++        const bool whole = last == std::byte { 1 }; // the end mark of a QOI
++        if (ok && whole && !abort) {
++            return State::stored;
++        }
++        unlink(file_name);
++        return abort || !usb_host::is_media_inserted() ? State::searching : State::none;
++    }
++
++    class FileReader final : public AbstractByteReader {
++        FILE *file;
++
++    public:
++        explicit FileReader(FILE *file)
++            : file(file) {}
++        WritableBytes read(WritableBytes buffer) final { return buffer.first(fread(buffer.data(), 1, buffer.size(), file)); }
++    };
++} // namespace
++
++State state() {
++    return current_state;
++}
++
++uint32_t revision() {
++    return current_revision;
++}
++
++uint8_t placeholder() {
++    return current_placeholder;
++}
++
++void forget() {
++    current_state = State::searching;
++}
++
++void store(const char *path, const char *name, const std::atomic<bool> &abort) {
++    const FileId id = path ? file_id(path).value_or(FileId {}) : FileId {};
++    if (current_state != State::searching && id == stored.id) {
++        return; // only this task changes it
++    }
++
++    std::lock_guard lock { mutex };
++    const bool other_file = id != stored.id;
++    State result = State::none;
++    if (id != FileId {}) {
++        current_state = State::searching;
++        Header header;
++        if (read_header(header) && header.id == id) {
++            result = State::stored;
++        } else {
++            header = { .id = id };
++            result = copy_picture(path, header, abort);
++        }
++        stored = header;
++    } else {
++        stored = {};
++    }
++    current_placeholder = buza_nothumb_pick(name);
++    if (other_file) {
++        ++current_revision;
++    }
++    current_state = result;
++}
++
++bool draw(const char *path, Rect16 slot, Color back, uint8_t corner_radius) {
++    if (current_state != State::stored) {
++        return false;
++    }
++    std::unique_lock lock { mutex, std::try_to_lock };
++    if (!lock.owns_lock() || (path && (buza_fnv1a(path) != stored.id.path_hash || file_id(path) != stored.id))) {
++        return false;
++    }
++    unique_file_ptr file { fopen(file_name, "rb") };
++    if (!file || fseek(file.get(), sizeof(Header), SEEK_SET) != 0) {
++        return false;
++    }
++    FileReader reader { file.get() };
++    return buza_draw_qoi(slot, reader, stored.width, stored.height, back, corner_radius);
++}
++
++} // namespace buza_big_thumb
+diff --git a/src/gui/buza_big_thumb.hpp b/src/gui/buza_big_thumb.hpp
+new file mode 100644
+index 0000000..332596c
+--- /dev/null
++++ b/src/gui/buza_big_thumb.hpp
+@@ -0,0 +1,43 @@
++/// @file
++/// BUZA_ROT90 landscape GUI v2: the big picture of the first G-code in the USB list, ready before anybody asks for it.
++///
++/// The worker copies its QOI thumbnail from the stick into one file in the external flash. The modern home screen, the
++/// pre-print and the printing screen draw it from there and never wait for the stick. The RAM has no room for 27 000
++/// pixels, the external flash has it and keeps it without power, too. It is written only when another file gets first.
++/// Pepik Cajzl carries a photo of the first tram of the day in his wallet. Same idea, ours is in colour.
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <display_helper.h> // Rect16, Color
++
++namespace buza_big_thumb {
++
++/// The biggest slot it is drawn in (pre-print). The others are smaller and crop the same picture.
++inline constexpr uint16_t max_slot_w = 220;
++inline constexpr uint16_t max_slot_h = 124;
++
++enum class State : uint8_t {
++    searching, ///< the worker does not know the first file yet or copies its picture
++    none, ///< no file, or no picture in it
++    stored,
++};
++State state();
++
++/// Another number = another file is the first one
++uint32_t revision();
++
++/// Placeholder of the first file, the same one as in the list (buza_nothumb_pick)
++uint8_t placeholder();
++
++/// Another stick may have come: nothing is known until the next store()
++void forget();
++
++/// Worker task: makes the picture of \p path (nullptr = there is no file) the stored one. \p name is the long file name.
++void store(const char *path, const char *name, const std::atomic<bool> &abort);
++
++/// GUI task: draws the stored picture. \p path = only if it belongs to this file, nullptr = whichever it is.
++/// \returns false = nothing was drawn
++bool draw(const char *path, Rect16 slot, Color back, uint8_t corner_radius);
++
++} // namespace buza_big_thumb
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index abe9470..e7074f8 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -1,6 +1,7 @@
+ /// @file
+ /// BUZA_ROT90 landscape GUI v2: file-list 16x16 thumbnail cache, see buza_file_thumbs.hpp.
+ #include "buza_file_thumbs.hpp"
++#include "buza_big_thumb.hpp"
+ #include "buza_printing_widgets.hpp"
+ #include "lazyfilelist.hpp"
+ #include "qoi_decoder.hpp"
+@@ -13,6 +14,7 @@
+ #include <cstdio>
+ #include <cstring>
+ 
++#include <cmsis_os.h>
+ #include <buddy/filename_defs.hpp>
+ #include <buddy/storage.hpp>
+ #include <usb_host.h>
+@@ -76,8 +78,6 @@ namespace {
+ 
+     enum class Prefetch : uint8_t { waiting, listing, reading, done };
+     Prefetch prefetch = Prefetch::done;
+-    uint32_t prefetch_since = 0;
+-    constexpr int32_t prefetch_delay_ms = 1000;
+ 
+     /// The rows the file list opens with: "Return" and six files. The worker owns it while prefetch is listing.
+     constexpr int prefetch_rows = GuiDefaults::RectScreenNoHeader.Height() / IWindowMenu::default_item_height;
+@@ -299,17 +299,33 @@ Rows update(const LazyDirViewBase &rows, const char *canonical_path) {
+ 
+ void prefetch_start() {
+     prefetch = Prefetch::waiting;
+-    prefetch_since = ticks_ms();
++}
++
++/// AsyncJob worker task: the big picture of the first file in \p rows
++static void store_first_picture(const LazyDirViewBase &rows, const char *root) {
++    const int count = rows.VisibleFilesCount();
++    for (int i = 0; i < count; ++i) {
++        const auto [name, type] = rows.canonical_name_at(i);
++        if (name && type == FileSort::EntryType::FILE) {
++            std::array<char, filename_defs::path_buffer_size> path;
++            snprintf(path.data(), path.size(), "%s/%s", root, name);
++            buza_big_thumb::store(path.data(), rows.display_name_at(i).first, batch.abort);
++            return;
++        }
++    }
++    buza_big_thumb::store(nullptr, "", batch.abort);
+ }
+ 
+ void prefetch_step() {
+     const char *const root = storage::root(storage::Type::usb);
+     switch (prefetch) {
+     case Prefetch::waiting:
+-        if (ticks_diff(ticks_ms(), prefetch_since) >= prefetch_delay_ms && !job.is_active()) {
++        if (!job.is_active()) {
+             prefetch = Prefetch::listing;
++            batch.abort = false;
+             job.issue([root, policy = sort_policy(GuiFileSort::Get())](AsyncJobExecutionControl &) {
+                 root_view.ChangeDirectory(root, policy);
++                store_first_picture(root_view, root);
+             });
+         }
+         break;
+@@ -339,6 +355,13 @@ void pause() {
+     paused = true;
+ }
+ 
++void release_files() {
++    abort_batch();
++    while (job.is_active()) {
++        osDelay(1);
++    }
++}
++
+ bool draw(uint32_t name_key, Rect16 icon_rect, Color back) {
+     const Entry *e = find(name_key);
+     if (!e || (e->state != State::loaded && e->state != State::fresh)) {
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index 3fe6cf2..4b2fcce 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -36,8 +36,8 @@ struct Rows {
+ /// background. Never reads a file itself.
+ Rows update(const LazyDirViewBase &rows, const char *canonical_path);
+ 
+-/// Home screen (T22): a second after prefetch_start(), so that a quick click on USB never meets it, the worker lists
+-/// the USB root and reads the pictures of its first screenful of files. Nobody waits for it, abort_batch() ends it.
++/// Home screen (T22): the worker lists the USB root, gets the big picture of its first file ready (buza_big_thumb) and
++/// reads the small ones of the first screenful. Nobody waits for it, abort_batch() ends it.
+ void prefetch_start();
+ 
+ /// Call on each GUI pass of the home screen while a stick is inserted
+@@ -49,6 +49,9 @@ void abort_batch();
+ /// abort_batch() and no new batch for a while: a file was picked and its G-code scan needs the same worker.
+ void pause();
+ 
++/// abort_batch() and wait until the worker closes the file it is reading. Call before a file is renamed or deleted.
++void release_files();
++
+ /// Draws the cached thumbnail centred in \p icon_rect, \p name_key = buza_fnv1a() of the whole long name; false = not loaded / none (caller draws the placeholder).
+ bool draw(uint32_t name_key, Rect16 icon_rect, Color back);
+ 
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 5c81bba..9dca056 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -1,6 +1,8 @@
+ /// @file
+ /// BUZA_ROT90 landscape GUI v2 printing screen widgets, see buza_printing_widgets.hpp.
+ #include "buza_printing_widgets.hpp"
++#include "buza_big_thumb.hpp"
++#include "buza_text_button.hpp"
+ #include "display.hpp"
+ #include "display_helper.h"
+ #include "img_resources.hpp"
+@@ -16,6 +18,7 @@
+ BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
+     : window_t(parent, rect)
+     , wait_start_ms(ticks_ms()) {
++    flags.paints_whole_rect = true;
+ }
+ 
+ void BuzaThumbSlot::hold() {
+@@ -36,7 +39,6 @@ void BuzaThumbSlot::windowEvent(window_t *sender, GUI_event_t event, void *param
+     if (event == GUI_event_t::LOOP && !IsInvalid()) {
+         if (state == State::queued) {
+             state = State::shown;
+-            placeholder = buza_nothumb_pick(GCodeInfo::getInstance().GetGcodeFilename());
+             Invalidate();
+         } else if (state == State::held && !loading_shown && ticks_diff(ticks_ms(), wait_start_ms) > loading_delay_ms) {
+             loading_shown = true;
+@@ -64,7 +66,8 @@ void BuzaThumbSlot::unconditionalDraw() {
+     const Rect16 slot = GetRect();
+     if (state != State::shown) {
+         if (!loading_shown) {
+-            return; // the parent has just cleared the place
++            display::fill_rect(slot, GetBackColor());
++            return;
+         }
+         const int16_t text_h = height(Font::small);
+         display::draw_rounded_rect(slot, GetBackColor(), COLOR_VERY_DARK_GRAY, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
+@@ -72,53 +75,77 @@ void BuzaThumbSlot::unconditionalDraw() {
+             Font::small, COLOR_VERY_DARK_GRAY, COLOR_GRAY, {}, text_flags(Align_t::Center()));
+         return;
+     }
+-    if (!draw_thumbnail(slot)) {
+-        // no thumbnail: pre-rendered 136x124 picture on black (xflash, drawn 1:1, centred; a 220x124 slot gets black sides)
+-        static constexpr const img::Resource *pics[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
+-        const img::Resource &pic = *pics[placeholder];
+-        if (pic.w < slot.Width() || pic.h < slot.Height()) {
+-            display::fill_rect(slot, GetBackColor());
+-        }
+-        display::draw_img(point_ui16(slot.Left() + (slot.Width() - pic.w) / 2, slot.Top() + (slot.Height() - pic.h) / 2), pic, GetBackColor(), ropfn {});
+-    }
++    draw_picture(slot);
+ }
+ 
+-bool BuzaThumbSlot::draw_thumbnail(Rect16 slot) {
+-    AnyGcodeFormatReader gcode_reader { GCodeInfo::getInstance().GetGcodeFilepath() };
+-    if (!gcode_reader.is_open()) {
+-        return false;
++void BuzaThumbSlot::draw_picture(Rect16 slot) {
++    GCodeInfo &info = GCodeInfo::getInstance();
++    if (buza_big_thumb::draw(info.GetGcodeFilepath(), slot, GetBackColor(), GuiDefaults::BuzaCornerRadius)) {
++        return;
+     }
++    AnyGcodeFormatReader gcode { info.GetGcodeFilepath() };
+     IGcodeReader::ThumbnailDetails best;
+-    AbstractByteReader *reader = gcode_reader->buza_stream_best_qoi_thumbnail(slot.Width(), slot.Height(), best);
+-    if (!reader) {
+-        return false;
++    AbstractByteReader *qoi = gcode.is_open() ? gcode->buza_stream_best_qoi_thumbnail(slot.Width(), slot.Height(), best) : nullptr;
++    if (!qoi || !buza_draw_qoi(slot, *qoi, best.width, best.height, GetBackColor(), GuiDefaults::BuzaCornerRadius)) {
++        buza_draw_placeholder(slot, buza_nothumb_pick(info.GetGcodeFilename()), GetBackColor());
+     }
+-    std::array<std::byte, qoi::Decoder::HEADER_SIZE> header;
+-    if (reader->read(header).size() != header.size()) {
+-        return false;
++}
++
++BuzaHomePicture::BuzaHomePicture(window_t *parent, const BuzaHomeTile &tile)
++    : BuzaThumbSlot(parent, BuzaHomeTile::picture_rect(tile.GetRect()))
++    , tile(tile) {
++    hold();
++}
++
++void BuzaHomePicture::update(bool usb_inserted) {
++    if (usb_inserted && buza_big_thumb::state() == buza_big_thumb::State::searching) {
++        return; // the old picture stays until the new one is ready
++    }
++    const uint32_t now = usb_inserted ? buza_big_thumb::revision() : no_usb;
++    if (now != content) {
++        content = now;
++        hold();
++        show();
++    }
++}
++
++void BuzaHomePicture::draw_picture(Rect16 slot) {
++    const Color back = tile.fill_color();
++    if (content != no_usb && buza_big_thumb::draw(nullptr, slot, back, GuiDefaults::BuzaCornerRadius)) {
++        return;
+     }
+-    // the QOI header must agree with the G-code comment, else the data is not a QOI we can trust
+-    // (and stay small enough for int16 screen coordinates)
+-    const uint32_t qoi_w = qoi::Decoder::get_image_width(header);
+-    const uint32_t qoi_h = qoi::Decoder::get_image_height(header);
+-    if (qoi_w != best.width || qoi_h != best.height || qoi_w > 2048 || qoi_h > 2048) {
++    buza_draw_placeholder(slot, buza_big_thumb::placeholder(), COLOR_BLACK, ropfn { .buza_grey = content == no_usb });
++    display::round_corners(slot, back, GuiDefaults::BuzaCornerRadius);
++}
++
++bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_t height, Color back, uint8_t corner_radius) {
++    static constexpr uint16_t max_side = 2048; // screen coordinates are int16
++    std::array<std::byte, qoi::Decoder::HEADER_SIZE> header;
++    if (width > max_side || height > max_side || qoi.read(header).size() != header.size()
++        || qoi::Decoder::get_image_width(header) != width || qoi::Decoder::get_image_height(header) != height) {
+         return false;
+     }
+-    const int16_t w = qoi_w;
+-    const int16_t h = qoi_h;
+-    if (w < slot.Width() || h < slot.Height()) {
+-        display::fill_rect(slot, GetBackColor()); // smaller image: black around it (a covering one paints it all)
++    if (width < slot.Width() || height < slot.Height()) {
++        display::fill_rect(slot, COLOR_BLACK); // around a smaller image, a covering one paints it all
+     }
+     // centred; left/top may be negative for a big image, st7789v_draw_qoi_clip keeps only the slot part
+-    const Rect16 img_rc(slot.Left() + (slot.Width() - w) / 2, slot.Top() + (slot.Height() - h) / 2, w, h);
+-    const int16_t missing = st7789v_draw_qoi_clip(img_rc, slot, *reader, GetBackColor());
++    const Rect16 image(slot.Left() + (slot.Width() - width) / 2, slot.Top() + (slot.Height() - height) / 2, width, height);
++    const int16_t missing = st7789v_draw_qoi_clip(image, slot, qoi, COLOR_BLACK);
+     if (missing <= slot.Bottom()) { // the stick is gone or the file is damaged: nothing of "Loading..." may stay there
+-        display::fill_rect(Rect16(slot.Left(), missing, slot.Width(), slot.Bottom() + 1 - missing), GetBackColor());
++        display::fill_rect(Rect16(slot.Left(), missing, slot.Width(), slot.Bottom() + 1 - missing), COLOR_BLACK);
+     }
+-    display::round_corners(img_rc.Intersection(slot), GetBackColor(), GuiDefaults::BuzaCornerRadius);
++    display::round_corners(image.Intersection(slot), back, corner_radius);
+     return true;
+ }
+ 
++void buza_draw_placeholder(Rect16 slot, uint8_t pick, Color back, ropfn rop) {
++    // 136x124 on black, drawn 1:1 and centred
++    static constexpr const img::Resource *pictures[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
++    const img::Resource &picture = *pictures[pick];
++    display::fill_rect(slot, COLOR_BLACK);
++    display::draw_img(point_ui16(slot.Left() + (slot.Width() - picture.w) / 2, slot.Top() + (slot.Height() - picture.h) / 2), picture, back, rop);
++}
++
+ void BuzaThinProgressBar::unconditionalDraw() {
+     const Rect16 rc = GetRect();
+     const int16_t h = rc.Height();
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index d255ec4..f9920aa 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -4,6 +4,8 @@
+ 
+ #include "window.hpp"
+ #include "window_print_progress.hpp"
++#include <raster_opfn.hpp>
++#include <utils/abstract_byte_reader.hpp>
+ 
+ /// G-code thumbnail in a fixed slot, drawn 1:1 (the FW cannot scale): the smallest QOI that covers the slot in
+ /// both dimensions, else the largest smaller one (buza_thumb_better), centred and cropped to the slot, black
+@@ -11,6 +13,7 @@
+ /// a hash of the file name (LFN, buza_nothumb_pick; the file list uses the same pick for its 16x16 minis) - the same file always gets the same one, and it never changes on a redraw.
+ /// The file is read one GUI loop after the texts and buttons, so they never wait for the stick. The slot stays empty
+ /// meanwhile and says "Loading..." only when it takes longer than loading_delay_ms: no flash of a grey plate.
++/// The picture of the first file in the list comes from the external flash (buza_big_thumb), the others from the stick.
+ /// The file is opened only while drawing (reader on the stack), so the screen keeps no extra RAM and nothing
+ /// holds the USB file during a pause. Pepík Cajzl would scale it with a hammer; we crop, like adults.
+ class BuzaThumbSlot : public window_t {
+@@ -24,6 +27,8 @@ protected:
+     void unconditionalDraw() override;
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ 
++    virtual void draw_picture(Rect16 slot); ///< thumbnail of the G-code, or the placeholder
++
+ private:
+     enum class State : uint8_t {
+         held, ///< waits for show()
+@@ -31,14 +36,41 @@ private:
+         shown,
+     };
+ 
+-    bool draw_thumbnail(Rect16 slot); ///< false = nothing drawn (no usable QOI), caller draws the placeholder
+     static constexpr int32_t loading_delay_ms = 300;
+     uint32_t wait_start_ms;
+     State state = State::queued;
+     bool loading_shown = false;
+-    uint8_t placeholder = 0; ///< which no-thumbnail picture, picked once per file (buza_nothumb_pick)
+ };
+ 
++class BuzaHomeTile;
++
++/// Modern home screen: the picture of the first file in the USB list (buza_big_thumb) inside its tile. Never reads the
++/// stick. Without a stick the placeholder is grey.
++class BuzaHomePicture final : public BuzaThumbSlot {
++public:
++    BuzaHomePicture(window_t *parent, const BuzaHomeTile &tile);
++
++    /// Call on each GUI loop
++    void update(bool usb_inserted);
++
++protected:
++    void draw_picture(Rect16 slot) override;
++
++private:
++    static constexpr uint32_t nothing = UINT32_MAX;
++    static constexpr uint32_t no_usb = UINT32_MAX - 1;
++
++    const BuzaHomeTile &tile;
++    uint32_t content = nothing; ///< revision of buza_big_thumb, or one of the constants above
++};
++
++/// Draws a QOI 1:1, centred in \p slot and cropped to it. \p qoi starts with the QOI header, which must agree with
++/// \p width and \p height. \returns false = nothing was drawn, it does not
++bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_t height, Color back, uint8_t corner_radius);
++
++/// Draws one of the no-thumbnail pictures (buza_nothumb_pick) in \p slot
++void buza_draw_placeholder(Rect16 slot, uint8_t pick, Color back, ropfn rop = {});
++
+ /// FNV-1a, shared by the big placeholder pick and the file-list minis (same file -> same object everywhere)
+ constexpr uint32_t buza_fnv1a_init = 2166136261u;
+ constexpr uint32_t buza_fnv1a_step(uint32_t h, uint8_t c) { return (h ^ c) * 16777619u; }
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index c4064e2..6101358 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -37,6 +37,10 @@ void BuzaTextButton::SetText(const string_view_utf8 &txt) {
+     Invalidate();
+ }
+ 
++Color BuzaTextButton::screen_color() const {
++    return GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK;
++}
++
+ void BuzaTextButton::unconditionalDraw() {
+     const bool shadowed = IsShadowed();
+     const bool focused = IsFocused() && !shadowed;
+@@ -49,12 +53,14 @@ void BuzaTextButton::unconditionalDraw() {
+         : focused                                          ? &pRes->focused
+                                                            : &pRes->normal;
+ 
+-    const Rect16 rc = GetRect();
+-    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
++    display::draw_rounded_rect(GetRect(), screen_color(), fill, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
++    draw_glyph_and_text(GetRect(), icon, fill, fg);
++}
+ 
++void BuzaTextButton::draw_glyph_and_text(Rect16 rc, const img::Resource *icon, Color fill, Color fg) const {
+     // Width of glyph + gap + label; Font::normal unless it does not fit (owners' rule: 22 + 11 px x chars <= 88)
+     const int chars = text.computeNumUtf8Chars();
+-    const int icon_part = icon ? icon_w + icon_gap : 0;
++    const int icon_part = icon ? icon->w + icon_gap : 0;
+     Font font = Font::normal;
+     int char_w = width(Font::normal);
+     int font_h = height(Font::normal);
+@@ -76,24 +82,78 @@ void BuzaTextButton::unconditionalDraw() {
+     }
+ }
+ 
++void BuzaHomeTile::set_look(Look set) {
++    look = set;
++    Invalidate();
++}
++
++Color BuzaHomeTile::fill_color() const {
++    return IsFocused() && !IsShadowed() ? COLOR_ORANGE : btn_fill;
++}
++
++const img::Resource &BuzaHomeTile::glyph() const {
++    return IsShadowed() ? pRes->disabled : IsFocused() ? pRes->focused
++                                                       : pRes->normal;
++}
++
++Color BuzaHomeTile::label_color() const {
++    return IsShadowed() ? btn_disabled_fg : COLOR_WHITE;
++}
++
+ void BuzaHomeTile::unconditionalDraw() {
+     if (!pRes) {
+         return;
+     }
+-    const bool shadowed = IsShadowed();
+-    const bool focused = IsFocused() && !shadowed;
+-    const Color fill = focused ? COLOR_ORANGE : btn_fill;
+-    const img::Resource &icon = shadowed ? pRes->disabled : focused ? pRes->focused
+-                                                                    : pRes->normal;
++    if (look == Look::picture) {
++        draw_around_picture();
++        return;
++    }
+     const Rect16 rc = GetRect();
+-    display::draw_rounded_rect(rc, GetParent() ? GetParent()->GetBackColor() : COLOR_BLACK, fill, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
+-    display::draw_img(point_ui16(rc.Left() + (rc.Width() - icon.w) / 2, rc.Top() + 8), icon, fill, ropfn {});
++    const Color fill = fill_color();
++    display::draw_rounded_rect(rc, screen_color(), fill, GuiDefaults::BuzaCornerRadius, MIC_ALL_CORNERS);
++    if (look == Look::row) {
++        draw_line(rc, 94);
++        return;
++    }
+ 
+-    const int chars = text.computeNumUtf8Chars();
+-    if (chars > 0) {
+-        const int label_w = std::min<int>(chars * width(Font::small), rc.Width());
+-        const Rect16 txt_rc(rc.Left() + (rc.Width() - label_w) / 2, rc.Top() + 60, label_w, height(Font::small));
+-        display::draw_text(txt_rc, text, Font::small, fill, shadowed ? btn_disabled_fg : COLOR_WHITE);
++    const img::Resource &icon = glyph();
++    const int icon_y = rc.Top() + (look == Look::classic ? 8 : (rc.Height() - icon.h) / 2);
++    display::draw_img(point_ui16(rc.Left() + (rc.Width() - icon.w) / 2, icon_y), icon, fill, ropfn {});
++    if (look == Look::classic) {
++        const int label_w = std::min<int>(text.computeNumUtf8Chars() * width(Font::small), rc.Width());
++        const Rect16 label_rc(rc.Left() + (rc.Width() - label_w) / 2, rc.Top() + 60, label_w, height(Font::small));
++        display::draw_text(label_rc, text, Font::small, fill, label_color());
++    } // else the header says its name when it is focused
++}
++
++void BuzaHomeTile::draw_line(Rect16 rc, int16_t label_middle) const {
++    static constexpr int16_t glyph_left = 12;
++    const Color fill = fill_color();
++    const img::Resource &icon = glyph();
++    display::draw_img(point_ui16(rc.Left() + glyph_left, rc.Top() + (rc.Height() - icon.h) / 2), icon, fill, ropfn {});
++
++    const int label_w = text.computeNumUtf8Chars() * width(Font::normal);
++    const Rect16 label_rc(rc.Left() + label_middle - label_w / 2, rc.Top() + (rc.Height() - height(Font::normal)) / 2, label_w, height(Font::normal));
++    display::draw_text(label_rc, text, Font::normal, fill, label_color());
++}
++
++void BuzaHomeTile::draw_around_picture() const {
++    // The picture stays on the display when the focus comes or goes, only the tile around it changes its colour
++    static constexpr uint8_t radius = GuiDefaults::BuzaCornerRadius;
++    const Rect16 rc = GetRect();
++    const Rect16 picture = picture_rect(rc);
++    const Rect16 bottom(rc.Left(), picture.Top() + picture.Height(), rc.Width(), margin + label_height);
++    const Color fill = fill_color();
++    display::draw_rounded_rect(Rect16(rc.Left(), rc.Top(), rc.Width(), margin), screen_color(), fill, radius, MIC_TOP_LEFT | MIC_TOP_RIGHT);
++    display::fill_rect(Rect16(rc.Left(), picture.Top(), margin, picture.Height()), fill);
++    display::fill_rect(Rect16(picture.Left() + picture.Width(), picture.Top(), margin, picture.Height()), fill);
++    display::draw_rounded_rect(bottom, screen_color(), fill, radius, MIC_BOT_LEFT | MIC_BOT_RIGHT);
++    display::round_corners(picture, fill, radius);
++
++    if (IsShadowed()) {
++        draw_glyph_and_text(bottom, nullptr, fill, label_color()); // "No USB" alone in the middle
++    } else {
++        draw_line(bottom, 88);
+     }
+ }
+ 
+diff --git a/src/gui/buza_text_button.hpp b/src/gui/buza_text_button.hpp
+index c7459a6..d0e0be7 100644
+--- a/src/gui/buza_text_button.hpp
++++ b/src/gui/buza_text_button.hpp
+@@ -29,19 +29,49 @@ protected:
+     void unconditionalDraw() override;
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ 
++    Color screen_color() const; ///< behind the rounded corners
++    /// Glyph (nullptr = none) + gap + label, centred in \p rc
++    void draw_glyph_and_text(Rect16 rc, const img::Resource *glyph, Color fill, Color fg) const;
++
+     const Pngs *pRes;
+     string_view_utf8 text;
+     ButtonCallback callback;
+ };
+ 
+-/// Home screen tile 96x80 (mockup v5): rounded rect r 5 drawn in code, #3A3A3A, Prusa orange when focused;
+-/// 48x48 glyph at (24,8) and a Font::small label centred at y 60. Shadowed (No USB, MMU connecting) = the
+-/// _disabled glyph (#8A8A8A) and a grey label on the grey tile. Same knob/click/Shadow logic as the button,
+-/// so screen_home keeps its code. Pepík Cajzl wanted 3D tiles with a shadow; we gave him a flat one, like Brno.
++/// Home screen tile: rounded rect drawn in code, #3A3A3A, Prusa orange when focused. Shadowed (No USB, MMU
++/// connecting) = the _disabled glyph (#8A8A8A) and a grey label on the grey tile. Same knob/click/Shadow logic as the
++/// button, so screen_home keeps its code. Pepík Cajzl wanted 3D tiles with a shadow; we gave him a flat one, like Brno.
+ class BuzaHomeTile : public BuzaTextButton {
+ public:
+     using BuzaTextButton::BuzaTextButton;
+ 
++    enum class Look : uint8_t {
++        classic, ///< 96x80: glyph above a small label
++        picture, ///< a picture (BuzaHomePicture draws it) above the glyph and a big label
++        row, ///< glyph left, big label centred in the rest
++        glyph, ///< glyph only
++    };
++    void set_look(Look set);
++
++    Color fill_color() const;
++
++    /// Place for the picture in a tile with Look::picture
++    static constexpr Rect16 picture_rect(Rect16 tile) {
++        return Rect16(tile.Left() + margin, tile.Top() + margin, tile.Width() - 2 * margin, tile.Height() - 2 * margin - label_height);
++    }
++
+ protected:
+     void unconditionalDraw() override;
++
++private:
++    static constexpr int16_t margin = 8; ///< inside the tile, the same as between the tiles
++    static constexpr int16_t label_height = 44; ///< under the picture, the same as the row of small tiles
++
++    void draw_around_picture() const;
++    /// Glyph left, big label with its middle \p label_middle px from the left edge of \p rc
++    void draw_line(Rect16 rc, int16_t label_middle) const;
++    const img::Resource &glyph() const;
++    Color label_color() const;
++
++    Look look = Look::classic;
+ };
+diff --git a/src/gui/qoi_decoder.cpp b/src/gui/qoi_decoder.cpp
+index 1755a1c..0f2d02e 100644
+--- a/src/gui/qoi_decoder.cpp
++++ b/src/gui/qoi_decoder.cpp
+@@ -167,6 +167,9 @@ namespace transform {
+         if (rop.buza_colour_to_white && !tolerance(pixel)) {
+             pixel.r = pixel.g = pixel.b = 255; // alpha kept, so the anti-aliased edge still blends
+         }
++        if (rop.buza_grey) {
++            pixel.r = pixel.g = pixel.b = (2 * pixel.r + 5 * pixel.g + pixel.b) / 8;
++        }
+ #endif
+ 
+         return pixel;
+diff --git a/src/gui/qr.cpp b/src/gui/qr.cpp
+index f43e7c2..51300fa 100644
+--- a/src/gui/qr.cpp
++++ b/src/gui/qr.cpp
+@@ -2,8 +2,6 @@
+ 
+ #include "window_qr.hpp"
+ #include <common/error_code_mangle.hpp>
+-#include <common/support_utils.h>
+-#include <version/version.hpp>
+ 
+ QRStaticStringWindow::QRStaticStringWindow(window_t *parent, Rect16 rect, Align_t align, const char *data)
+     : window_aligned_t { parent, rect }
+@@ -31,19 +29,5 @@ QRErrorUrlWindow::QRErrorUrlWindow(window_t *parent, Rect16 rect)
+ void QRErrorUrlWindow::set_error_code(ErrCode ec) {
+     StringBuilder builder { buffer };
+     builder.append_printf("https://prusa.io/%05d", map_error_code(ec));
+-    if (config_store().devhash_in_qr.get()) {
+-        {
+-            std::array<char, 8> printer_code;
+-            printerHash(printer_code.data(), printer_code.size());
+-            builder.append_string("?ref_data=");
+-            builder.append_std_string_view({ printer_code.data(), printer_code.size() });
+-        }
+-        {
+-            char version[10] = {};
+-            version::fill_project_version_no_dots(version, sizeof(version));
+-            builder.append_string("-");
+-            builder.append_string(version);
+-        }
+-    }
+     Invalidate();
+ }
+diff --git a/src/gui/res/MINI_used_imgs.txt b/src/gui/res/MINI_used_imgs.txt
+index 6de5274..78a5883 100644
+--- a/src/gui/res/MINI_used_imgs.txt
++++ b/src/gui/res/MINI_used_imgs.txt
+@@ -5,8 +5,6 @@ arrow_up_12x12.png
+ arrow_up_orange_12x12.png
+ backspace_44x33.png
+ buza_again_16x16_disabled.png
+-buza_back_16x16.png
+-buza_back_16x16_disabled.png
+ buza_again_16x16.png
+ buza_disconnect_16x16_disabled.png
+ buza_disconnect_16x16.png
+@@ -22,6 +20,18 @@ buza_resume_16x16.png
+ buza_stop_16x16_disabled.png
+ buza_stop_16x16.png
+ buza_stop_red_16x16.png
++buza_modern_cog_32x32.png
++buza_modern_cog_32x32_focused.png
++buza_modern_info_32x32.png
++buza_modern_info_32x32_focused.png
++buza_modern_joystick_32x32.png
++buza_modern_joystick_32x32_focused.png
++buza_modern_play_32x32.png
++buza_modern_play_32x32_focused.png
++buza_modern_preheat_32x32.png
++buza_modern_preheat_32x32_focused.png
++buza_modern_spool_32x32.png
++buza_modern_spool_32x32_focused.png
+ buza_nothumb_136x124.png
+ buza_nothumb_box_136x124.png
+ buza_nothumb_b_136x124.png
+diff --git a/src/gui/res/png/buza_back_16x16.png b/src/gui/res/png/buza_back_16x16.png
+deleted file mode 100644
+index 2a661f2513d0573ee0c899cba0981dbf0245f9ae..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 304
+zcmV-00nh%4P)<h;3K|Lk000e1NJLTq000mG000mO1^@s6AM^iV0002@Nkl<Zc$|%s
+z!EFLD5JmrbLE=Ob4oFZ(BqXkpk`|~S_f$X+NYp?VoRMgN6p%v>Ndds-A%_8mW!d#e
+zmPa1_XV15t0ZNEWQjk=X3n4+AOTxrsN!?UHCaGn@D4I)JN@}~h6kDhmxy#>x4afKa
+z9&J7QZ=Y*nTnv`?ff<+B1HZu2JwVIl6X45)g^6hb2p9khx9iU4zdAqwI>5Wzb?-#A
+zfZ*JImNYbnIlJ5xT(|HFe7fF?lonLFx`&ecI|phsF?ab3uyQ9TQUJ2T2^6n(3TzGZ
+zodT#j%?MZ<r1m9Njne~b10O)o1CErmA9?eYW90yiSXAJ@!Z-c^0000<MNUMnLSTX?
+C*L(f|
+
+diff --git a/src/gui/res/png/buza_back_16x16_disabled.png b/src/gui/res/png/buza_back_16x16_disabled.png
+deleted file mode 100644
+index 87ce841376bd8665cb1ee9543d81635f1a892afd..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 327
+zcmV-N0l5B&P)<h;3K|Lk000e1NJLTq000mG000mO1^@s6AM^iV0003FNkl<Zc$|&X
+zK}y6x5Czbe7{QfGK`-D1#D(Zi@Cu&5m3Ri-22@nMiwL?GJb{N01b0qGDXE5;=p<9n
+z(CMoG`~Rv=)wZoAqC$<XpQx7rui!hudsttVphA<t0Nvvmt224cz^wtC;0QO^#(UpJ
+zJ>Yc%w|Gc!m-*kDOEkUxB>f)a5?h$&S*ZFG&CEW)o487Xa@HilzftE}!wFs!+$CsH
+zkLC!fEZj-S5<KU1h@it~Du|B1CE+yJC_#y6(j#_pH)F3fc9ft?k`J8W5HG2wTBN4#
+zeV17W(G&J@o+_gDYm6YGy!#*t-~|qHLh-of><o>mJlUuTEAb<p_AecsbE*h6A^*Ck
+Z)DMOdJ2vH-*)aeB002ovPDHLkV1fk@k_7+&
+
+diff --git a/src/gui/res/png/buza_modern_cog_32x32.png b/src/gui/res/png/buza_modern_cog_32x32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c376ef370d5c88ae704f68beb2bf7e4c85a532ab
+GIT binary patch
+literal 618
+zcmV-w0+s!VP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80006pNkl<Zc-q~U
+zy-piJ5XXP^S)w?ZGA?LNBo6>ZB4NoLhmc%GJOX}!P*YGl9hE6lMkym9n=X<Oq#!*q
+za+AW8L6(AKdnhti*5}>3^~K0ZM%rd?KK^s_xdjnnl~iQKv<QG2@BwJ2@U)eu=B-sk
+zvQAY*x*{@?-_*45HI45hm8oXw_W=;gJpB}ry1`S|yClWS01!Hq_eA7{o}L3_n5Dnq
+zSp_{{bHV(&170pG3Hvz`yq~8Esz3~c#@#wl&H<pTvQr9GchzJ{hM)`V0FS_T^`Z>C
+z&ROPPfd?Q0Hh?wYat4Hv5Vb_9Jr|AC79v8)K-&NUAGanq=Zr7TnDoE>iet1zuzN^x
+zd*4SqP+MPs82}X@>Cwj%#+}wIpxY}Zw^sylgVMpVkD7`t3HN~a8h^Lv3F9V>J1r(R
+z=V^u?)yAHy3XXucTEp`OF3vJtOX0aw-ACqS$-?+qvv)A}2Q=oX`Qhf-0q*~aaa`A0
+zoo9}=vK6{{E>(9bfF|(C)%Szl!|WP!^K7c_rVBtDc&FXU?%no2LELZ~j~iLNU`=hb
+zZAm!riCO93nBuE9f6|C%ZLPW$|5d|iy8p$AO=ew0u5);Lt+M836({$^WFzWYy!fGB
+zEJ_b5JEbAe$=isc8~~zay$eE(pRKo7^w?&{Mq;zd{VsUcwcO_q3^jAd#@(q7EpvdK
+znnO`#hFQuB3p`G1y2(_`d2V@{4S?2k<5?zv|MPYH1O#D{O;&dSG5`Po07*qoM6N<$
+Eg52&Np#T5?
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_cog_32x32_focused.png b/src/gui/res/png/buza_modern_cog_32x32_focused.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..98d77674a48bdda5c38990b625d40cf3532313ea
+GIT binary patch
+literal 531
+zcmV+u0_^>XP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80005nNkl<Zc-rNc
+zu}%U(5Qaa5#Nq-a6i^U-04o!{gz_xpElj|dp|l_tHa-IuSekGKp8-Ol1(p&LOdw-3
+z7nkGiSS}DS{>c^$Gyl!(&dkncM1+0fh&^Ky2Wr40&`r?ks!q+CRYcY;S44UuGM8Vp
+zBJ^6u|8uo**YVpp;K?dxB2qVW>M9Gv+lB*94EaDrin<0dPCD!OGnQ2_08Tc{uOV={
+ztt1?!NbpgbDsTZ0a12=i$fs~1ueJdk<#tV_@DcQYOW+&$&?xf2dCD?>113NfC<DiU
+zzvP6G5VcUL?Fw`K79z5A1Wh1o8QH7qS9CR1W`nHiuk1kAGJ<wOS+y-Wx^aD=6;ty8
+ze2c!}C)m%zT{McI9@AJvL>d+jG-7NAq3)U3h>E~CLSE78NJ1HSkC2yu&p&Y;*R@uo
+zaBaaEr{gPk;&r^&B-~3G=8Vl4TOQjja0Wa8PsX<202h`V<AZ6%2Xz?*^Pd-*WC|kE
+zPZ4QfZOzHb3(twUkjK4<D84j`O)*j108`*OZ6m6taG<)acY&kl7d7*hbPZ!#va^kM
+z!A{3=n;n>H<}M7`9ndj;cT^T&p*GWX<e3c~r!}2qO2AdZ(`*df11~nDnScK}{sD&%
+VkVcn!fxZ9$002ovPDHLkV1njm<TC&O
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_info_32x32.png b/src/gui/res/png/buza_modern_info_32x32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe651e6344cddbbc54c2e21df3852c5c11a52a90
+GIT binary patch
+literal 241
+zcmeAS@N?(olHy`uVBq!ia0vp^3LwnE1|*BCs=ffJ9iA?ZAr-gYPTk1MWXR(hFCZiw
+z<L-P=B|JsA?F55l6K5W4*X)+2Ha+2h)?=)!>WPsTUpC!Ujqlw5XaC!P?9{V2HWt0v
+z${#oVG3SW`96Sz;X$rFI&bNQtzhI)nr27q@#eeX*=yI-QsZ_Kqnjc-AVDc!9saeom
+zSi|j(Pl6ec<9X+tllYQlEK80m8PrbMeZtagK67l}Bj2}8@msj`9Iwl9c-ik@@jJlz
+o=egdBTYDb}<&=qk32rnOJ*~An`o(7hpdT1KUHx3vIVCg!0BD+A2mk;8
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_info_32x32_focused.png b/src/gui/res/png/buza_modern_info_32x32_focused.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..737f485c7ca9dfedd8be9e4b89ec4649ce29a9cb
+GIT binary patch
+literal 212
+zcmeAS@N?(olHy`uVBq!ia0vp^3LwnE1|*BCs=ffJ*`6+rAr-gYh92Z)R^%~W9=-6d
+zaqY4lt`d#XhrXZus}<s`?IP{X(HOX)!&Auf%#pT}F9atrN;Gga*v)?bT4806&!!Ki
+zU7v$|LK`;n2D7SMY!N-M_~3kod0q~o2dvvKoBLMqeLBq4=UDeQzM$J+(pCL+`_9R3
+zOc8d|{AclPrl~^EhB@q$UbK5Sa&R#IzsbGgTdT*xO?w}d$30*=dTsOnfQ=vT0G-L;
+M>FVdQ&MBb@0Dz%Y?*IS*
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_joystick_32x32.png b/src/gui/res/png/buza_modern_joystick_32x32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..72e28222fcf2ea8587a88bd34f06b839864d25f9
+GIT binary patch
+literal 308
+zcmV-40n7f0P)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80002{Nkl<Zc-rlk
+zJr06E5QV=b8g5{PB`45?8+ZV0sW}3PUcft0)9Oj^1e8*F18Bx(3pId376{2sGR^MW
+znYZ%?t3-r3#bIWdoxp0yp(^%HKm_=DsQ@xJEiZj-slGK(#oiSNTefd*S{_GBfxdaz
+z0SPr`v>J#EVFnZM4PlnshJ_)_U;>#T%tG4`Ksz`)egJD1)-H}80G#_e9~6N%`97%Z
+z$H)?}1WXf1bgQ*#Q(Lxa(svGQfgIQvy66+w1CM_ra53l{ZL9frO+>!+AR@Jxms;EY
+z@Yj@r9N3Lib9bGJ&Kel|rK0Q{_(ecX75=W5k+P$BDtQ6r-@sBU^w^020000<MNUMn
+GLSTZ_r+w)F
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_joystick_32x32_focused.png b/src/gui/res/png/buza_modern_joystick_32x32_focused.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f48395c42608b56406efe5d2540b0d97c42cb14
+GIT binary patch
+literal 276
+zcmV+v0qg#WP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80002nNkl<Zc-rlk
+zu?@m75JjI6FajM5KnXK2QY251MQF20C__U@#|Wl48aE&k`y!ht$X~j~`uhI4`1@od
+zB20+|6JxdpEYJbYSLfIC5D{%P(vL=~r`_C27*?Zclqu+dU4U~1_OXIm0}faPI8R{x
+zw<)+K;*2(MPQ;mS42R-q$7pF&@YcM~M3rGw3={*Y4OBjAef2GteN}0v;TC9tO`;Ed
+z07u{++kraa=6J0-b{3pO#7TNMuN}OKTi}rC%w7Di7(4^HUn-{D10e(ESM3K_#uCdc
+a$b}d2(Ma$;Sp-M`0000<MNUMnLSTYclWp4o
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_play_32x32.png b/src/gui/res/png/buza_modern_play_32x32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..fbf0b67ea6defe71be623ababaf14523ecadbe45
+GIT binary patch
+literal 630
+zcmV-+0*U>JP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80006#Nkl<Zc-qaE
+zv1=1?6vsaolpsf(N}%MnE+OD%Kq7SLq*U-9h?DeY2M2K}S)2;GxI~;92*t_82torL
+zQcK*rWa*YtIGkFFJsh6PFX8dy()-=1y*&8A@q6$0{l5FX$9wPRi3ml?tqiuSKpR*G
+z>Od8!7~KUB0TbW==mBR=s3MZK8Y0pck#ljEb91JVhMz{>$w-{!Nas2ZZ$S>M0K32=
+zYd-?^fe|nUj?Ml(pb4~q4HF(MUx8=9PnQs^h{%!kCy|J3i-_+KGT+!n7RHgmP7T4p
+zIye-OH3wpQt(mi025Am-tOI*Fi0!p!VRjZd(6AD2_z%cuYiK2ABguij74yVvzuKxD
+zUTxJL<_L$*iT+GiQblG{<>q_fWI^e80DOzX;B6cRzGD$PF_<&iG@Nq>+N!EWz)lL_
+z9pDA<BMyV7j!x_tYz$XhJFu<{_kl}C&^qub4ujn|3|3QYFAX-Dv!sA#GRoLbZkxXu
+z$6@e1#dc&lKX*V^u5r%BRs%l7VelmmgZcs+ja}6aRFvZQFS@G-JO)N_7`#r<YwU`4
+zpfD+^evWD^c}0K$&?<MQZxZwx`$7*S5pdUhH-Yat$WMXoa(DXi8k?roS?4z}QHoYZ
+z;@@ThYNn9e*b{vN2f!2ay#e@+wO|6gDtD)!9c+DrjpCf&Ku_gC6?mBf_6v9i+;=3$
+zU{+Q9d-gz5NHbchc3k*CvJ@lPjSr<uIhNn(!=&)1nU~>p{9hiYUeV9<KT1?Sf}>nd
+QqyPW_07*qoM6N<$g8gtA$p8QV
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_play_32x32_focused.png b/src/gui/res/png/buza_modern_play_32x32_focused.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..68dd48655e376ee65f2aa54ba31d4ee616801fea
+GIT binary patch
+literal 536
+zcmV+z0_XjSP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80005sNkl<Zc-qaE
+zze)o^5XOHAS{-&Gq_znG%YZ0YSc#35omS!_*w}<Tflpwi5X4@s3|K_O(!#ueh(QDu
+zZ3I7?y)Z7h>|XqH`Cyyd*>AqxncJByNuo$h<gl#(8^97!1!jOLH}?wkfG%(W90K=I
+ztdc^bCaERqMe%rXYic3>kn?6v$Ag44hxsUF<iIp=0IYc5d%!u+0j_}?_k9ki0}H^i
+z3y;Maun9cIgkW0ImA8|gq=uv<B4mlP?Rgwmjyo8FQ*U8g(rkodf6ThI7N;QrO>e=`
+z2#)=6<Z(8$1k}8QYyX1tbhN$1tPK*-@?xHK?3a=jM+k?_iIy**;_bdMgiMm&CGABf
+zWjY$(DO9Y09W(h5Ahx)bv=%8Kaoj0(BvE#M<C6I^&w;nd>$wUXyE~&2uzhpfSf6D>
+zl%kWfo=mzLaSdz*Y&)L#eh8k;(aZ;qau_}(ok*%?terQu&o&1>%|!A80V$p&?PlbG
+z726L%aVR<jWmDx+)JNRQ9k30oy2fM>>Rx5-3$P0oaytHS9Z((E57=7nt`%@$CYFID
+z(s>tHceOs$f+dcdZ$8K6DlWVjjYT;wydfEjmh9h~(y?sI|Mg)~_|vSE<8}NekJCH?
+a{sdn^37n72-a(=O0000<MNUMnLSTYuVet+C
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_preheat_32x32.png b/src/gui/res/png/buza_modern_preheat_32x32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..43776d819fb6be58306d253282a54cdb21d6bcfe
+GIT binary patch
+literal 548
+zcmV+<0^9wGP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80005&Nkl<Zc-rlk
+zKWG&}5XOI}#x2A`2>Aoo*xE>fMJfeJ2!UXiKGk(bi&%(xT@-~#Qdn(cX)nQte;OfG
+zQYhG%BHdyXf=|Wfc!Wu_2jg;@x$y9%cmoUj&CIv+?e5)hmx&1dv@`VC`Yzzy-vVWk
+z&jT-kEV{k{H=GZ<G5#L79%BMLb3QCtxTX_uK5PQ-lxq~Yqwo`;8|N9YSQh!Pk!!w!
+z2f(4i*Ob6lKwHHw0y7q_S%C9l2RKl!OG(P71dli19xtFQ@+n|gxxObUR}=iD0oQZ|
+z4}r4^Z>s{gfLRs$1-!O!O#;dyZvi)z>j$tAW8-l?q~b4}51r$<CIMxUUjgnZmjJ8I
+zhrNg&0hd*L7r1Zanoi(ue5xyJJ0G5^-7jdp!0l@H|Kc_gpkJ9Tu%hrRa6#cs=fhhg
+z*DOH4GGCn!9~2%-az8fUngw)p!LrCF6y8sACmL|g0(R7V2zadU8{oIX^JS6G8M$Tw
+z>&Z^1t0K;aec-ujv*&?j3%Aa)!3W7{6|fdNSTDy~Z6y&&$D)XIrT5m2YyVL%Ej}e8
+zok-ZK5qHwD71!*<8npsOMC5Z!{3#-nJrpn**OXXeq)tFv9apP|#jDX$>$fYv?gRh3
+mA!LI-aO(byvcVPf!;SzPyi30RZ;f970000<MNUMnLSTaY0rdy~
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_preheat_32x32_focused.png b/src/gui/res/png/buza_modern_preheat_32x32_focused.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b9794e15cd0e38530852975365a30fd38ee394f
+GIT binary patch
+literal 462
+zcmV;<0WtoGP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80004%Nkl<Zc-rlj
+zy-EX75QQh=3j~6g+Cs6B1cbbRg(CKLc?avfL8=I%Hokz3g#?8ZLMjCnY^*F}3NiRo
+zXrlRSHaZz%b}lSQiVRFKoINvV@6O!W6d>cY85y%pw17<!>52%EH$`Mo;TH<)iby4Z
+z`)9x~Kd0aJ6t)4h74`~boZMfJ6R-+=sU(*MKQTqN1Goaj_P~{hJgGQs@H-P{1Gugx
+zEQm-(#m@#`F>xb+>*|4;IpSS~ZJ8c;0n$#cs|QLZK?_)juq^Ok@O>xOC15$~>YjCh
+z9fcp60{80e<G3yXho-=(!m_}-!ajgCC)X|DS|w-$IfWHXf#U$Kdkpo+G)3e_#q;Lb
+z+W@Y63|ppPPQ{Pr*<1kEJ%$J7n9ocPyeaGxSa)*WJ+K5cRFZE~q++hwS^&4tQ_~-k
+zNfl65KNCrL**gVAphNQ3iE<B}f<m-70O~QDGQ{g@DHZ+`Fc&SA-fGP!C?Fr@>@BXj
+zK?17kxJn5YAGD&YgYJP*UkIt`JundhX6-kbeu7ck4;n?ZGvP|~1poj507*qoM6N<$
+Eg7~b#x&QzG
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_spool_32x32.png b/src/gui/res/png/buza_modern_spool_32x32.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..a222fcae51853e57b5f6dd5eef4514fa3b3b92a5
+GIT binary patch
+literal 625
+zcmV-%0*?KOP)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80006wNkl<Zc-q~U
+zv1=4T6vlrWgcOIufgp&Qpa{X*#=`1)(^(1jSEv{-jfMZfAyx_r3PKt??Szm<P#eJ_
+za6x3F(ZfVVj`I@k;LLtDb1)3Md+*j<4*XzY*_nCo+xNbi_a>6WBr(N=al|;U1Y8Fy
+zzy;tWaMX=;fNwwpSOcB{du9fb@}9D!x}+W1vE$a1huB6^E`fPTv5F&hHVP3~kkkzf
+zwk186bW745BZ;oFH4=dZNqx^qPtvla)83rpk`g0{ejbUmu={_$E$K?e;?@Z1=w_uO
+z6kHrQznl}kxPT_gc?9Y~*t7opyrg@QIt7GT&mvF?w%T%v<71MZq=-`^ZqZU2fvPv@
+zcObZd^EWyeRDIinqqyRoO}oIE;JkVOTypPCU=f&g&!YQgMJ4Sd+z41Ek{Xg8NxJEU
+z{i~$8l=RHGF$*@*QqVRouI22Cn$bqvUl+M@oB)v_e6zq-#@Gz-*;0P|Dm?LWJmr;C
+z3$7L%^U<-0FbfAR!a)QYM)s$GRiNf_KI7h3-IxW9v<Osnc&MiBf)Wq|C&sL~@4z{~
+zWgDbm4_G+_(XWL4V&t{uW#Aofc1+GUfr~&Zt1WK<w}IXmocEmVmZd8WTe5$}NG(}j
+zQ(6Q=o6;!fYBmqtFRBTBS*QQ_2HO6ZIcIvQ8RgxKUI4FvyTCQ;7S+!!_Fq0^|MfFS
+z{tTTT884^lS2HQn?l1J?6WV-Fvc5+0;VmdJMQM7e8CePZzqjMRd=DFT`6R+n00000
+LNkvXXu0mjfNxLJ@
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/buza_modern_spool_32x32_focused.png b/src/gui/res/png/buza_modern_spool_32x32_focused.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..9c3477bf7cd8fb08d5f7bef374b90fc1cf06109d
+GIT binary patch
+literal 563
+zcmV-30?hr1P)<h;3K|Lk000e1NJLTq001BW001Be1^@s6b9#F80005{Nkl<Zc-q~U
+zze^)Q6vsa+c0pl5IFR!c4?(WJ#^S2<+F2dgr%_I0W8ps#<hm<_1HnJwdb!rhI#w%+
+zqOl4wCkY7oUNeDVnBASMZUTN`Vc9qH-gn=Rd2b>~OcGN}7}J64D!>*{1-=0Dz>JY~
+zfqS3{`~^;c=U@hsvYuE{LsCoOXqi26j&3An64;QGs5la%qY!~zNj*nlN75fjJCgPS
+zN%V}akqGQcda;!BB^^szu-42;8U&Jf$s*x%yZz@6lGal;w?_y^FD)Ey!X=LJZyD}O
+z3gkqbMWErhJ?+m|BppiX7D&uS8i9&aYR4YKvyy&$l2ap=XvIgMW-WSh5^iYxTyKM#
+zt$TPBSFN+@AMnXJuYLk+=KT)X2bRpUZ@z`1>N^Q99hL)0O-a8bZCh@?m9**!&#IAy
+z;L;a@PT=NxMpe`Ub#&}~k!i;RAPR8b5^$3uTLi8{+K=6ZC*F>ytd<&r&4Mx;-H;?q
+z!<#4J&;!jt_8);Wpl)KmXx`6^ECfxT2WlE0YQ8F{015D+<eYm1KHDSPFa*!Q=@^p!
+z)SVY2Yb=j}3t+h<<5$2}pq)0Bw}Br(zXaobqq`k46}uzZYcbMDmNk?XLGDl*Wn9fR
+zfTI#~0w9WV?uIdN0DLd0L~{w`UCp9#5qQ71<Nw;}_k~B#D^CCb002ovPDHLkV1kIE
+B`0xM#
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/folder_up_16x16.png b/src/gui/res/png/folder_up_16x16.png
+index a40da63f19e2c9ddf8a7bbe67e6418bb6e1cf6ce..2a661f2513d0573ee0c899cba0981dbf0245f9ae 100644
+GIT binary patch
+delta 277
+zcmV+w0qXvm0k8s)B!BlwL_t(|oQ;#gZ2~b6MgMw1;zSY-NKi*4B(9N?7N{WiR6q|%
+z)Ib-Uk!XMvkV6hh0l?-VhXICV+4V@4M;`rW&$pccN{CESkW`clAwir=!o*`q-Bds(
+zsb#__noC+rYP-4=Tc{Yh%in+v$M^vrZ9V&MpKD=U43_tS8Go191HZu2JwVIl6X45)
+zg^6hb2p9khx9iU4zdAqwI>5Wzb?-#AfZ*JImNYbnIlJ5xT(|HFe7fF?lonLFx`&ec
+zI|phsF?ab3uyQ9TQUJ2T2^6n(3TzGZodT#j%?MZ<r1m9Njne~b10O)o1CErmA9?eY
+bW90yiSXAJ@!VWk700000NkvXXu0mjfqX~JA
+
+delta 125
+zcmV-@0D}Lp0-6DkBz9p*L_t(I%VS``0sjC0Ujf1l<N%<?jQ<FbL8|7E|Ck_zSk0FI
+zaRW<2n&p7_Gads#a&ovdGXwFH|AYZZ4Kp?a&i*GJoJH5{fQGSw{pjlOg#}gvNQuT#
+f14si618)ETMeqZNb2nWu00000NkvXXu0mjf328L<
+
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index d5b898d..fe27362 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -36,6 +36,7 @@
+ #include <raii/auto_restore.hpp>
+ #include "lazyfilelist.hpp"
+ #if BUZA_ROT90
++    #include "buza_big_thumb.hpp"
+     #include "buza_file_thumbs.hpp"
+ #endif
+ #include "i18n.h"
+@@ -62,6 +63,7 @@
+ #endif
+ 
+ #include <find_error.hpp>
++#include <transfers/monitor.hpp>
+ #include <transfers/transfer_file_check.hpp>
+ #include <guiconfig/guiconfig.h>
+ 
+@@ -97,6 +99,17 @@ static constexpr const WindowMultiIconButton::Pngs icons[] = {
+     BUZA_TILE_ICONS_ND(info),
+     BUZA_TILE_ICONS(spools)
+ };
++// Modern home: bold 32x32 glyphs (utils/buza_make_modern_icons.py)
++    #define BUZA_MODERN_ICONS(ICON) \
++        { img::buza_modern_##ICON##_32x32, img::buza_modern_##ICON##_32x32_focused, img::buza_modern_##ICON##_32x32 }
++static constexpr const WindowMultiIconButton::Pngs modern_icons[] = {
++    BUZA_MODERN_ICONS(play),
++    BUZA_MODERN_ICONS(preheat),
++    BUZA_MODERN_ICONS(spool),
++    BUZA_MODERN_ICONS(joystick),
++    BUZA_MODERN_ICONS(cog),
++    BUZA_MODERN_ICONS(info),
++};
+ #else
+ static constexpr const WindowMultiIconButton::Pngs icons[] = {
+     GEN_ICON_NAMES(print),
+@@ -116,12 +129,31 @@ constexpr size_t iconMMUId = 6;
+ constexpr size_t buttonFilamentIndex = 2;
+ 
+ #if HAS_MINI_DISPLAY() && BUZA_ROT90
+-// BUZA_ROT90 GUI v2 (mockup v5): 2x3 tiles 96x80 on the 8 px grid, x = 8 + col * 104, y = 32 + row * 88
+-// (body 24..204: 8 px under the header, between the rows and above the footer); logo does not fit
+-constexpr Rect16 buza_tile_rect(size_t col, size_t row) {
+-    return Rect16(8 + 104 * col, 32 + 88 * row, 96, 80);
+-}
+-static_assert(buza_tile_rect(0, 1).Bottom() < GuiDefaults::ScreenHeight - GuiDefaults::FooterHeight);
++struct BuzaTile {
++    Rect16 rect;
++    BuzaHomeTile::Look look;
++    const WindowMultiIconButton::Pngs *icon;
++};
++// BUZA_ROT90 GUI v2: tiles on the 8 px grid, 8 px under the header and between the tiles
++constexpr BuzaTile buza_classic_tiles[] = { // 2x3 tiles 96x80 (mockup v5)
++    { Rect16(8, 32, 96, 80), BuzaHomeTile::Look::classic, &icons[0] },
++    { Rect16(112, 32, 96, 80), BuzaHomeTile::Look::classic, &icons[1] },
++    { Rect16(216, 32, 96, 80), BuzaHomeTile::Look::classic, &icons[2] },
++    { Rect16(8, 120, 96, 80), BuzaHomeTile::Look::classic, &icons[3] },
++    { Rect16(112, 120, 96, 80), BuzaHomeTile::Look::classic, &icons[4] },
++    { Rect16(216, 120, 96, 80), BuzaHomeTile::Look::classic, &icons[5] },
++};
++constexpr BuzaTile buza_modern_tiles[] = { // layout B: USB with the picture of the first file on the left
++    { Rect16(8, 32, 148, 172), BuzaHomeTile::Look::picture, &modern_icons[0] },
++    { Rect16(164, 32, 148, 56), BuzaHomeTile::Look::row, &modern_icons[1] },
++    { Rect16(164, 96, 148, 56), BuzaHomeTile::Look::row, &modern_icons[2] },
++    { Rect16(164, 160, 44, 44), BuzaHomeTile::Look::glyph, &modern_icons[3] },
++    { Rect16(216, 160, 44, 44), BuzaHomeTile::Look::glyph, &modern_icons[4] },
++    { Rect16(268, 160, 44, 44), BuzaHomeTile::Look::glyph, &modern_icons[5] },
++};
++constexpr size_t first_unlabelled_tile = 3; ///< Control, Settings, Info on the modern screen
++static_assert(buza_modern_tiles[0].rect.Bottom() < GuiDefaults::ScreenHeight - GuiDefaults::FooterHeight);
++static_assert(BuzaHomeTile::picture_rect(buza_modern_tiles[0].rect).Bottom() == buza_modern_tiles[2].rect.Bottom());
+ 
+ constexpr Rect16 logoRect = Rect16(0, 0, 0, 0);
+ #elif HAS_MINI_DISPLAY()
+@@ -245,6 +277,9 @@ screen_home_data_t::screen_home_data_t()
+     , footer(this)
+ #if HAS_MINI_DISPLAY()
+     , logo(this, logoRect, &img::prusa_mini_logo_153x40)
++#endif
++#if BUZA_ROT90
++    , modern(config_store().buza_modern_home.get())
+ #endif
+     , w_buttons {
+         { this, Rect16(), nullptr, [](window_t&) { screen_filebrowser_data_t::open(); } },
+@@ -301,14 +336,12 @@ screen_home_data_t::screen_home_data_t()
+         header.SetText(string_view_utf8::MakeRAM(header_text.data()));
+     }
+ 
++#if BUZA_ROT90
++    set_up_tiles();
++#else
+     for (uint8_t row = 0; row < 2; row++) {
+         for (uint8_t col = 0; col < 3; col++) {
+             const size_t i = row * 3 + col;
+-#if BUZA_ROT90
+-            w_buttons[i].SetRect(buza_tile_rect(col, row));
+-            w_buttons[i].SetRes(&icons[i]);
+-            w_buttons[i].SetText(_(labels[i]));
+-#else
+             w_buttons[i].SetRect(buttonRect(col, row));
+             w_buttons[i].SetRes(&icons[i]);
+             w_labels[i].SetRect(buttonTextRect(col, row));
+@@ -316,9 +349,9 @@ screen_home_data_t::screen_home_data_t()
+             w_labels[i].SetAlignment(Align_t::Center());
+             w_labels[i].SetPadding({ 0, 0, 0, 0 });
+             w_labels[i].SetText(_(labels[i]));
+-#endif
+         }
+     }
++#endif
+ 
+     filamentBtnSetState();
+ #if BUZA_ROT90
+@@ -331,10 +364,10 @@ screen_home_data_t::screen_home_data_t()
+         usbWasAlreadyInserted = true;
+     }
+ #if BUZA_ROT90
+-    show_heat_status();
+-    if (heat_status == HeatStatus::off && marlin_vars().active_hotend().temp_nozzle < cold_nozzle_temp) {
++    if (!title() && marlin_vars().active_hotend().temp_nozzle < cold_nozzle_temp) {
+         w_buttons[1].SetFocus(); // Preheat. Coming back to this screen, InitState() returns the focus where it was
+     }
++    show_title();
+     buza_file_thumbs::prefetch_start();
+ #endif
+     ever_been_opened = true;
+@@ -379,34 +412,42 @@ void screen_home_data_t::name_filament_tile() {
+ #endif
+ 
+ #if BUZA_ROT90
+-screen_home_data_t::HeatStatus screen_home_data_t::read_heat_status() {
++void screen_home_data_t::set_up_tiles() {
++    for (size_t i = 0; i < button_count; ++i) {
++        const BuzaTile &tile = modern ? buza_modern_tiles[i] : buza_classic_tiles[i];
++        w_buttons[i].SetRect(tile.rect);
++        w_buttons[i].set_look(tile.look);
++        w_buttons[i].SetRes(tile.icon);
++        w_buttons[i].SetText(_(labels[i]));
++    }
++    if (modern) {
++        picture.emplace(this, w_buttons[0]);
++    }
++}
++
++const char *screen_home_data_t::title() const {
++    for (size_t i = first_unlabelled_tile; modern && i < button_count; ++i) {
++        if (w_buttons[i].IsFocused()) {
++            return labels[i];
++        }
++    }
++
+     static constexpr int tolerance = 5; // [C]
+     const auto &hotend = marlin_vars().active_hotend();
+     const int nozzle = hotend.target_nozzle;
+     const int bed = marlin_vars().target_bed;
+     if (nozzle <= 0 && bed <= 0) {
+-        return HeatStatus::off;
++        return nullptr;
+     }
+     const bool hot = hotend.temp_nozzle >= nozzle - tolerance && marlin_vars().temp_bed >= bed - tolerance;
+-    return hot ? HeatStatus::ready : HeatStatus::preheating;
++    return hot ? N_("Ready") : N_("Preheating...");
+ }
+ 
+-void screen_home_data_t::show_heat_status() {
+-    const HeatStatus now = read_heat_status();
+-    if (now == heat_status) {
+-        return;
+-    }
+-    heat_status = now;
+-    switch (heat_status) {
+-    case HeatStatus::off:
+-        header.SetText(string_view_utf8::MakeRAM(header_text.data()));
+-        break;
+-    case HeatStatus::preheating:
+-        header.SetText(_("Preheating..."));
+-        break;
+-    case HeatStatus::ready:
+-        header.SetText(_("Ready"));
+-        break;
++void screen_home_data_t::show_title() {
++    const char *const now = title();
++    if (now != shown_title) {
++        shown_title = now;
++        header.SetText(now ? _(now) : string_view_utf8::MakeRAM(header_text.data()));
+     }
+ }
+ #endif
+@@ -535,6 +576,7 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+                 usbInserted = true;
+                 printBtnEna();
+ #if BUZA_ROT90
++                buza_big_thumb::forget(); // it can be another stick
+                 buza_file_thumbs::prefetch_start();
+ #endif
+                 if (!usbWasAlreadyInserted) {
+@@ -563,10 +605,18 @@ void screen_home_data_t::windowEvent(window_t *sender, GUI_event_t event, void *
+ 
+ #if BUZA_ROT90
+         name_filament_tile();
+-        show_heat_status();
++        show_title();
++        const bool uploading = transfers::Monitor::instance.id().has_value();
++        if (was_uploading && !uploading) {
++            buza_file_thumbs::prefetch_start(); // the new file can be the first one
++        }
++        was_uploading = uploading;
+         if (usbInserted) {
+             buza_file_thumbs::prefetch_step();
+         }
++        if (picture) {
++            picture->update(usbInserted);
++        }
+ #endif
+ 
+ #if HAS_POWER_PANIC()
+diff --git a/src/gui/screen_home.hpp b/src/gui/screen_home.hpp
+index c2e0af9..50a3e2c 100644
+--- a/src/gui/screen_home.hpp
++++ b/src/gui/screen_home.hpp
+@@ -7,7 +7,9 @@
+ #include "gcode_info.hpp"
+ #include "window_dlg_wait.hpp"
+ #if BUZA_ROT90
++    #include "buza_printing_widgets.hpp"
+     #include "buza_text_button.hpp"
++    #include <optional>
+ #endif
+ #include <filament.hpp>
+ #include <guiconfig/guiconfig.h>
+@@ -50,7 +52,9 @@ private:
+     window_icon_t logo;
+ #endif
+ #if BUZA_ROT90
++    const bool modern; ///< the big USB tile with a picture, else six equal tiles (Settings / User interface)
+     BuzaHomeTile w_buttons[button_count]; ///< GUI v2: tile = button + its label
++    std::optional<BuzaHomePicture> picture; ///< of the first file, only on the modern screen
+     FilamentType loaded_filament; ///< the one the Filament tile is called after
+     FilamentTypeParameters::Name loaded_filament_name; ///< the tile keeps only a pointer to its text
+ #else
+@@ -81,16 +85,12 @@ private:
+ #if BUZA_ROT90
+     void name_filament_tile();
+ 
+-    /// What the header says about the heating
+-    enum class HeatStatus : uint8_t {
+-        off, ///< printer name
+-        preheating,
+-        ready,
+-    };
+     static constexpr float cold_nozzle_temp = 50; ///< [C]
+-    static HeatStatus read_heat_status();
+-    void show_heat_status();
+-    HeatStatus heat_status { HeatStatus::off }; ///< the shown one
++    void set_up_tiles();
++    const char *title() const; ///< name of a focused tile without a label, or what the heating does. nullptr = printer name
++    void show_title();
++    const char *shown_title = nullptr;
++    bool was_uploading = false; ///< a file from the network
+ #endif
+ 
+     void handle_wifi_credentials();
+diff --git a/src/gui/screen_menu_system.hpp b/src/gui/screen_menu_system.hpp
+index 2b3a7bb..b52cc2c 100644
+--- a/src/gui/screen_menu_system.hpp
++++ b/src/gui/screen_menu_system.hpp
+@@ -10,7 +10,6 @@
+ using ScreenMenuSystemBase = BasicScreenMenu<
+     MI_SAVE_DUMP,
+     MI_LOG_TO_TXT,
+-    MI_DEVHASH_IN_QR,
+     MI_LOAD_SETTINGS,
+ #if HAS_E2EE_SUPPORT()
+     MI_E2EE,
+diff --git a/src/gui/screen_menu_user_interface.hpp b/src/gui/screen_menu_user_interface.hpp
+index 3a9a9af..13fab2b 100644
+--- a/src/gui/screen_menu_user_interface.hpp
++++ b/src/gui/screen_menu_user_interface.hpp
+@@ -15,6 +15,9 @@
+ #endif
+ 
+ using ScreenMenuUserInterface__ = BasicScreenMenu<
++#if BUZA_ROT90
++    MI_BUZA_HOME_SCREEN,
++#endif
+     MI_FOOTER_SETTINGS,
+     MI_SOUND_MODE,
+     MI_SORT_FILES,
+diff --git a/src/guiapi/include/raster_opfn.hpp b/src/guiapi/include/raster_opfn.hpp
+index 9d96daa..24056c1 100644
+--- a/src/guiapi/include/raster_opfn.hpp
++++ b/src/guiapi/include/raster_opfn.hpp
+@@ -17,5 +17,6 @@ struct ropfn {
+ #if BUZA_ROT90
+     /// BUZA_ROT90 v2 menu focus: coloured (orange) icon pixels turn white, greys stay (icon readable on the orange bar)
+     bool buza_colour_to_white : 1 = false;
++    bool buza_grey : 1 = false; ///< a colour picture turns grey
+ #endif
+ };
+diff --git a/src/guiapi/src/display_ex.cpp b/src/guiapi/src/display_ex.cpp
+index 6b88dce..5f8d1fa 100644
+--- a/src/guiapi/src/display_ex.cpp
++++ b/src/guiapi/src/display_ex.cpp
+@@ -341,21 +341,27 @@ static void draw_rounded_rect_rad1(Rect16 rect, Color back, Color front, uint8_t
+     }
+ }
+ 
+-/// \returns how many pixels a rounded corner cuts off in \p row (0 = the outermost one)
+-static uint8_t rounded_corner_cut(uint8_t row, uint8_t cor_rad) {
+-    const int y = cor_rad - row - 1;
+-    int filled = 0;
+-    while (filled < cor_rad && filled * filled + y * y < cor_rad * cor_rad) {
+-        filled++;
++/// \returns how much of a pixel lies inside a rounded corner, 0 = nothing, 255 = all of it (4x4 samples).
++/// \p col, \p row are counted from the outermost pixel.
++static uint8_t rounded_corner_coverage(int col, int row, int cor_rad) {
++    int inside = 0;
++    for (int sample = 0; sample < 16; sample++) {
++        const int x = 8 * (cor_rad - col) - 1 - 2 * (sample % 4); // [1/8 px] from the centre of the arc
++        const int y = 8 * (cor_rad - row) - 1 - 2 * (sample / 4);
++        inside += x * x + y * y < 64 * cor_rad * cor_rad;
+     }
+-    return cor_rad - filled;
++    return inside * 255 / 16;
+ }
+ 
+ void round_corners(Rect16 rect, Color back, uint8_t cor_rad) {
+-    for (uint8_t row = 0; const uint8_t cut = rounded_corner_cut(row, cor_rad); row++) {
+-        for (const int y : { rect.Top() + row, rect.EndPoint().y - 1 - row }) {
+-            fill_rect(Rect16(rect.Left(), y, cut, 1), back);
+-            fill_rect(Rect16(rect.EndPoint().x - cut, y, cut, 1), back);
++    for (int row = 0; row < cor_rad; row++) {
++        uint8_t coverage;
++        for (int col = 0; col < cor_rad && (coverage = rounded_corner_coverage(col, row, cor_rad)) < 255; col++) {
++            const Color color = Color::mix(back, COLOR_BLACK, coverage); // the picture is not known here, most are black there
++            for (const int y : { rect.Top() + row, rect.EndPoint().y - 1 - row }) {
++                fill_rect(Rect16(rect.Left() + col, y, 1, 1), color);
++                fill_rect(Rect16(rect.EndPoint().x - 1 - col, y, 1, 1), color);
++            }
+         }
+     }
+ }
+@@ -399,31 +405,22 @@ void draw_rounded_rect(Rect16 rect, Color back, Color front, uint8_t cor_rad, ui
+ 
+         // cycle trough buffer rows
+         for (int i = 0; i < buff_rows_to_draw; i++) {
+-            uint16_t curr_row = part * buff_rows + i;
+-
+-            // draw top edges
+-            if (curr_row < cor_rad) {
+-                const uint8_t cut = rounded_corner_cut(curr_row, cor_rad);
+-                // top right corner
+-                if (flag & MIC_TOP_RIGHT) {
+-                    store_to_buffer(buffer, Rect16(rect.Width() - cut, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_TOP_RIGHT ? secondary_color : back);
+-                }
+-                // top left corner
+-                if (flag & MIC_TOP_LEFT) {
+-                    store_to_buffer(buffer, Rect16(0, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_TOP_LEFT ? secondary_color : back);
++            const int curr_row = part * buff_rows + i;
++            const auto round_ends = [&](int row, uint8_t left, uint8_t left_alt, uint8_t right, uint8_t right_alt) {
++                uint8_t coverage;
++                for (int col = 0; col < cor_rad && (coverage = rounded_corner_coverage(col, row, cor_rad)) < 255; col++) {
++                    if (flag & left) {
++                        store_to_buffer(buffer, Rect16(col, i, 1, 1), rect.Width(), Color::mix(flag & left_alt ? secondary_color : back, front, coverage));
++                    }
++                    if (flag & right) {
++                        store_to_buffer(buffer, Rect16(rect.Width() - 1 - col, i, 1, 1), rect.Width(), Color::mix(flag & right_alt ? secondary_color : back, front, coverage));
++                    }
+                 }
+-
+-                // draw bottom edges
++            };
++            if (curr_row < cor_rad) {
++                round_ends(curr_row, MIC_TOP_LEFT, MIC_ALT_CL_TOP_LEFT, MIC_TOP_RIGHT, MIC_ALT_CL_TOP_RIGHT);
+             } else if (curr_row >= rect.Height() - cor_rad) {
+-                const uint8_t cut = rounded_corner_cut(rect.Height() - 1 - curr_row, cor_rad);
+-                // bottom right corner
+-                if (flag & MIC_BOT_RIGHT) {
+-                    store_to_buffer(buffer, Rect16(rect.Width() - cut, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_BOT_RIGHT ? secondary_color : back);
+-                }
+-                // bottom left corner
+-                if (flag & MIC_BOT_LEFT) {
+-                    store_to_buffer(buffer, Rect16(0, i, cut, 1), rect.Width(), flag & MIC_ALT_CL_BOT_LEFT ? secondary_color : back);
+-                }
++                round_ends(rect.Height() - 1 - curr_row, MIC_BOT_LEFT, MIC_ALT_CL_BOT_LEFT, MIC_BOT_RIGHT, MIC_ALT_CL_BOT_RIGHT);
+             }
+         }
+         draw_from_buffer({ uint16_t(rect.Left()), uint16_t(rect.Top() + part * buff_rows) }, rect.Width(), buff_rows_to_draw);
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index f0bc92a..21c3f7f 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -269,7 +269,7 @@ struct CurrentStore
+     StoreItem<uint16_t, defaults::language, ItemFlag::user_interface, journal::hash("Language")> language;
+     StoreItem<uint8_t, 0, ItemFlag::user_interface, journal::hash("File Sort")> file_sort; // filebrowser file sort options
+     StoreItem<bool, true, ItemFlag::user_interface, journal::hash("Menu Timeout")> menu_timeout; // on / off menu timeout flag
+-    StoreItem<bool, true, ItemFlag::user_interface, journal::hash("Devhash in QR")> devhash_in_qr; // on / off sending UID in QR
++    StoreItem<bool, true, ItemFlag::user_interface, journal::hash("Buza Modern Home")> buza_modern_home; ///< BUZA: home screen with the big USB tile, else the six equal ones
+ 
+     static constexpr auto footer_setting_hashes = stdext::array_sub_copy<FOOTER_ITEMS_PER_LINE__>(std::to_array<uint16_t>({
+         // Note: those // at the end are there to make the gen_journal_hashes script work
+@@ -1161,6 +1161,8 @@ struct DeprecatedStore
+ 
+     StoreItem<bool, false, journal::hash("USB MSC Enabled")> usb_msc_enabled;
+ 
++    StoreItem<bool, true, journal::hash("Devhash in QR")> devhash_in_qr;
++
+     struct RestoreZPosition {
+         float current_position_z;
+         uint8_t axis_known_position;
+diff --git a/utils/buza_make_button_icons.py b/utils/buza_make_button_icons.py
+index cc052b7..49303af 100644
+--- a/utils/buza_make_button_icons.py
++++ b/utils/buza_make_button_icons.py
+@@ -8,6 +8,7 @@ icon lives in the external flash anyway (0 B of MCU flash per image), so the col
+   buza_<name>_16x16           white glyph (normal + focused; mixed over the grey or orange button by alpha)
+   buza_<name>_16x16_disabled  #8A8A8A glyph (shadowed button)
+   buza_<name>_red_16x16       #FF8A70 glyph (Stop / Disconnect on a not focused button)
++  folder_up_16x16             the Back triangle: buttons and every "Return" row (replaces Prusa's arrow)
+ Re-run after a shape change; output is deterministic. Pepík Cajzl draws icons the Prague way: 16x16 by hand,
+ one pixel per day, and still calls the jaggies 'character'.
+ Run: .venv312/bin/python utils/buza_make_button_icons.py
+@@ -70,12 +71,13 @@ def save(alpha, rgb, name):
+ 
+ def main():
+     names = []
+-    for kind in ('tune', 'pause', 'resume', 'stop', 'home', 'again', 'ready', 'disconnect', 'back'):
++    for kind in ('tune', 'pause', 'resume', 'stop', 'home', 'again', 'ready', 'disconnect'):
+         a = glyph(kind)
+         names.append(save(a, WHITE, f'buza_{kind}_16x16'))
+         names.append(save(a, DISABLED, f'buza_{kind}_16x16_disabled'))
+         if kind in ('stop', 'disconnect'):
+             names.append(save(a, STOP_RED, f'buza_{kind}_red_16x16'))
++    names.append(save(glyph('back'), WHITE, 'folder_up_16x16'))
+     print('\n'.join(names))
+ 
+ 
+diff --git a/utils/buza_make_modern_icons.py b/utils/buza_make_modern_icons.py
+new file mode 100644
+index 0000000..7a7464c
+--- /dev/null
++++ b/utils/buza_make_modern_icons.py
+@@ -0,0 +1,127 @@
++#!/usr/bin/env python3
++"""BUZA_ROT90 landscape GUI v2, modern home screen: its 32x32 glyphs, drawn from shapes.
++
++  buza_modern_<name>_32x32          white with one orange part
++  buza_modern_<name>_32x32_focused  all white, for the orange tile; holes stay holes
++Every shape is a formula in screen pixels. A pixel gets the part of it that lies inside (16x16 samples), straight edges
++sit on whole pixels, so they are sharp, and the curves are smooth. Nothing is ever scaled.
++To replace a glyph by a hand-made one, keep the name and the size; the build packs a changed PNG by itself.
++Pepik Cajzl holds the joystick upside down and reports the printer as a flight simulator.
++Run: python utils/buza_make_modern_icons.py
++"""
++from pathlib import Path
++
++import numpy as np
++from PIL import Image
++
++PNG = Path(__file__).resolve().parent.parent / 'src/gui/res/png'
++NAMES = ('play', 'preheat', 'spool', 'joystick', 'cog', 'info')
++SIDE = 32
++N = 16  # samples per pixel and axis
++WHITE, ORANGE = np.array([255, 255, 255.0]), np.array([0xF8, 0x65, 0x1B])
++Y, X = (np.mgrid[0:SIDE * N, 0:SIDE * N] + 0.5) / N
++
++
++def disc(x, y, r):
++    return (X - x) ** 2 + (Y - y) ** 2 < r * r
++
++
++def box(x0, y0, x1, y1):
++    return (X >= x0) & (X < x1) & (Y >= y0) & (Y < y1)
++
++
++def polygon(*points):
++    """convex, clockwise on the screen"""
++    inside = np.ones_like(X, bool)
++    for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]):
++        inside &= (x1 - x0) * (Y - y0) - (y1 - y0) * (X - x0) >= 0
++    return inside
++
++
++def rounded(shape, r):
++    """Outer and inner corners of a shape get about the radius r: blur and cut in the middle."""
++    k = np.exp(-0.5 * (np.arange(-3 * r * N, 3 * r * N + 1) / (r * N)) ** 2)
++    blur = lambda line: np.convolve(line, k / k.sum(), 'same')
++    return np.apply_along_axis(blur, 1, np.apply_along_axis(blur, 0, shape.astype(float))) > 0.5
++
++
++def play():
++    ring = disc(16, 16, 15) & ~disc(16, 16, 12)
++    return ring, polygon((12, 9), (23, 16), (12, 23))
++
++
++def preheat():
++    # three waves of hot air: a sine line 3.6 px wide, measured across the line
++    heat = np.zeros_like(X, bool)
++    phase = (Y - 3) / 14 * 2 * np.pi
++    slope = 1.5 * np.cos(phase) * 2 * np.pi / 14
++    for x in (8.5, 16, 23.5):
++        across = np.abs(X - x - 1.5 * np.sin(phase)) / np.sqrt(1 + slope ** 2)
++        heat |= (across < 1.8) & (Y >= 3) & (Y < 17)
++    # the bed from above at an angle: plate with a slot, front edge
++    bed = polygon((6, 20), (26, 20), (30, 25), (30, 29), (2, 29), (2, 25)) & ~polygon((7, 22), (25, 22), (27, 25), (5, 25))
++    return bed, rounded(heat, 0.35)
++
++
++def spool():
++    x, y = 15, 16
++    r, angle = np.hypot(X - x, Y - y), np.degrees(np.arctan2(X - x, y - Y))
++    window = (r > 6.5) & (r < 11) & (angle > -72) & (angle < -6)
++    wheel = disc(x, y, 14) & ~disc(x, y, 4) & ~rounded(window, 0.35)
++    return wheel, box(x, 27, 31, 30) & ~disc(x, y, 14)
++
++
++def joystick():
++    # the base in the same perspective as the bed
++    base, ball = polygon((7, 20), (25, 20), (28, 25), (28, 29), (4, 29), (4, 25)), disc(16, 8, 5)
++    base &= ~box(4, 28, 5, 29) & ~box(27, 28, 28, 29)  # one pixel off the bottom corners
++    return base | box(14, 12, 18, 20) & ~ball, ball
++
++
++def cog():
++    # eight teeth that get narrower to the tip, a gap at the top: teeth on the axes would make an asterisk of it
++    body, tip = 10, 14.2
++    shape = disc(16, 16, body)
++    for turn in (np.arange(8) + 0.5) * np.pi / 4:
++        across = np.abs((X - 16) * np.cos(turn) + (Y - 16) * np.sin(turn))
++        out = (X - 16) * np.sin(turn) - (Y - 16) * np.cos(turn)
++        half = 3.2 - 1.2 * np.clip((out - body + 1) / (tip - body + 1), 0, 1)
++        shape |= (across < half) & (out > 0) & (out < tip)
++    hole = disc(16, 16, 5)
++    return shape & ~hole, hole
++
++
++def info():
++    # a letter with serifs; the dot stands above the upper serif, both feet are equally long
++    return box(10, 14, 19, 18) | box(13, 14, 19, 30) | box(10, 26, 22, 30), disc(15.5, 6.5, 4.5)
++
++
++def coverage(shape):
++    return shape.reshape(SIDE, N, SIDE, N).mean((1, 3))
++
++
++def picture(color, alpha):
++    # The display is not linear: half a white pixel on a dark tile has to be brighter than the half of 255, else the curves look like stairs
++    alpha = np.round(255 * alpha ** 0.65)
++    return Image.fromarray(np.dstack([np.round(color), alpha]).astype(np.uint8), 'RGBA')
++
++
++def variants(name):
++    """[normal, focused]"""
++    white, accent = (coverage(shape) for shape in globals()[name]())
++    both = np.minimum(white + accent, 1)
++    share = (accent / np.maximum(both, 1e-9))[..., None]
++    normal = picture(WHITE * (1 - share) + ORANGE * share, both)
++    focused = picture(np.full((SIDE, SIDE, 3), 255.0), white if name == 'cog' else both)
++    return [normal, focused]
++
++
++def main():
++    for name in NAMES:
++        for suffix, im in zip(('', '_focused'), variants(name)):
++            im.save(PNG / f'buza_modern_{name}_{SIDE}x{SIDE}{suffix}.png', optimize=True)
++            print(f'buza_modern_{name}_{SIDE}x{SIDE}{suffix}.png')
++
++
++if __name__ == '__main__':
++    main()
+\ No newline at end of file
+-- 
+2.56.1.windows.1
+

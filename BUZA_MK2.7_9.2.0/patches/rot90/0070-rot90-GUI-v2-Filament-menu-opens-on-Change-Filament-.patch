@@ -1,0 +1,33 @@
+From 4fd7c59b4b6a8681a4a520dd9314af7e5a057ab5 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Tue, 29 Dec 2026 21:04:11 +0100
+Subject: [PATCH 70/72] rot90 GUI v2: Filament menu opens on Change Filament
+ when a filament is loaded
+
+The item is enabled exactly when a filament is loaded, so that is the test. A restored position still wins.
+Not yet run on a printer. Pepik Cajzl scrolls there by hand and calls it exercise.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_filament.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/gui/screen_menu_filament.cpp b/src/gui/screen_menu_filament.cpp
+index 113083c..3164e26 100644
+--- a/src/gui/screen_menu_filament.cpp
++++ b/src/gui/screen_menu_filament.cpp
+@@ -6,4 +6,11 @@ ScreenMenuFilament::ScreenMenuFilament()
+ #if (!PRINTER_IS_PRUSA_MINI())
+     header.SetIcon(&img::spool_white_16x16);
+ #endif // PRINTER_IS_PRUSA_MINI()
++#if BUZA_ROT90
++    // Enabled = a filament is loaded, and then changing it is the usual reason to come here.
++    // A restored position (back from a submenu) is set later and wins.
++    if (auto &change = Item<MI_CHANGE>(); change.IsEnabled()) {
++        menu.menu.move_focus_to_index(container.GetVisibleIndex(change));
++    }
++#endif
+ }
+-- 
+2.56.1.windows.1
+

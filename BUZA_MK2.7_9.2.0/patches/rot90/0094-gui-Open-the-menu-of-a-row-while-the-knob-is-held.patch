@@ -1,0 +1,1223 @@
+From a5e6d4587fe0f7aabd67278127e4145280a9807f Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Wed, 30 Dec 2026 15:02:25 +0100
+Subject: [PATCH] gui: Open the menu of a row while the knob is held
+
+Return is its first item and the names in the list stay readable next to it. The keyboard is lower, its keys are as high
+as the buttons of dialogs. The header is orange while a file is being moved, long names stand 4 s before they roll.
+Properties (was Info) and Delete show the picture of the file or the folder. The placeholder picture on Home stays
+inside its tile.
+
+Fixes a crash in Rename: the keyboard takes the focus, the list then has no focused row and its path was a null pointer.
+Fixes the bottom corners of a low rounded rect, only the last line of the bubble was rounded.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/MItem_tools.cpp                      |   4 +-
+ src/gui/buza_file_thumbs.cpp                 |   6 +
+ src/gui/buza_file_thumbs.hpp                 |   5 +-
+ src/gui/buza_item_menu.cpp                   |  49 +++---
+ src/gui/buza_item_menu.hpp                   |   6 +-
+ src/gui/buza_printing_widgets.cpp            |   5 +-
+ src/gui/dialogs/dialog_text_input.cpp        |  24 ++-
+ src/gui/res/MINI_used_imgs.txt               |   5 +
+ src/gui/res/png/backspace_24x18.png          | Bin 0 -> 375 bytes
+ src/gui/res/png/cancel_24x18.png             | Bin 0 -> 265 bytes
+ src/gui/res/png/clear_24x18.png              | Bin 0 -> 283 bytes
+ src/gui/res/png/ok_24x18.png                 | Bin 0 -> 215 bytes
+ src/gui/res/png/space_24x18.png              | Bin 0 -> 182 bytes
+ src/gui/screen/initial/screen_crash_dump.cpp |  21 +++
+ src/gui/screen/screen_preheat.cpp            |  25 +--
+ src/gui/screen/screen_print_preview.cpp      |   2 +-
+ src/gui/screen_filebrowser.cpp               |   1 +
+ src/gui/screen_printing.cpp                  |   2 +-
+ src/gui/window_file_list.cpp                 |  12 +-
+ src/gui/window_filebrowser.cpp               | 174 +++++++++++++------
+ src/gui/window_filebrowser.hpp               |   6 +-
+ src/gui/window_header.cpp                    |  25 +++
+ src/gui/window_header.hpp                    |   6 +
+ src/guiapi/include/display.hpp               |   7 +-
+ src/guiapi/include/i_window_menu_item.hpp    |   2 +
+ src/guiapi/include/text_roll.hpp             |   9 +-
+ src/guiapi/include/window_roll_text.hpp      |   4 +-
+ src/guiapi/src/display_ex.cpp                |  45 +++--
+ src/guiapi/src/i_window_menu_item.cpp        |  12 +-
+ src/guiapi/src/knob_event.cpp                |   6 +
+ 30 files changed, 332 insertions(+), 131 deletions(-)
+ create mode 100644 src/gui/res/png/backspace_24x18.png
+ create mode 100644 src/gui/res/png/cancel_24x18.png
+ create mode 100644 src/gui/res/png/clear_24x18.png
+ create mode 100644 src/gui/res/png/ok_24x18.png
+ create mode 100644 src/gui/res/png/space_24x18.png
+
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index de0de96..c543906 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -462,8 +462,8 @@ void MI_SORT_FILES::OnChange(size_t old_index) {
+ /*****************************************************************************/
+ // MI_BUZA_HOME_SCREEN
+ static constexpr const char *home_screen_items[] = {
+-    N_("Classic"),
+-    N_("Modern"),
++    N_("Icons"),
++    N_("Preview tile"),
+ };
+ 
+ MI_BUZA_HOME_SCREEN::MI_BUZA_HOME_SCREEN()
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index e7074f8..21a480d 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -3,6 +3,7 @@
+ #include "buza_file_thumbs.hpp"
+ #include "buza_big_thumb.hpp"
+ #include "buza_printing_widgets.hpp"
++#include "img_resources.hpp"
+ #include "lazyfilelist.hpp"
+ #include "qoi_decoder.hpp"
+ #include "st7789v.hpp"
+@@ -373,4 +374,9 @@ bool draw(uint32_t name_key, Rect16 icon_rect, Color back) {
+     return true;
+ }
+ 
++const img::Resource *placeholder(const char *name) {
++    static constexpr const img::Resource *minis[] = { &img::buza_nothumb_16x16, &img::buza_nothumb_box_16x16, &img::buza_nothumb_b_16x16 };
++    return minis[buza_nothumb_pick(name)];
++}
++
+ } // namespace buza_file_thumbs
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index 4b2fcce..a666ac7 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -14,7 +14,7 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
+-#include <display_helper.h> // Rect16, Color
++#include <display_helper.h> // Rect16, Color, img::Resource
+ 
+ class LazyDirViewBase;
+ 
+@@ -55,4 +55,7 @@ void release_files();
+ /// Draws the cached thumbnail centred in \p icon_rect, \p name_key = buza_fnv1a() of the whole long name; false = not loaded / none (caller draws the placeholder).
+ bool draw(uint32_t name_key, Rect16 icon_rect, Color back);
+ 
++/// Picture of a file that has none of its own, the same pick as the big one. \p name = the whole long name
++const img::Resource *placeholder(const char *name);
++
+ } // namespace buza_file_thumbs
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index 0318967..a9ea7ee 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -17,11 +17,13 @@ namespace {
+     constexpr Color card_color = Color::from_raw(0x2A2A2A);
+ 
+     constexpr int16_t arrow_width = 8;
+-    constexpr int16_t title_height = 24;
+-    constexpr int16_t bottom_height = 6;
+-    constexpr int16_t side_width = 4;
+     constexpr int16_t screen_margin = 2;
++    constexpr int16_t inset = 6; ///< from the edge of the bubble and from the title to the items
++    constexpr uint16_t row_height = 28; ///< lower than in other menus, six items with a title have to fit
++    constexpr int16_t text_inset = inset + GuiDefaults::MenuItemCornerRadius; ///< the same for the title and the labels
++    constexpr int16_t title_height = text_inset + height(Font::small) + inset;
+ 
++    constexpr int16_t left = 116; ///< the arrow starts here, the names in the list stay readable
+     constexpr int16_t right = GuiDefaults::ScreenWidth - 8;
+ 
+     constexpr IWindowMenuItemColorScheme card_scheme {
+@@ -33,6 +35,8 @@ namespace {
+         switch (action) {
+         case Action::info:
+             return N_("Info");
++        case Action::properties:
++            return N_("Properties");
+         case Action::rename:
+             return N_("Rename");
+         case Action::move:
+@@ -55,8 +59,8 @@ namespace {
+             return N_("Hide");
+         case Action::show:
+             return N_("Show");
+-        case Action::back:
+-            return N_("Back");
++        case Action::return_:
++            return N_("Return");
+         case Action::sort: // has its own item
+         case Action::none:
+             break;
+@@ -82,6 +86,7 @@ namespace {
+             : WindowMenuVirtualSized(parent, rect, CloseScreenReturnBehavior::yes)
+             , actions(actions) {
+             SetBackColor(card_color);
++            set_item_height(row_height);
+             setup_items();
+         }
+ 
+@@ -95,9 +100,11 @@ namespace {
+         void setup_item(ItemVariant &variant, int index) final {
+             const Action action = actions[index];
+             if (action == Action::sort) {
+-                variant.emplace<CardItem<MI_SORT_FILES>>().set_behavior(MenuItemSelectMenu::Behavior::quick_cycle);
++                auto &item = variant.emplace<CardItem<MI_SORT_FILES>>();
++                item.SetLabel(_("Sort by")); // the long one of the settings does not fit
++                item.set_behavior(MenuItemSelectMenu::Behavior::quick_cycle);
+             } else {
+-                variant.emplace<CardItem<WindowMenuItem>>(_(label(action)), action == Action::back ? &img::folder_up_16x16 : nullptr);
++                variant.emplace<CardItem<WindowMenuItem>>(_(label(action)), action == Action::return_ ? &img::folder_up_16x16 : nullptr);
+             }
+         }
+ 
+@@ -117,8 +124,8 @@ namespace {
+ 
+     class Bubble final : public IDialog {
+     public:
+-        Bubble(Rect16 row, int16_t left, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions)
+-            : IDialog(place(row, left, actions.size()))
++        Bubble(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions)
++            : IDialog(place(row, actions.size()))
+             , title(title)
+             , title_tail_from(title_tail_from)
+             , arrow_tip(row.Top() + row.Height() / 2)
+@@ -141,35 +148,33 @@ namespace {
+ 
+             // Only what the items don't cover, so nothing is drawn twice
+             render_rounded_rect(Rect16(card_left, rc.Top(), card_width, title_height), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_TOP_RIGHT);
+-            render_rect(Rect16(card_left, items.Top(), side_width, items.Height()), card_color);
+-            render_rect(Rect16(items.Left() + items.Width(), items.Top(), side_width, items.Height()), card_color);
+-            render_rounded_rect(Rect16(card_left, items_bottom, card_width, bottom_height), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_BOT_LEFT | MIC_BOT_RIGHT);
++            render_rect(Rect16(card_left, items.Top(), inset, items.Height()), card_color);
++            render_rect(Rect16(items.Left() + items.Width(), items.Top(), inset, items.Height()), card_color);
++            render_rounded_rect(Rect16(card_left, items_bottom, card_width, inset), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_BOT_LEFT | MIC_BOT_RIGHT);
+ 
+             for (int16_t i = 0; i < arrow_width; ++i) {
+                 render_rect(Rect16(rc.Left() + i, arrow_tip - i, 1, 2 * i + 1), card_color);
+             }
+ 
+-            constexpr int16_t text_height = height(Font::small);
+-            constexpr int16_t text_left = side_width + GuiDefaults::MenuItemCornerRadius; // as the labels
+-            render_text_with_tail(Rect16(card_left + text_left, rc.Top() + (title_height - text_height) / 2, card_width - 2 * text_left, text_height),
++            render_text_with_tail(Rect16(card_left + text_inset, rc.Top() + text_inset, card_width - 2 * text_inset, height(Font::small)),
+                 title, 0, title_tail_from, Font::small, card_color, COLOR_WHITE, COLOR_LIGHT_GRAY, {}, Align_t::LeftTop());
+         }
+ 
+     private:
+         /// Centred on the row if the screen has room for it
+-        static Rect16 place(Rect16 row, int16_t left, size_t action_count) {
+-            const int16_t h = title_height + action_count * IWindowMenu::default_item_height + bottom_height;
++        static Rect16 place(Rect16 row, size_t action_count) {
++            const int16_t h = title_height + action_count * row_height + inset;
+             const int16_t top = std::clamp<int16_t>(row.Top() + row.Height() / 2 - h / 2,
+                 GuiDefaults::HeaderHeight + screen_margin, GuiDefaults::ScreenHeight - screen_margin - h);
+             return Rect16(left, top, right - left, h);
+         }
+ 
+         static constexpr Rect16 menu_rect(Rect16 rc) {
+-            return Rect16(rc.Left() + arrow_width + side_width, rc.Top() + title_height,
+-                rc.Width() - arrow_width - 2 * side_width, rc.Height() - title_height - bottom_height);
++            return Rect16(rc.Left() + arrow_width + inset, rc.Top() + title_height,
++                rc.Width() - arrow_width - 2 * inset, rc.Height() - title_height - inset);
+         }
+ 
+-        static_assert(GuiDefaults::HeaderHeight + title_height + max_actions * IWindowMenu::default_item_height + bottom_height + 2 * screen_margin <= GuiDefaults::ScreenHeight);
++        static_assert(GuiDefaults::HeaderHeight + title_height + max_actions * row_height + inset + 2 * screen_margin <= GuiDefaults::ScreenHeight);
+ 
+         string_view_utf8 title;
+         uint16_t title_tail_from;
+@@ -178,8 +183,8 @@ namespace {
+     };
+ } // namespace
+ 
+-Action exec(Rect16 row, int16_t left, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions, stdext::inplace_function<void()> loop) {
+-    Bubble bubble(row, left, title, title_tail_from, actions);
++Action exec(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions, stdext::inplace_function<void()> loop) {
++    Bubble bubble(row, title, title_tail_from, actions);
+     Screens::Access()->gui_loop_until_dialog_closed(loop);
+     return bubble.picked();
+ }
+diff --git a/src/gui/buza_item_menu.hpp b/src/gui/buza_item_menu.hpp
+index 24194cd..1a7a2b6 100644
+--- a/src/gui/buza_item_menu.hpp
++++ b/src/gui/buza_item_menu.hpp
+@@ -18,8 +18,9 @@ namespace buza_item_menu {
+ 
+ enum class Action : uint8_t {
+     none, ///< closed without a choice, e.g. the stick is gone
+-    back,
++    return_,
+     info,
++    properties,
+ 
+     // files
+     rename,
+@@ -43,10 +44,9 @@ inline constexpr uint8_t max_actions = 6;
+ 
+ /// Blocks until the user picks something. Takes the focus of the menu items, the caller gives it back to its own one.
+ /// \param row the row the bubble belongs to, the arrow points at it
+-/// \param left the arrow starts here, what is left of it stays visible
+ /// \param title one line, grey from the character \p title_tail_from on
+ /// \param loop called all the time, may close the dialog
+-Action exec(Rect16 row, int16_t left, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions,
++Action exec(Rect16 row, const string_view_utf8 &title, uint16_t title_tail_from, std::span<const Action> actions,
+     stdext::inplace_function<void()> loop = {});
+ 
+ } // namespace buza_item_menu
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 9dca056..0200ed0 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -139,11 +139,12 @@ bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_
+ }
+ 
+ void buza_draw_placeholder(Rect16 slot, uint8_t pick, Color back, ropfn rop) {
+-    // 136x124 on black, drawn 1:1 and centred
++    // 136x124 on black, drawn 1:1 and centred; the slot of the home screen is smaller
+     static constexpr const img::Resource *pictures[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
+     const img::Resource &picture = *pictures[pick];
+     display::fill_rect(slot, COLOR_BLACK);
+-    display::draw_img(point_ui16(slot.Left() + (slot.Width() - picture.w) / 2, slot.Top() + (slot.Height() - picture.h) / 2), picture, back, rop);
++    const auto place = point_ui16(slot.Left() + (slot.Width() - picture.w) / 2, slot.Top() + (slot.Height() - picture.h) / 2);
++    display::draw_img_clip(place, picture, slot, back, rop);
+ }
+ 
+ void BuzaThinProgressBar::unconditionalDraw() {
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index afb9d68..38eea27 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -10,6 +10,9 @@
+ using namespace dialog_text_input;
+ 
+ namespace {
++constexpr uint16_t prompt_height = 24;
++constexpr uint16_t result_height = 32;
++
+ #if BUZA_ROT90
+ // GUI v2: grey keys, Prusa orange under the focus, white letters
+ constexpr color_scheme button_text_color_scheme = {
+@@ -34,9 +37,16 @@ constexpr color_scheme special_button_background_color_scheme = {
+ };
+ 
+ constexpr Color edit_char_color = COLOR_WHITE;
++
++// Keys as high as the buttons of dialogs, the text stands in the middle of what is left above them
++constexpr int16_t buttons_top = GuiDefaults::ScreenHeight - buttons_rect_margin - button_rows * (GuiDefaults::ButtonHeight + 2 * button_padding);
++constexpr int16_t text_top = (GuiDefaults::HeaderHeight + buttons_top - (prompt_height + result_height)) / 2;
+ #else
+ constexpr Color edit_char_color = COLOR_YELLOW;
+ 
++constexpr int16_t buttons_top = GuiDefaults::HeaderHeight + 72;
++constexpr int16_t text_top = GuiDefaults::HeaderHeight + 8;
++
+ constexpr color_scheme button_text_color_scheme = {
+     .normal = COLOR_WHITE,
+     .focused = COLOR_VERY_DARK_GRAY,
+@@ -60,7 +70,7 @@ constexpr color_scheme special_button_background_color_scheme = {
+ 
+ #endif
+ 
+-constexpr Rect16 buttons_rect = Rect16::fromLTRB(buttons_rect_margin, GuiDefaults::HeaderHeight + 72, GuiDefaults::ScreenWidth - buttons_rect_margin, GuiDefaults::ScreenHeight - buttons_rect_margin);
++constexpr Rect16 buttons_rect = Rect16::fromLTRB(buttons_rect_margin, buttons_top, GuiDefaults::ScreenWidth - buttons_rect_margin, GuiDefaults::ScreenHeight - buttons_rect_margin);
+ constexpr Font prompt_font = Font::small;
+ constexpr uint16_t max_prompt_length = (buttons_rect.Width() - (2 * button_padding)) / resource_font_size(prompt_font).w;
+ 
+@@ -74,6 +84,12 @@ constexpr EnumArray<SpecialButton, std::variant<const char *, const img::Resourc
+         { SpecialButton::clear, &img::clear_60x60 },
+         { SpecialButton::backspace, &img::backspace_60x60 },
+         { SpecialButton::space, &img::space_60x60 },
++#elif BUZA_ROT90
++    { SpecialButton::ok, &img::ok_24x18 },
++        { SpecialButton::cancel, &img::cancel_24x18 },
++        { SpecialButton::clear, &img::clear_24x18 },
++        { SpecialButton::backspace, &img::backspace_24x18 },
++        { SpecialButton::space, &img::space_24x18 },
+ #else
+     { SpecialButton::ok, &img::ok_44x33 },
+         { SpecialButton::cancel, &img::cancel_44x33 },
+@@ -145,11 +161,11 @@ void DialogTextInput::screenEvent([[maybe_unused]] window_t *sender, GUI_event_t
+ }
+ 
+ void DialogTextInput::setup_ui() {
+-    int16_t y = GuiDefaults::HeaderHeight + 8;
++    int16_t y = text_top;
+ 
+     // Setup prompt text
+     {
+-        constexpr uint16_t h = 24;
++        constexpr uint16_t h = prompt_height;
+ 
+         auto &wnd = ui.txt_prompt;
+         wnd.SetRect(Rect16::fromLTRB(buttons_rect.Left() + button_padding, y, buttons_rect.Right() - button_padding, y + h));
+@@ -164,7 +180,7 @@ void DialogTextInput::setup_ui() {
+ 
+     // Setup result text
+     {
+-        constexpr uint16_t h = 32;
++        constexpr uint16_t h = result_height;
+         constexpr uint16_t r = buttons_rect.Right() - 18;
+         const int16_t b = y + h;
+ 
+diff --git a/src/gui/res/MINI_used_imgs.txt b/src/gui/res/MINI_used_imgs.txt
+index 78a5883..18eb605 100644
+--- a/src/gui/res/MINI_used_imgs.txt
++++ b/src/gui/res/MINI_used_imgs.txt
+@@ -3,6 +3,7 @@ arrow_down_orange_12x12.png
+ arrow_right_10x16.png
+ arrow_up_12x12.png
+ arrow_up_orange_12x12.png
++backspace_24x18.png
+ backspace_44x33.png
+ buza_again_16x16_disabled.png
+ buza_again_16x16.png
+@@ -45,7 +46,9 @@ calibrate_64x64_focused.png
+ calibrate_64x64.png
+ calibrate_white_16x16.png
+ cancel_16x16.png
++cancel_24x18.png
+ cancel_44x33.png
++clear_24x18.png
+ clear_44x33.png
+ connect_16x16.png
+ connect_orange_16x16.png
+@@ -98,6 +101,7 @@ nozzle_16x16.png
+ nozzle_crash_101x64.png
+ nozzle_shape_48x48.png
+ ok_16x16.png
++ok_24x18.png
+ ok_44x33.png
+ ok_color_16x16.png
+ ok_color_18x18.png
+@@ -132,6 +136,7 @@ settings_64x64_disabled.png
+ settings_64x64_focused.png
+ settings_64x64.png
+ sheets_profile_16x14.png
++space_24x18.png
+ space_44x33.png
+ speed_16x16.png
+ spinner0_16x16.png
+diff --git a/src/gui/res/png/backspace_24x18.png b/src/gui/res/png/backspace_24x18.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..d8925fcdfe55a9bf235cd00c3bc2ba743a0ca03a
+GIT binary patch
+literal 375
+zcmV--0f_#IP)<h;3K|Lk000e1NJLTq000;O000sQ1^@s6LF^u$0003#Nkl<Zc-pm<
+zJx;?w5JsN~L?|c<JuPh-L`g$KfpP~Lmz;o#8&GfpxB(FjLg^?t03{$AC}==}Af%W)
+znssC>+xa6St=79Uo^NKq+1W^Ck+Q^sWw}DP23!MeAeq8v4R`>yfgjYOQCF{=PuA7K
+z3~InRum`+^`FV;Ao`BY9RS^AYh~QmqXZ9Ov9OkOMw`>M^=f^?WS9fx{IOux8VO{Np
+zy?7FU!=M<bor267!FdXD5x#HL<~V?THBpD^K?(7BkkolAXY&Ujy$7q|P7HyM3IY@0
+zGqdgkgG$OX$VUPBTiq>*zMF}>m*Zq2l20-fv{gcKdMw%FiYEn#)U#mls%{pPWOJS}
+zMO{%ZgVCe9Q9*jq7z>a_cJm*tqO6;K0Uh9O#wL27R$DaYJ*WZE4Bd3}PqgR<=NH2L
+VM?Ghf{^0-s002ovPDHLkV1lC_omBt;
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/cancel_24x18.png b/src/gui/res/png/cancel_24x18.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1bec3745763df34257a5948e64688a43e61ec39
+GIT binary patch
+literal 265
+zcmV+k0rvihP)<h;3K|Lk000e1NJLTq000;O000sQ1^@s6LF^u$0002cNkl<Zc-pm<
+zp$@_@7=*tv1gNPwUWV}Ihy}+oaDc<%ArO*7FtLob+{FH*qUrU%KkYRQl9;k)Ok63z
+z7HELV@F;;A*aOASs-)Ox^sQD>mCzuml(g%#XG!y+CbhBZ%yW>w`AO0$=0&Ev9K<sJ
+z2S`C|a|aNE*yb)^2(is2+3(;5+<Wr}@U(UsT@25>H6v^tQS3siF_5w5W8O&?;6%}a
+zqyV*<mOkVlsc=)Y1TMfDxMnhP12(`BSO8%t2#Noo=)`X`#z}pc`osAE3n^xo=vV?p
+P00000NkvXXu0mjfao2Q2
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/clear_24x18.png b/src/gui/res/png/clear_24x18.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..e5e310ac685768a55dd6e0cabef77916bd2fcbbb
+GIT binary patch
+literal 283
+zcmV+$0p$LPP)<h;3K|Lk000e1NJLTq000;O000sQ1^@s6LF^u$0002uNkl<Zc-pm;
+zF-`+95CG>0N+e4WwETk?@RqzOMShV)l=PJJh=Lc;08Kzc<A~Gg$gVG9B}*sY?u>ow
+zbEop3aWSE04(xz?poH0K%b2TMf8#+dr)s9cA1geROod-nXegNqKfVhk=fG2vbK%Ev
+zt-jUVRYov8EgQ8<E@T-Ain{9+Z0hrRL=x_DOt7j2pXyD8u16%PPe`(9L&+lBpTBw#
+zNnVr9KY5DAB#Rb!=06xpwk>d#E^%EKU=Q5&=01SKAa4e|0Jp$*>up-pC*yclFI#ue
+hU*R&yc?Z7wGe0G0Q0RXaZX*By002ovPDHLkV1kYab|L@(
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/ok_24x18.png b/src/gui/res/png/ok_24x18.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2851ee8b061bbe3c4cbe65046395c5eb6119b7a
+GIT binary patch
+literal 215
+zcmeAS@N?(olHy`uVBq!ia0vp^5<o1(!3HE9-^k4aQu91r978H@U7c#pcgR41RXspC
+zT#$FsBcVI}-WP*hN?f+cv?ghEOlY0c|5@{sO8Dxznq}d7A=A#ZwQkmOWYBuRnDbnW
+z<pI~6M%jQrTCc8%U)g<s&lTsGcoDnM3*7#kd0A_x6(0z0+Lc*V=D~J2xM@@4cF#=@
+za*Z=4rySnh_DA2cxAA*!piX6fBY))Oh)KNiRqWMY7s(yJ<Gu0M{|C&6WIeNwO2j_|
+Px|G4w)z4*}Q$iB}Yg$xX
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/res/png/space_24x18.png b/src/gui/res/png/space_24x18.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7398a2f62b2169cefebb5610fbab87fec5ebadd
+GIT binary patch
+literal 182
+zcmeAS@N?(olHy`uVBq!ia0vp^5<o1(!3HE9-^k4aQnj8gjv*Dd-d=U&YcddNdAL5L
+zT;h=Lp8uD)D;RxknmTp7Uv;%8<Z<bkoO!2fRd03qS?iq5x}i5CtP|MR@b7rg74hPG
+zp`DN2EpF2&8*YZ?n}V6|*fN)<T>3wyX2uz3%l^Q5s$DOhGnCJ{sAI5Sv8LKpaCz&>
+glE;${pMT$M-f1W!qIo!GGSDFmp00i_>zopr06PIivj6}9
+
+literal 0
+HcmV?d00001
+
+diff --git a/src/gui/screen/initial/screen_crash_dump.cpp b/src/gui/screen/initial/screen_crash_dump.cpp
+index e9aff19..52003a1 100644
+--- a/src/gui/screen/initial/screen_crash_dump.cpp
++++ b/src/gui/screen/initial/screen_crash_dump.cpp
+@@ -6,6 +6,23 @@
+ #include <img_resources.hpp>
+ #include <lang/i18n.h>
+ #include <window_msgbox.hpp>
++#if BUZA_ROT90
++    #include <IDialog.hpp>
++    #include <standard_frame/frame_wait.hpp>
++
++namespace {
++/// Looks like the other waiting screens
++class SavingBox final : public IDialog {
++public:
++    SavingBox()
++        : IDialog(GuiDefaults::DialogFrameRect)
++        , frame(this, _("Saving to USB")) {}
++
++private:
++    FrameWait frame;
++};
++} // namespace
++#endif
+ 
+ bool ScreenCrashDump::should_show() {
+     crash_dump::BufferT dump_buffer;
+@@ -26,7 +43,11 @@ ScreenCrashDump::ScreenCrashDump()
+                                 " Send it to: reports@prusa3d.com"),
+                     Responses_YesNo)
+                 == Response::Yes) {
++#if BUZA_ROT90
++                SavingBox box;
++#else
+                 MsgBoxIconned box { GuiDefaults::DialogFrameRect, Responses_NONE, 0, _("Saving to USB"), is_multiline::yes, &img::info_58x58 };
++#endif
+                 box.Show();
+                 // Force a redraw so the box is visible during the blocking save.
+                 Screens::Access()->Draw();
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index 221e822..11b0084 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -106,6 +106,9 @@ protected:
+ 
+ protected:
+     void screenEvent(window_t *sender, GUI_event_t event, void *param) override;
++#if BUZA_ROT90
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
++#endif
+ 
+ private:
+     enum class Item {
+@@ -232,6 +235,14 @@ void WindowMenuPreheat::focus_filament(FilamentType filament) {
+     move_focus_to_index(index_mapping.to_index<Item::filament_section>(pos));
+ }
+ 
++void WindowMenuPreheat::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    if (event == GUI_event_t::HOLD) {
++        open_filament_menu();
++        return;
++    }
++    WindowMenuVirtual::windowEvent(sender, event, param);
++}
++
+ void WindowMenuPreheat::open_filament_menu() {
+     using enum buza_item_menu::Action;
+ 
+@@ -250,15 +261,14 @@ void WindowMenuPreheat::open_filament_menu() {
+     std::array<char, filament_name_buffer_size + sizeof(" 999/999")> title;
+     snprintf(title.data(), title.size(), "%s %u/%u", params.name.data(), params.nozzle_temperature, params.heatbed_temperature);
+     const std::array actions {
++        return_,
+         filament.is_customizable() ? edit : info,
+         move_to_top,
+         reorder,
+         filament.is_visible() ? hide : show,
+-        back,
+     };
+ 
+-    static constexpr int16_t menu_left = 116; // right of the longest name
+-    const auto action = buza_item_menu::exec(slot_rect(*slot), menu_left, string_view_utf8::MakeRAM(title.data()), strlen(params.name.data()), actions);
++    const auto action = buza_item_menu::exec(slot_rect(*slot), string_view_utf8::MakeRAM(title.data()), strlen(params.name.data()), actions);
+     move_focus_to_index(index);
+ 
+     switch (action) {
+@@ -418,15 +428,6 @@ void WindowMenuPreheat::screenEvent(window_t *sender, GUI_event_t event, void *p
+         }
+         break;
+ 
+-#if BUZA_ROT90
+-    case GUI_event_t::HELD_RELEASED:
+-        // Comes to every window of the screen, also to those behind a dialog
+-        if (Screens::Access()->Get()->GetCapturedWindow() == this) {
+-            open_filament_menu();
+-        }
+-        return;
+-#endif
+-
+     default:
+         break;
+     }
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index d47b0eb..8ac506e 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -318,7 +318,7 @@ ScreenPrintPreview::ScreenPrintPreview()
+ {
+     header.SetIcon(&img::print_16x16);
+ #if BUZA_ROT90
+-    header.label.set_roll_wait_before(50); // the start of the file name is what people read, so 5 s before it rolls
++    header.label.set_roll_wait_before(5000); // the start of the file name is what people read, so 5 s before it rolls
+ #endif
+     create_frame();
+ }
+diff --git a/src/gui/screen_filebrowser.cpp b/src/gui/screen_filebrowser.cpp
+index 5c8f17a..01f6b42 100644
+--- a/src/gui/screen_filebrowser.cpp
++++ b/src/gui/screen_filebrowser.cpp
+@@ -78,6 +78,7 @@ void screen_filebrowser_data_t::windowEvent([[maybe_unused]] window_t *sender, G
+ #if BUZA_ROT90
+         case WindowFileBrowser::event_conversion_union::Action::moving_changed:
+             header.SetText(browser().is_moving() ? _("Hold to move here") : _("USB"));
++            header.buza_set_highlight(browser().is_moving());
+             return;
+ #endif
+         }
+diff --git a/src/gui/screen_printing.cpp b/src/gui/screen_printing.cpp
+index a5c8d35..25c4f60 100644
+--- a/src/gui/screen_printing.cpp
++++ b/src/gui/screen_printing.cpp
+@@ -314,7 +314,7 @@ screen_printing_data_t::screen_printing_data_t()
+     w_filename.set_font(Font::normal);
+     w_filename.SetTextColor(COLOR_WHITE);
+     w_filename.SetAlignment(Align_t::LeftTop());
+-    w_filename.set_roll_wait_before(40);
++    w_filename.set_roll_wait_before(4000);
+ #else
+     w_filename.set_font(Font::big);
+ #endif
+diff --git a/src/gui/window_file_list.cpp b/src/gui/window_file_list.cpp
+index 4f9a4b4..1e5c161 100644
+--- a/src/gui/window_file_list.cpp
++++ b/src/gui/window_file_list.cpp
+@@ -175,17 +175,17 @@ window_file_list_t::window_file_list_t(window_t *parent, Rect16 rc, const char *
+ 
+ #if BUZA_ROT90
+ namespace {
+-constexpr const img::Resource *buza_minis[] = { &img::buza_nothumb_16x16, &img::buza_nothumb_box_16x16, &img::buza_nothumb_b_16x16 };
+-
+ /// File row: the name without .gcode and the cached real 16x16 thumbnail if it is loaded, else the placeholder mini
+ /// (the same pick as the big one). Both pictures keep their colours on the orange bar, so no focus rop.
+ class BuzaFileItem final : public WindowMenuItem {
+ public:
+     /// \p name must stay valid as long as the item
+     explicit BuzaFileItem(const char *name)
+-        : WindowMenuItem(string_view_utf8::MakeRAM(print_file_title(name)), buza_minis[buza_nothumb_pick(name)])
++        : WindowMenuItem(string_view_utf8::MakeRAM(print_file_title(name)), buza_file_thumbs::placeholder(name))
+         , thumb_key(buza_fnv1a(name))
+-        , data_start(buza_title_data_start(print_file_title(name))) {}
++        , data_start(buza_title_data_start(print_file_title(name))) {
++        buza_late_roll = true;
++    }
+ 
+ protected:
+     void printIcon(Rect16 icon_rect, ropfn, Color color_back) const override {
+@@ -237,7 +237,9 @@ void window_file_list_t::setup_item(ItemVariant &variant, int index) {
+         if (entry.second == LDV::EntryType::FILE) {
+             variant.emplace<BuzaFileItem>(entry.first);
+         } else {
+-            variant.emplace<WindowMenuItem>(label, (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr).buza_wide_label = true;
++            auto &item = variant.emplace<WindowMenuItem>(label, (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr);
++            item.buza_wide_label = true;
++            item.buza_late_roll = true;
+         }
+ #else
+         const auto icon = (entry.second == LDV::EntryType::DIR) ? &img::folder_full_16x16 : nullptr;
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 113a8b9..28627fb 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -17,8 +17,13 @@
+     #include <usb_host.h>
+     #include "buza_file_thumbs.hpp"
+     #include "buza_file_title.hpp"
++    #include "buza_printing_widgets.hpp"
+     #include "dialog_text_input.hpp"
+     #include "print_utils.hpp"
++    #include "window_icon.hpp"
++    #include "window_roll_text.hpp"
++    #include <guiconfig/GuiDefaults.hpp>
++    #include <img_resources.hpp>
+     #include <filename_type.hpp>
+     #include <lfn.h>
+     #include <sys/stat.h>
+@@ -84,11 +89,8 @@ void WindowFileBrowser::windowEvent(window_t *sender, GUI_event_t event, void *p
+         return;
+ 
+ #if BUZA_ROT90
+-    case GUI_event_t::HELD_RELEASED:
+-        // Comes to every window of the screen, also to those behind a dialog
+-        if (Screens::Access()->Get()->GetCapturedWindow() == this) {
+-            open_menu();
+-        }
++    case GUI_event_t::HOLD:
++        open_menu();
+         return;
+ #endif
+ 
+@@ -200,10 +202,10 @@ void WindowFileBrowser::go_up() {
+ #if BUZA_ROT90
+ void WindowFileBrowser::open_menu() {
+     using enum buza_item_menu::Action;
+-    static constexpr std::array file_actions { info, rename, move, remove, sort, back };
+-    static constexpr std::array folder_actions { rename, remove, new_folder, sort, back };
+-    static constexpr std::array return_actions { new_folder, sort, back };
+-    static constexpr std::array moving_actions { move_here, new_folder, cancel_move, back };
++    static constexpr std::array file_actions { return_, properties, rename, move, remove, sort };
++    static constexpr std::array folder_actions { return_, rename, remove, new_folder, sort };
++    static constexpr std::array return_actions { return_, new_folder, sort };
++    static constexpr std::array moving_actions { return_, move_here, new_folder, cancel_move };
+ 
+     const auto slot = focused_slot();
+     if (!slot) {
+@@ -229,8 +231,7 @@ void WindowFileBrowser::open_menu() {
+ 
+     const auto focused = focused_item_index();
+     const WF_Sort_t previous_sort = GuiFileSort::Get();
+-    static constexpr int16_t menu_left = 32; // right of the pictures of the files
+-    const auto action = buza_item_menu::exec(slot_rect(*slot), menu_left, title, title_tail_from, actions, [] {
++    const auto action = buza_item_menu::exec(slot_rect(*slot), title, title_tail_from, actions, [] {
+         if (!usb_host::is_media_inserted()) {
+             Screens::Access()->close_dialog();
+         }
+@@ -243,21 +244,26 @@ void WindowFileBrowser::open_menu() {
+         reload(cursor.data());
+     }
+ 
++    if (!focused_slot()) {
++        return; // the drive is gone and the list is empty
++    }
++
++    // Now, not in the actions: the keyboard takes the focus and the list has no focused row then
++    std::array<char, filename_defs::path_buffer_size> path;
++    WriteNameToPrint(path.data(), path.size());
++
+     switch (action) {
+-    case info:
+-        show_info();
++    case properties:
++        show_properties(path.data());
+         break;
+     case rename:
+-        rename_item();
++        rename_item(path.data());
+         break;
+-    case move: {
+-        std::array<char, filename_defs::path_buffer_size> path;
+-        WriteNameToPrint(path.data(), path.size());
++    case move:
+         set_moving(path.data());
+         break;
+-    }
+     case remove:
+-        remove_item();
++        remove_item(path.data());
+         break;
+     case move_here:
+         move_file_here();
+@@ -272,14 +278,87 @@ void WindowFileBrowser::open_menu() {
+     default:
+         break;
+     }
++
++    if (!focused_slot()) {
++        move_focus_to_index(focused); // cancelled or refused, the list has not been read again
++    }
+ }
+ 
+-void WindowFileBrowser::show_info() {
+-    std::array<char, filename_defs::path_buffer_size> path;
+-    WriteNameToPrint(path.data(), path.size());
++namespace {
++/// Picture of a file or a folder, the same one as in the list
++class ItemIcon final : public window_icon_t {
++public:
++    ItemIcon(window_t *parent, Rect16 rect, const char *name, bool is_file)
++        : window_icon_t(parent, rect, is_file ? buza_file_thumbs::placeholder(name) : &img::folder_full_16x16)
++        , is_file(is_file)
++        , thumb_key(buza_fnv1a(name)) {}
++
++protected:
++    void unconditionalDraw() override {
++        if (!is_file || !buza_file_thumbs::draw(thumb_key, GetRect(), GetBackColor())) {
++            window_icon_t::unconditionalDraw();
++        }
++    }
++
++private:
++    const bool is_file;
++    const uint32_t thumb_key;
++};
++
++struct Item {
++    const char *name; ///< the whole one, the picture is found by it
++    bool is_file;
++};
++
++/// Dialog about a file or a folder: its picture and name, the text below
++class ItemDialog final : public MsgBoxTitled {
++public:
++    /// \param name_rest second line of the name, "" = it has only one
++    ItemDialog(const string_view_utf8 &title, const PhaseResponses &responses, const Item &item, const char *name, const char *name_rest, const string_view_utf8 &details)
++        : MsgBoxTitled(GuiDefaults::DialogFrameRect, responses, 0, details, is_multiline::yes, title, nullptr)
++        , picture(this, Rect16(GuiDefaults::DialogMargin, GuiDefaults::DialogTextTop + (line_height - picture_size) / 2, picture_size, picture_size), item.name, item.is_file)
++        , first_line(this, name_rect(0), string_view_utf8::MakeRAM(name))
++        , second_line(this, name_rect(1), string_view_utf8::MakeRAM(name_rest)) {
++        first_line.set_font(Font::normal);
++        first_line.set_roll_wait_before(4000);
++        second_line.set_font(strlen(name_rest) * width(Font::normal) <= name_width ? Font::normal : Font::small);
++        second_line.set_roll_wait_before(4000);
++
++        const int16_t name_height = (name_rest[0] ? 2 : 1) * line_height;
++        Rect16 below = getTextRect();
++        below += Rect16::Top_t(name_height);
++        below -= Rect16::Height_t(name_height);
++        text.SetRect(below);
++        text.auto_select_font(Font::normal);
++        second_line.set_visible(name_rest[0]);
++    }
++
++    Response exec() {
++        Screens::Access()->gui_loop_until_dialog_closed();
++        return GetResult();
++    }
++
++private:
++    static constexpr int16_t line_height = height(Font::normal);
++    static constexpr int16_t picture_size = 16;
++    static constexpr int16_t name_left = GuiDefaults::DialogMargin + picture_size + 6;
++    static constexpr uint16_t name_width = GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - name_left;
++
++    /// Both lines start right of the picture, so they read as one name
++    static constexpr Rect16 name_rect(int line) {
++        return Rect16(name_left, GuiDefaults::DialogTextTop + line * line_height, name_width, line_height);
++    }
++
++    ItemIcon picture;
++    window_roll_text_t first_line;
++    window_roll_text_t second_line;
++};
++} // namespace
++
++void WindowFileBrowser::show_properties(const char *path) {
+     struct stat st;
+     struct tm changed;
+-    if (stat(path.data(), &st) != 0 || !localtime_r(&st.st_mtime, &changed)) {
++    if (stat(path, &st) != 0 || !localtime_r(&st.st_mtime, &changed)) {
+         MsgBoxError(_("The file can't be read."), Responses_Ok);
+         return;
+     }
+@@ -288,21 +367,17 @@ void WindowFileBrowser::show_info() {
+     const char *const name = current_display();
+     const int title_length = std::min<int>(buza_title_data_start(print_file_title(name)), strlen(name));
+     const unsigned tenths_of_mb = (st.st_size + 50'000) / 100'000;
+-    std::array<char, filename_defs::filename_buffer_size + 64> text;
+-    snprintf(text.data(), text.size(), "%.*s\n%s\n\nSize     %u.%u MB\nChanged  %d.%d.%d %02d:%02d",
+-        title_length, name, name + title_length, tenths_of_mb / 10, tenths_of_mb % 10,
++    std::array<char, filename_defs::filename_buffer_size> title;
++    strlcpy(title.data(), name, title_length + 1);
++    std::array<char, 64> details;
++    snprintf(details.data(), details.size(), "\nSize     %u.%u MB\nChanged  %d.%d.%d %02d:%02d",
++        tenths_of_mb / 10, tenths_of_mb % 10,
+         changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
+ 
+-    MsgBoxBuilder {
+-        .type = MsgBoxType::titled,
+-        .text = string_view_utf8::MakeRAM(text.data()),
+-        .title = _("Info"),
+-        .responses = { Response::Back },
+-    }
+-        .exec();
++    ItemDialog(_("Properties"), { Response::Back }, { name, true }, title.data(), name + title_length, string_view_utf8::MakeRAM(details.data())).exec();
+ }
+ 
+-void WindowFileBrowser::rename_item() {
++void WindowFileBrowser::rename_item(const char *path) {
+     bool is_file;
+     const char *const name = current_display(&is_file);
+     const size_t title_length = is_file ? print_file_title(name).size() : strlen(name);
+@@ -314,10 +389,7 @@ void WindowFileBrowser::rename_item() {
+         || std::string_view(title.data()) == std::string_view(name, title_length)) {
+         return;
+     }
+-
+-    std::array<char, filename_defs::path_buffer_size> path;
+-    WriteNameToPrint(path.data(), path.size());
+-    put_here(path.data(), title.data(), ending);
++    put_here(path, title.data(), ending);
+ }
+ 
+ void WindowFileBrowser::create_folder() {
+@@ -384,31 +456,23 @@ void WindowFileBrowser::put_here(const char *from, const char *name, const char
+     reload(strrchr(path.data(), slash) + 1);
+ }
+ 
+-void WindowFileBrowser::remove_item() {
++void WindowFileBrowser::remove_item(const char *path) {
++    // The next row gets the cursor, the previous one if there is none
++    const int slot = *focused_slot();
++    std::array<char, filename_defs::short_filename_buffer_size> cursor;
++    strlcpy(cursor.data(), ldv.canonical_name_at(slot + 1 < current_items_on_screen_count() ? slot + 1 : std::max(slot - 1, 0)).first, cursor.size());
++
+     bool is_file;
+     const char *const name = current_display(&is_file);
+-    std::array<char, filename_defs::filename_buffer_size + 48> text;
+-    snprintf(text.data(), text.size(), "%s\n\nIt can't be undone.", name);
+-    const Response response = MsgBoxBuilder {
+-        .type = MsgBoxType::titled,
+-        .text = string_view_utf8::MakeRAM(text.data()),
+-        .title = is_file ? _("Delete file?") : _("Delete folder?"),
+-        .responses = { Response::Back, Response::Yes },
+-    }
++    const Response response = ItemDialog(is_file ? _("Delete file?") : _("Delete folder?"), { Response::Back, Response::Yes },
++        { name, is_file }, name, "", _("\nIt can't be undone."))
+                                   .exec();
+     if (response != Response::Yes) {
+         return;
+     }
+ 
+-    // The next row gets the cursor, the previous one if there is none
+-    const int slot = *focused_slot();
+-    std::array<char, filename_defs::short_filename_buffer_size> cursor;
+-    strlcpy(cursor.data(), ldv.canonical_name_at(slot + 1 < current_items_on_screen_count() ? slot + 1 : std::max(slot - 1, 0)).first, cursor.size());
+-
+-    std::array<char, filename_defs::path_buffer_size> path;
+-    WriteNameToPrint(path.data(), path.size());
+     buza_file_thumbs::release_files();
+-    const DeleteResult result = remove_file(path.data());
++    const DeleteResult result = remove_file(path);
+     if (result != DeleteResult::Success) {
+         MsgBoxError(!is_file && errno == EACCES ? _("Only an empty folder can be deleted.") : failure_text(result), Responses_Ok);
+         return;
+diff --git a/src/gui/window_filebrowser.hpp b/src/gui/window_filebrowser.hpp
+index 7322f24..401422e 100644
+--- a/src/gui/window_filebrowser.hpp
++++ b/src/gui/window_filebrowser.hpp
+@@ -41,9 +41,9 @@ private:
+ #if BUZA_ROT90
+     /// Menu of the focused row (hold the knob), everything below is started from it
+     void open_menu();
+-    void show_info();
+-    void rename_item();
+-    void remove_item();
++    void show_properties(const char *path);
++    void rename_item(const char *path);
++    void remove_item(const char *path);
+     void create_folder();
+     void move_file_here();
+ 
+diff --git a/src/gui/window_header.cpp b/src/gui/window_header.cpp
+index 4b9ff78..ad08d1e 100644
+--- a/src/gui/window_header.cpp
++++ b/src/gui/window_header.cpp
+@@ -120,6 +120,12 @@ void window_header_t::updateConnect(bool iface_up) {
+      * is not uncommon and "hiding" the ready (and reappearing it) would
+      * confuse the user.
+      */
++#if BUZA_ROT90
++    if (buza_highlighted) { // orange on orange
++        icon_connect.set_visible(false);
++        return;
++    }
++#endif
+     if (!connect_client::is_connect_registered()) {
+         // If not registered, we don't care about anything from the rest, just don't show.
+         icon_connect.set_visible(false);
+@@ -200,6 +206,25 @@ void window_header_t::buza_set_text_raw(const string_view_utf8 &txt) {
+     label.SetText(txt);
+     Invalidate();
+ }
++
++void window_header_t::buza_set_highlight(bool set) {
++    buza_highlighted = set;
++    const Color back = set ? COLOR_ORANGE : COLOR_BLACK;
++    SetBackColor(back);
++    for (window_t *item = first_normal; item; item = item->GetNext()) {
++        item->SetBackColor(back);
++    }
++    updateIcons();
++    Invalidate();
++}
++
++void window_header_t::draw() {
++    const bool background_changes = IsInvalid() || !getInvalidationRect().IsEmpty();
++    window_frame_t::draw();
++    if (buza_highlighted && background_changes && IsVisible()) {
++        display::round_corners(GetRect(), COLOR_BLACK, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_TOP_RIGHT, GetBackColor());
++    }
++}
+ #else
+ void window_header_t::SetText(const string_view_utf8 &txt) {
+     label.SetText(txt);
+diff --git a/src/gui/window_header.hpp b/src/gui/window_header.hpp
+index 6a4a3a5..ab42c56 100644
+--- a/src/gui/window_header.hpp
++++ b/src/gui/window_header.hpp
+@@ -46,6 +46,7 @@ struct window_header_t : public window_frame_t {
+     bool transfer_val_on : 1;
+ #if BUZA_ROT90
+     char buza_title[40]; ///< sentence-case copy of the title (label points here)
++    bool buza_highlighted = false;
+ #endif
+ 
+     void updateMedia(MediaState_t state);
+@@ -71,10 +72,15 @@ public:
+ #if BUZA_ROT90
+     /// Title shown as given (file names); SetText() converts to sentence case
+     void buza_set_text_raw(const string_view_utf8 &txt);
++    /// Orange header: the screen waits for something unusual (a file is being moved)
++    void buza_set_highlight(bool set);
+ #endif
+ 
+     void set_show_bed_info(bool set);
+ 
+ protected:
++#if BUZA_ROT90
++    virtual void draw() override;
++#endif
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ };
+diff --git a/src/guiapi/include/display.hpp b/src/guiapi/include/display.hpp
+index 7d234b8..b7a1ed2 100644
+--- a/src/guiapi/include/display.hpp
++++ b/src/guiapi/include/display.hpp
+@@ -17,11 +17,16 @@ void clear(Color clr);
+ void draw_char(point_ui16_t pt, unichar c, const font_t *pf, Color clr_bg, Color clr_fg);
+ void draw_img(point_ui16_t pt, const img::Resource &img, Color back_color, ropfn rop);
+ void draw_img(point_ui16_t pt, AbstractByteReader &);
++#if BUZA_ROT90
++/// Only the part of the picture inside \p clip
++void draw_img_clip(point_ui16_t pt, const img::Resource &img, Rect16 clip, Color back_color, ropfn rop);
++#endif
+ void draw_line(point_ui16_t pt0, point_ui16_t pt1, Color clr);
+ void draw_rect(Rect16 rc, Color clr);
+ void draw_rounded_rect(Rect16 rect, Color back, Color front, uint8_t cor_rad, uint8_t cor_flag, Color secondary_col = COLOR_BLACK);
+ /// Paints the corners of a finished picture with \p back, the same shape as draw_rounded_rect()
+-void round_corners(Rect16 rect, Color back, uint8_t cor_rad);
++/// \param front what is in the corners now, for smooth edges (most pictures are black there)
++void round_corners(Rect16 rect, Color back, uint8_t cor_rad, uint8_t cor_flag = MIC_ALL_CORNERS, Color front = COLOR_BLACK);
+ void draw_text(Rect16 rc, const string_view_utf8 &str, const Font font, Color clr_bg, Color clr_fg);
+ void fill_rect(Rect16 rc, Color clr);
+ 
+diff --git a/src/guiapi/include/i_window_menu_item.hpp b/src/guiapi/include/i_window_menu_item.hpp
+index 61ebad6..e617709 100644
+--- a/src/guiapi/include/i_window_menu_item.hpp
++++ b/src/guiapi/include/i_window_menu_item.hpp
+@@ -185,6 +185,8 @@ protected:
+ #if BUZA_ROT90
+     /// BUZA_ROT90: file browser item - label uses the whole item width (no empty icon column, thin side padding)
+     bool buza_wide_label : 1 = false;
++    /// File names: the beginning says what it is, so it stays for 4 s before the text rolls
++    bool buza_late_roll : 1 = false;
+ #endif
+     const img::Resource *id_icon;
+     const ColorScheme *clr_scheme { nullptr };
+diff --git a/src/guiapi/include/text_roll.hpp b/src/guiapi/include/text_roll.hpp
+index 2860628..a707e94 100644
+--- a/src/guiapi/include/text_roll.hpp
++++ b/src/guiapi/include/text_roll.hpp
+@@ -11,8 +11,11 @@ enum class invalidate_t { no,
+     yes };
+ 
+ class txtroll_t {
+-    static constexpr uint32_t base_tick_ms = 40;
++public:
+     static constexpr uint32_t wait_before_roll_ms = 300;
++
++private:
++    static constexpr uint32_t base_tick_ms = 40;
+     static constexpr uint32_t wait_after_roll_ms = 1000;
+ #if BUZA_ROT90
+     static constexpr uint32_t wait_after_hand_ms = 2000;
+@@ -84,8 +87,8 @@ public:
+         }
+     }
+ #if BUZA_ROT90
+-    /// Longer hold at the start for one roll only (printing-screen file name); menus keep Prusa's timing.
+-    void set_wait_before(uint8_t ms_100) { wait_before_100ms = ms_100; }
++    /// Longer hold at the start (names of files), also each time the text returns there
++    void set_wait_before(uint32_t ms) { wait_before_100ms = ms / 100; }
+ 
+     /// Moves the text by hand and stops at both ends. Left alone for wait_after_hand_ms it returns
+     /// to the start and rolls as usual.
+diff --git a/src/guiapi/include/window_roll_text.hpp b/src/guiapi/include/window_roll_text.hpp
+index e882b69..7c1758c 100644
+--- a/src/guiapi/include/window_roll_text.hpp
++++ b/src/guiapi/include/window_roll_text.hpp
+@@ -29,8 +29,8 @@ public:
+      */
+     bool SetRect(Rect16 rect);
+ #if BUZA_ROT90
+-    /// BUZA_ROT90: hold at the start of the roll, 100 ms units (printing-screen file name stands 4 s)
+-    void set_roll_wait_before(uint8_t ms_100) { roll.set_wait_before(ms_100); }
++    /// BUZA_ROT90: hold at the start of the roll (names of files)
++    void set_roll_wait_before(uint32_t ms) { roll.set_wait_before(ms); }
+ 
+     /// Characters from this one on are grey (the slicer's data in a file name)
+     void set_tail_from(uint16_t character) {
+diff --git a/src/guiapi/src/display_ex.cpp b/src/guiapi/src/display_ex.cpp
+index 5f8d1fa..615fa2c 100644
+--- a/src/guiapi/src/display_ex.cpp
++++ b/src/guiapi/src/display_ex.cpp
+@@ -353,15 +353,22 @@ static uint8_t rounded_corner_coverage(int col, int row, int cor_rad) {
+     return inside * 255 / 16;
+ }
+ 
+-void round_corners(Rect16 rect, Color back, uint8_t cor_rad) {
++void round_corners(Rect16 rect, Color back, uint8_t cor_rad, uint8_t cor_flag, Color front) {
+     for (int row = 0; row < cor_rad; row++) {
+         uint8_t coverage;
+         for (int col = 0; col < cor_rad && (coverage = rounded_corner_coverage(col, row, cor_rad)) < 255; col++) {
+-            const Color color = Color::mix(back, COLOR_BLACK, coverage); // the picture is not known here, most are black there
+-            for (const int y : { rect.Top() + row, rect.EndPoint().y - 1 - row }) {
+-                fill_rect(Rect16(rect.Left() + col, y, 1, 1), color);
+-                fill_rect(Rect16(rect.EndPoint().x - 1 - col, y, 1, 1), color);
+-            }
++            const Color color = Color::mix(back, front, coverage);
++            const int left = rect.Left() + col, right = rect.EndPoint().x - 1 - col;
++            const int top = rect.Top() + row, bottom = rect.EndPoint().y - 1 - row;
++            const auto paint = [&](uint8_t corner, int x, int y) {
++                if (cor_flag & corner) {
++                    fill_rect(Rect16(x, y, 1, 1), color);
++                }
++            };
++            paint(MIC_TOP_LEFT, left, top);
++            paint(MIC_TOP_RIGHT, right, top);
++            paint(MIC_BOT_LEFT, left, bottom);
++            paint(MIC_BOT_RIGHT, right, bottom);
+         }
+     }
+ }
+@@ -417,7 +424,7 @@ void draw_rounded_rect(Rect16 rect, Color back, Color front, uint8_t cor_rad, ui
+                     }
+                 }
+             };
+-            if (curr_row < cor_rad) {
++            if (curr_row < cor_rad && (flag & (MIC_TOP_LEFT | MIC_TOP_RIGHT))) { // a low rect can have only the bottom ones
+                 round_ends(curr_row, MIC_TOP_LEFT, MIC_ALT_CL_TOP_LEFT, MIC_TOP_RIGHT, MIC_ALT_CL_TOP_RIGHT);
+             } else if (curr_row >= rect.Height() - cor_rad) {
+                 round_ends(rect.Height() - 1 - curr_row, MIC_BOT_LEFT, MIC_ALT_CL_BOT_LEFT, MIC_BOT_RIGHT, MIC_ALT_CL_BOT_RIGHT);
+@@ -455,12 +462,13 @@ public:
+     }
+ };
+ 
+-void draw_img(point_ui16_t pt, const img::Resource &qoi, Color back_color, ropfn rop) {
++/// Opens the pictures and moves to the pixels of \p qoi, behind its header
++static bool seek_img(const img::Resource &qoi) {
+     if (resource_fd == -1 && enabled) {
+         resource_fd = ::open("/system/res/qoi.data", 0);
+     }
+     if (resource_fd == -1) {
+-        return;
++        return false;
+         /** we can actually get here if we draw img before bootstrap
+          * so we must not call bsod. 3 reproducers:
+          *
+@@ -472,13 +480,28 @@ void draw_img(point_ui16_t pt, const img::Resource &qoi, Color back_color, ropfn
+          */
+     }
+ 
+-    // Seek to the QOI bytestream positioned after header and draw
+-    ::lseek(resource_fd, qoi.offset, SEEK_SET);
++    return ::lseek(resource_fd, qoi.offset, SEEK_SET) >= 0;
++}
++
++void draw_img(point_ui16_t pt, const img::Resource &qoi, Color back_color, ropfn rop) {
++    if (!seek_img(qoi)) {
++        return;
++    }
+     ResourceFileReader reader;
+     const auto rect = Rect16::fromLTWH(pt.x, pt.y, qoi.w, qoi.h);
+     draw_qoi_ex_C(rect, reader, back_color, rop);
+ }
+ 
++#if BUZA_ROT90
++void draw_img_clip(point_ui16_t pt, const img::Resource &qoi, Rect16 clip, Color back_color, ropfn rop) {
++    if (!seek_img(qoi)) {
++        return;
++    }
++    ResourceFileReader reader;
++    st7789v_draw_qoi_clip(Rect16::fromLTWH(pt.x, pt.y, qoi.w, qoi.h), clip, reader, back_color, rop);
++}
++#endif
++
+ void draw_img(point_ui16_t pt, AbstractByteReader &reader) {
+     std::array<std::byte, qoi::Decoder::HEADER_SIZE> buffer;
+     const auto header = reader.read(buffer);
+diff --git a/src/guiapi/src/i_window_menu_item.cpp b/src/guiapi/src/i_window_menu_item.cpp
+index ebe1d53..2e6db02 100644
+--- a/src/guiapi/src/i_window_menu_item.cpp
++++ b/src/guiapi/src/i_window_menu_item.cpp
+@@ -318,9 +318,12 @@ void IWindowMenuItem::Print(Rect16 rect) {
+     const auto label_rect = (buza_wide_label && !id_icon)
+         ? Rect16::fromLTRB(rect.Left(), rect.Top(), rect.EndPoint().x - extension_width, rect.EndPoint().y)
+         : getLabelRect(rect);
+-    const padding_ui8_t label_padding = (buza_wide_label && !id_icon)
+-        ? padding_ui8_t({ 0, GuiDefaults::MenuPaddingItems.top, 0, GuiDefaults::MenuPaddingItems.bottom })
+-        : GuiDefaults::MenuPaddingItems;
++    padding_ui8_t label_padding = GuiDefaults::MenuPaddingItems;
++    if (buza_wide_label && !id_icon) {
++        label_padding.left = label_padding.right = 0;
++    }
++    // Lower rows of the bubble menu: the label stays in the middle
++    label_padding.top = label_padding.bottom = (rect.Height() - height(Font::normal)) / 2;
+ #else
+     const auto label_rect = getLabelRect(rect);
+     constexpr padding_ui8_t label_padding = GuiDefaults::MenuPaddingItems;
+@@ -354,6 +357,9 @@ void IWindowMenuItem::Print(Rect16 rect) {
+     }
+ #endif
+     if (is_focused() && focused_menu_item_roll.NeedInit()) {
++#if BUZA_ROT90
++        focused_menu_item_roll.set_wait_before(buza_late_roll ? 4000 : txtroll_t::wait_before_roll_ms);
++#endif
+         focused_menu_item_roll.Init(label_rect, label, label_font, label_padding);
+     }
+ 
+diff --git a/src/guiapi/src/knob_event.cpp b/src/guiapi/src/knob_event.cpp
+index 823d52e..25b06be 100644
+--- a/src/guiapi/src/knob_event.cpp
++++ b/src/guiapi/src/knob_event.cpp
+@@ -118,6 +118,12 @@ bool gui::knob::EventClick(BtnState_t state) {
+         break;
+     case BtnState_t::Held:
+         sound::play(SoundType::button_echo);
++#if BUZA_ROT90
++        // Opens the menu of a row. The release belongs to this hold, so it does not click in that menu.
++        if (capture_ptr) {
++            capture_ptr->WindowEvent(capture_ptr, GUI_event_t::HOLD, nullptr);
++        }
++#endif
+         break;
+     case BtnState_t::HeldAndRight:
+         dont_click_on_next_release = true;
+-- 
+2.56.1.windows.1
+
