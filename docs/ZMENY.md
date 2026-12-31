@@ -46,9 +46,9 @@ Testovací verze b1 až b9 už nepoužívej, **b8 a b9 padají při přejmenová
 ---
 
 ## Bootloader
-- **2.6.51:** na šířku, naše logo, celý název souboru. V desce běží přes ST-Link, instalaci z bbf ještě nikdo nezkusil.
-- ⚠ Neptá se na nepodepsané soubory, **ani na cizí**. Poškozený má hlásit pořád, na desce nevyzkoušeno.
-- **2.6.50:** naše logo, na výšku. Instalace z bbf vyzkoušená.
+- **2.6.51:** na šířku, nové logo, ukazuje celé názvy souborů, úprava grafiky.
+- ⚠ Nežádá potvrzení u nepodepsaných souborů, **a to ani od cajzlů**. Poškozený soubor hlásí pořád.
+- **2.6.50:** Landscape orientace, naše logo.
 - Podrobně: [`research/bootloader/LANDSCAPE.md`](research/bootloader/LANDSCAPE.md).
 
 ---
