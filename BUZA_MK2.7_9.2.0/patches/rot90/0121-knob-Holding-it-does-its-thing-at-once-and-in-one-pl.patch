@@ -1,0 +1,169 @@
+From 058fad0375ef43d8f51fd29d5b8dc87e7cb3314c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 18:35:58 +0100
+Subject: [PATCH] knob: Holding it does its thing at once and in one place
+
+A menu of the row opened while the knob was held, Move Z only after the
+release. Now the one with the focus gets the hold first, if it has nothing
+for it, the default action of the screen runs. The release does nothing.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/dialogs/dialog_text_input.cpp |  1 +
+ src/gui/event/knob_event.hpp          |  7 +++++++
+ src/gui/screen/screen_preheat.cpp     |  1 +
+ src/gui/screen_gcode_editor.cpp       |  3 ++-
+ src/gui/screen_menu_control.cpp       |  2 ++
+ src/gui/window_filebrowser.cpp        |  1 +
+ src/guiapi/include/window.hpp         |  1 +
+ src/guiapi/src/knob_event.cpp         | 11 ++++++++---
+ src/guiapi/src/window.cpp             |  6 ++++--
+ 9 files changed, 27 insertions(+), 6 deletions(-)
+
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index 0db91db..172f3e3 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -237,6 +237,7 @@ void DialogTextInput::windowEvent(window_t *sender, GUI_event_t event, void *par
+     switch (event) {
+ 
+     case GUI_event_t::HOLD:
++        static_cast<GuiEventContext *>(param)->accept();
+         if (!moves_cursor) {
+             key_to_return_to_ = GetFocusedWindow();
+             ResetFocusedWindow();
+diff --git a/src/gui/event/knob_event.hpp b/src/gui/event/knob_event.hpp
+index 47fe3b5..4e5ceac 100644
+--- a/src/gui/event/knob_event.hpp
++++ b/src/gui/event/knob_event.hpp
+@@ -15,4 +15,11 @@ struct KnobEvent {
+ };
+ static_assert(GuiEventType<KnobEvent>);
+ 
++/// The knob is being held. Who has something for it (a menu of the row, moving the cursor) accepts the event, else the
++/// default action of the screen runs. The release does nothing more, it doesn't click in what has opened meanwhile.
++struct HoldEvent {
++    inline bool operator==(const HoldEvent &) const = default;
++};
++static_assert(GuiEventType<HoldEvent>);
++
+ }; // namespace gui_event
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index e91917c..acd543e 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -237,6 +237,7 @@ void WindowMenuPreheat::focus_filament(FilamentType filament) {
+ 
+ void WindowMenuPreheat::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+     if (event == GUI_event_t::HOLD) {
++        static_cast<GuiEventContext *>(param)->accept();
+         open_filament_menu();
+         return;
+     }
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+index c433d6f..3a26eea 100644
+--- a/src/gui/screen_gcode_editor.cpp
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -348,7 +348,7 @@ uint32_t ScreenGcodeEditor::first_command() {
+     return 0;
+ }
+ 
+-void ScreenGcodeEditor::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t event, [[maybe_unused]] void *param) {
++void ScreenGcodeEditor::windowEvent([[maybe_unused]] window_t *sender, GUI_event_t event, void *param) {
+     switch (event) {
+     case GUI_event_t::LOOP:
+         check_drive();
+@@ -366,6 +366,7 @@ void ScreenGcodeEditor::windowEvent([[maybe_unused]] window_t *sender, GUI_event
+         }
+         open_menu();
+         break;
++        static_cast<GuiEventContext *>(param)->accept();
+     default:
+         break;
+     }
+diff --git a/src/gui/screen_menu_control.cpp b/src/gui/screen_menu_control.cpp
+index 849003d..eaece8c 100644
+--- a/src/gui/screen_menu_control.cpp
++++ b/src/gui/screen_menu_control.cpp
+@@ -12,10 +12,12 @@ ScreenMenuControl::ScreenMenuControl()
+ }
+ 
+ void ScreenMenuControl::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++#if !BUZA_ROT90
+     if (event == GUI_event_t::HELD_RELEASED) {
+         open_move_z_screen();
+         return;
+     }
++#endif
+ #if XL_ENCLOSURE_SUPPORT()
+     if (event == GUI_event_t::LOOP) {
+         if (xl_enclosure.is_active() && Item<MI_ENCLOSURE>().IsHidden()) {
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index caf1d91..5c7a15a 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -99,6 +99,7 @@ void WindowFileBrowser::windowEvent(window_t *sender, GUI_event_t event, void *p
+ 
+ #if BUZA_ROT90
+     case GUI_event_t::HOLD:
++        static_cast<GuiEventContext *>(param)->accept();
+         open_menu();
+         return;
+ #endif
+diff --git a/src/guiapi/include/window.hpp b/src/guiapi/include/window.hpp
+index 377ce8f..87b1a92 100644
+--- a/src/guiapi/include/window.hpp
++++ b/src/guiapi/include/window.hpp
+@@ -94,6 +94,7 @@ public:
+     void ClrEnforceCapture();
+     void EnableLongHoldScreenAction();
+     void DisableLongHoldScreenAction();
++    bool HasLongHoldScreenAction() const { return flags.has_long_hold_screen_action; }
+     void SetFocus(gui_event::FocusInEvent::Reason reason = gui_event::FocusInEvent::Reason::unspecified);
+ 
+     inline bool IsEnabled() const {
+diff --git a/src/guiapi/src/knob_event.cpp b/src/guiapi/src/knob_event.cpp
+index 25b06be..247e186 100644
+--- a/src/guiapi/src/knob_event.cpp
++++ b/src/guiapi/src/knob_event.cpp
+@@ -119,9 +119,14 @@ bool gui::knob::EventClick(BtnState_t state) {
+     case BtnState_t::Held:
+         sound::play(SoundType::button_echo);
+ #if BUZA_ROT90
+-        // Opens the menu of a row. The release belongs to this hold, so it does not click in that menu.
+-        if (capture_ptr) {
+-            capture_ptr->WindowEvent(capture_ptr, GUI_event_t::HOLD, nullptr);
++        {
++            GuiEventContext ctx { gui_event::HoldEvent {} };
++            if (capture_ptr) {
++                capture_ptr->WindowEvent(capture_ptr, GUI_event_t::HOLD, &ctx);
++            }
++            if (!ctx.is_accepted() && Screens::Access()->Get()->HasLongHoldScreenAction()) {
++                gui::knob::LongPressScreenAction();
++            }
+         }
+ #endif
+         break;
+diff --git a/src/guiapi/src/window.cpp b/src/guiapi/src/window.cpp
+index 2b813dc..3dd67c8 100644
+--- a/src/guiapi/src/window.cpp
++++ b/src/guiapi/src/window.cpp
+@@ -406,11 +406,13 @@ void window_t::ScreenEvent(window_t *sender, GUI_event_t event, void *const para
+         last_gui_input_event = event;
+     }
+ 
++#if !BUZA_ROT90 // there it was done when the hold began, see gui_event::HoldEvent
+     if (event == GUI_event_t::HELD_RELEASED && flags.has_long_hold_screen_action) {
+         gui::knob::LongPressScreenAction();
+-    } else {
+-        screenEvent(sender, event, param);
++        return;
+     }
++#endif
++    screenEvent(sender, event, param);
+ }
+ 
+ // frame does something else - resend to all children
+-- 
+2.56.1.windows.1
+

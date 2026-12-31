@@ -1,0 +1,38 @@
+From 057eea5a0f72b5691eb26520d06ba2c75611404e Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 18:35:58 +0100
+Subject: [PATCH] files: One length for new names and for Rename
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/window_filebrowser.cpp | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 5c7a15a..5865795 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -380,7 +380,7 @@ void WindowFileBrowser::rename_item(const char *path) {
+ }
+ 
+ void WindowFileBrowser::create_folder() {
+-    std::array<char, 32> name {};
++    std::array<char, filename_defs::filename_buffer_size> name {};
+     if (DialogTextInput::exec(_("Name of the folder"), name, forbidden_in_names)) {
+         put_here(name.data(), "", [](const char *path) { return mkdir(path, 0777) == 0 ? DeleteResult::Success : DeleteResult::GeneralError; });
+     }
+@@ -392,8 +392,9 @@ void WindowFileBrowser::create_gcode() {
+         return file >= 0 && close(file) == 0 ? DeleteResult::Success : DeleteResult::GeneralError;
+     };
+ 
+-    std::array<char, 64> name {};
+-    if (DialogTextInput::exec(_("Name of the G-code"), name, forbidden_in_names) && put_here(name.data(), ".gcode", create)) {
++    static constexpr std::string_view ending = ".gcode";
++    std::array<char, filename_defs::filename_buffer_size> name {};
++    if (DialogTextInput::exec(_("Name of the G-code"), std::span(name.data(), name.size() - ending.size()), forbidden_in_names) && put_here(name.data(), ending.data(), create)) {
+         edit_file();
+     }
+ }
+-- 
+2.56.1.windows.1
+

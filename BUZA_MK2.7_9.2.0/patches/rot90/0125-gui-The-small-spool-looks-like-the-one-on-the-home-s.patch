@@ -1,0 +1,91 @@
+From 1ee713d9074c2640ed34be0e9121848349ae218a Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 18:35:59 +0100
+Subject: [PATCH] gui: The small spool looks like the one on the home screen
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/res/png/spool_16x16.png | Bin 434 -> 307 bytes
+ utils/buza_make_menu_icons.py   |  48 ++++++++++++++++++++++++++++++++
+ 2 files changed, 48 insertions(+)
+ create mode 100644 utils/buza_make_menu_icons.py
+
+diff --git a/src/gui/res/png/spool_16x16.png b/src/gui/res/png/spool_16x16.png
+index 7f4b21e5e6dc7c1468cf5eb6764f84e7bf1e5a1a..16e4240d8cac35530d7a5c98a38db98096a35d3f 100644
+GIT binary patch
+delta 281
+zcmV+!0p|X)1G55<BYyz;Nkl<Zc-p0tu}%U(5QhI#6MP10D$9$-`B)}|#EODPptiHw
+z#s`29N@7dsOf0U`&VrmId-u`Ik!5d#B40Aa?#}$Xvon(cx`eA}T}X10N=e?Vw7nv!
+z0JJs%DqsuDfGNjR<`c#!3~qoWa2GhlG_i<)!qk^Q&kpW^F@I?)i#Z55dv<&C$ed2$
+zLV?n9Zf~xD6_A^)5&~r?;DI0D9oU#d9^{!P1blmbW5wu68vLsf>^U)KrQkRpmn!35
+z>69^Sq~GW?QWgx;MAA^wZSu2rTltqK)o-sy+gUV?g``JG50d(-{WYH-YSweri)Zou
+f)zQr^9p^oph7xRaHL~c;00000NkvXXu0mjf93X|f
+
+delta 409
+zcmV;K0cQTQ0<r^;BYy#TNkl<ZILl*Tpf>pb|GxqdcLMPyAbtwP8=+!Sgfu4r@s~ea
+zXYKo4A9(V2mdUeUnMUt^71~_=J+J!szqc=50_A;iX|@I8|G!IJcK^yS{ErpqTHOBk
+z==yDtT6E1KK>YSsvEyBwnqfHK>Kah(N01(51G@ignsyvn;eYP}yUTxOm+${Qt91Xb
+z45M$za(~uOIt0|yk8Hrs-wi<r;hHPlPyPGx^)pc16NuA*&IUUlZb*sad7$`tWCLFO
+z%r<!pw_(FnkPRV7@@ap!&AEx}3J^dx;4_L7AqIq!V!&+_|3kd+1(z3oW}7_#ir+#u
+zpaUbc3v4d`S%1-a9}<X$D1rF9JLv#W&qQPc1Yz+^FdB>OF8%-h88sR~03-=YB=`*Z
+zUFCJ+-_u+7FcK2X03c}i_vpr*KXa>&{3^7)3KaYKJKOZ}FHo9T-VSm$C|nY-Cgoq5
+zhF758(E=qbAl?p&ULbx3WrH%40`82IZm300?gaqdpc41Vz>{eD00000NkvXXu0mjf
+D<~zoQ
+
+diff --git a/utils/buza_make_menu_icons.py b/utils/buza_make_menu_icons.py
+new file mode 100644
+index 0000000..6ae8373
+--- /dev/null
++++ b/utils/buza_make_menu_icons.py
+@@ -0,0 +1,48 @@
++#!/usr/bin/env python3
++"""BUZA_ROT90 landscape GUI v2: 16x16 icons of menus and the footer, drawn from the same shapes as the glyphs of the home screen.
++
++  buza_bed_map_16x16   a chart with hills
++  spool_16x16          the spool of the home screen
++Drawn for this size, nothing is scaled down. Pepik Cajzl wants them bigger. He should clean his glasses.
++Run: python utils/buza_make_menu_icons.py
++"""
++import numpy as np
++
++import buza_make_modern_icons as shapes
++from buza_make_modern_icons import N, ORANGE, PNG, WHITE, box, coverage, disc, picture
++
++SIDE = 16
++shapes.SIDE = SIDE
++shapes.Y, shapes.X = (np.mgrid[0:SIDE * N, 0:SIDE * N] + 0.5) / N
++X, Y = shapes.X, shapes.Y
++
++
++def bed_map():
++    axes = box(1, 1, 2, 15) | box(1, 14, 16, 15)
++    hills = 7.5 * np.exp(-((X - 6.5) / 2.4) ** 2) + 4.5 * np.exp(-((X - 12.5) / 2.2) ** 2) + 1.5
++    # The white line is what stays on the orange row with the focus
++    top, inside = 13 - hills, box(3, 1, 16, 13)
++    slope = np.gradient(top[0], X[0])
++    line = np.abs(Y - top) < 0.65 * np.sqrt(1 + slope ** 2)
++    return axes | inside & line, inside & (Y > top) & ~line
++
++
++def spool():
++    x, y = 7, 8
++    r, angle = np.hypot(X - x, Y - y), np.degrees(np.arctan2(X - x, y - Y))
++    window = (r > 3.4) & (r < 5.6) & (angle > -80) & (angle < 0)
++    wheel = disc(x, y, 7) & ~disc(x, y, 2) & ~window
++    return wheel, box(x, 13, 16, 15) & ~disc(x, y, 7)
++
++
++def main():
++    for name, (white, orange) in (('buza_bed_map_16x16', bed_map()), ('spool_16x16', spool())):
++        white, orange = coverage(white), coverage(orange)
++        both = np.minimum(white + orange, 1)
++        share = (orange / np.maximum(both, 1e-9))[..., None]
++        picture(WHITE * (1 - share) + ORANGE * share, both).save(PNG / f'{name}.png', optimize=True)
++        print(f'{name}.png')
++
++
++if __name__ == '__main__':
++    main()
+-- 
+2.56.1.windows.1
+

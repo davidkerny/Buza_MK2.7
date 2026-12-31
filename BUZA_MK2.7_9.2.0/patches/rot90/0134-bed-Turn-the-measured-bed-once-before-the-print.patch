@@ -1,0 +1,121 @@
+From 61b1a9117967a20aecb6fb170ddc9c41ce9f5481 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 22:40:47 +0100
+Subject: [PATCH] bed: Turn the measured bed once before the print
+
+From the right front corner to the left one in 4 s, the front always
+looks to the user. It stands there until the printer extrudes. To have
+it stand still, take back only this commit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_bed_view.cpp  |  2 +-
+ src/gui/buza_bed_view.hpp  |  6 ++++--
+ src/gui/screen_bed_map.cpp | 11 ++++++++---
+ src/gui/screen_bed_map.hpp |  8 ++++++--
+ 4 files changed, 19 insertions(+), 8 deletions(-)
+
+diff --git a/src/gui/buza_bed_view.cpp b/src/gui/buza_bed_view.cpp
+index de23330..d76dcd1 100644
+--- a/src/gui/buza_bed_view.cpp
++++ b/src/gui/buza_bed_view.cpp
+@@ -10,7 +10,7 @@
+ #include <utility> // swap
+ 
+ namespace {
+-constexpr int steps_around = 36;
++constexpr int steps_around = 360 / BuzaBedView::step;
+ 
+ /// A flatter bed does not get all the colours nor the full height, else its noise would look like the Alps
+ constexpr int full_range = 300; // [um]
+diff --git a/src/gui/buza_bed_view.hpp b/src/gui/buza_bed_view.hpp
+index fa3edc6..7b5a760 100644
+--- a/src/gui/buza_bed_view.hpp
++++ b/src/gui/buza_bed_view.hpp
+@@ -23,7 +23,9 @@ public:
+     /// Needed before anything else
+     void update();
+ 
+-    /// Turns the bed, 36 steps are the full circle
++    static constexpr int step = 2; ///< [degree]
++
++    /// Turns the bed
+     void turn(int steps);
+ 
+     const BuzaBedHeights::Range &range() const { return range_; }
+@@ -54,7 +56,7 @@ private:
+     class Canvas;
+ 
+     /// Seen from the front there is room for all heights, else only the highest and the lowest one are written on it
+-    bool is_from_front() const { return angle_ == 0; }
++    bool is_from_front() const { return font_ && angle_ == 0; }
+ 
+     bool is_measured(int x, int y) const { return heights_.um[y * points + x] != BuzaBedHeights::unknown; }
+ 
+diff --git a/src/gui/screen_bed_map.cpp b/src/gui/screen_bed_map.cpp
+index 40c44ce..1626d4c 100644
+--- a/src/gui/screen_bed_map.cpp
++++ b/src/gui/screen_bed_map.cpp
+@@ -104,7 +104,7 @@ void ScreenBedMap::windowEvent(window_t *sender, GUI_event_t event, void *param)
+     case GUI_event_t::KNOB:
+         if (is_rotating_) {
+             auto &ctx = *static_cast<GuiEventContext *>(param);
+-            bed_.turn(-ctx.event.value<gui_event::KnobEvent>().diff); // like the knob when you look at it from above
++            bed_.turn(-ctx.event.value<gui_event::KnobEvent>().diff * (10 / BuzaBedView::step)); // like the knob when you look at it from above
+             sound::play(SoundType::encoder_move);
+             ctx.accept();
+             return;
+@@ -173,7 +173,7 @@ BuzaPrintPicture::BuzaPrintPicture(window_t *parent, Rect16 rect)
+     : BuzaPrintedThumb(parent, rect)
+     , view_(rect.Width(), rect.Height(), buza_bed_heights, nullptr)
+     , changes_(buza_bed_heights.changes) { // from an older print
+-    view_.turn(4);
++    view_.turn(corner);
+ }
+ 
+ void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+@@ -189,7 +189,12 @@ void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *pa
+             extruder_ = extruder;
+         }
+         const bool shows_bed = has_new_heights ? view_.range().measured_points > 0 : shows_bed_ && std::abs(extruder - extruder_) < extruding;
+-        if (shows_bed != shows_bed_ || (shows_bed && has_new_heights)) {
++        const bool turns = shows_bed && angle_ > -corner && marlin_vars().gcode_command.get() != marlin_server::Cmd::G29;
++        if (turns) {
++            --angle_;
++            view_.turn(-1);
++        }
++        if (shows_bed != shows_bed_ || (shows_bed && (has_new_heights || turns))) {
+             shows_bed_ = shows_bed;
+             Invalidate();
+         }
+diff --git a/src/gui/screen_bed_map.hpp b/src/gui/screen_bed_map.hpp
+index 1064fd2..24e9634 100644
+--- a/src/gui/screen_bed_map.hpp
++++ b/src/gui/screen_bed_map.hpp
+@@ -60,8 +60,9 @@ private:
+ };
+ 
+ #if BUZA_BED_MAP_PRINTING()
+-/// Picture of the printed G-code. While the bed is measured before the print, the bed stands there, and stays until the
+-/// printer begins to extrude. Marlin writes the variance to the status line, see probe_major_points().
++/// Picture of the printed G-code. While the bed is measured before the print, the bed stands there. Then it turns once, from
++/// the right front corner to the left one, and stays until the printer begins to extrude.
++/// Marlin writes the variance to the status line, see probe_major_points().
+ class BuzaPrintPicture final : public BuzaPrintedThumb {
+ public:
+     BuzaPrintPicture(window_t *parent, Rect16 rect);
+@@ -71,8 +72,11 @@ protected:
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
++    static constexpr int8_t corner = 40 / BuzaBedView::step; ///< the front looks to the right
++
+     BuzaBedView view_;
+     uint8_t changes_;
++    int8_t angle_ = corner; ///< [step]
+     bool shows_bed_ = false;
+     float extruder_ = 0; ///< [mm], where it stands since the last point was measured
+ };
+-- 
+2.56.1.windows.1
+

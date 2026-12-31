@@ -1,0 +1,135 @@
+From 4b896a175059c5f8922f75e738dffbac90fa1bdd Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 18:35:59 +0100
+Subject: [PATCH] gui: Leftovers: hidden QR codes of warnings, two units of the
+ correction
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_bed_level_correction.hpp |  4 ++--
+ src/gui/standard_frame/frame_qr_prompt.cpp   | 21 +++++++++++++++-----
+ src/gui/standard_frame/frame_qr_prompt.hpp   |  2 ++
+ 3 files changed, 20 insertions(+), 7 deletions(-)
+
+diff --git a/src/gui/screen_menu_bed_level_correction.hpp b/src/gui/screen_menu_bed_level_correction.hpp
+index 8c0521e..4ef2e57 100644
+--- a/src/gui/screen_menu_bed_level_correction.hpp
++++ b/src/gui/screen_menu_bed_level_correction.hpp
+@@ -44,7 +44,7 @@ static constexpr void set_correction_value(CorrectionIndex index, int8_t new_val
+ 
+ class I_MI_CORRECT : public WiSpin {
+     static constexpr const char *correction_label(CorrectionIndex index) {
+-#if PRINTER_IS_PRUSA_MK3_5()
++#if PRINTER_IS_PRUSA_MK3_5() || BUZA_ROT90 // the value has its unit
+         switch (index) {
+         case LEFT:
+             return N_("Left Side");
+@@ -57,7 +57,7 @@ class I_MI_CORRECT : public WiSpin {
+         }
+ #endif
+ 
+-#if PRINTER_IS_PRUSA_MINI()
++#if PRINTER_IS_PRUSA_MINI() && !BUZA_ROT90
+         switch (index) {
+         case LEFT:
+             return N_("Left Side [um]");
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index d4700ed..086e7af 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -9,9 +9,11 @@
+ #endif
+ 
+ namespace {
++#if !BUZA_ROT90
+ static constexpr uint8_t qr_size = GuiDefaults::QRSize;
+-static constexpr uint8_t txt_height = WizardDefaults::txt_h;
+ static constexpr uint8_t spacing = 16;
++#endif
++static constexpr uint8_t txt_height = WizardDefaults::txt_h;
+ // Inset of the inner frame (no bottom margin - radio sits right below). Reuses HeaderPadding
+ // so the content lines up with the header inset and adapts per display.
+ static constexpr int16_t inner_frame_margin_side = GuiDefaults::HeaderPadding.left;
+@@ -20,7 +22,9 @@ static constexpr int16_t inner_frame_margin_top = GuiDefaults::HeaderPadding.top
+ static constexpr char txt_details_en[] = "More details at";
+ #endif
+ static constexpr auto txt_details = N_("More details at");
++#if !BUZA_ROT90
+ static constexpr auto txt_scan_me = N_("Scan me!");
++#endif
+ 
+ static constexpr std::array layout_no_footer {
+     StackLayoutItem {
+@@ -45,15 +49,20 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+     , title_line(&inner_frame, GuiDefaults::DialogLineRect)
+ #endif
+     , info(&inner_frame, {}, is_multiline::yes, is_closed_on_click_t::no, info_text)
++#if !BUZA_ROT90
+     , scan_me(&inner_frame, {}, is_multiline::no, is_closed_on_click_t::no, txt_scan_me)
+     , qr(&inner_frame, {})
++#endif
+     , details(&inner_frame, {}, is_multiline::no, is_closed_on_click_t::no, txt_details)
+     , link(&inner_frame, {})
+     , radio(parent, {}, fsm_phase) //
+ {
+-    qr.SetAlignment(Align_t::CenterTop());
+     parent->CaptureNormalWindow(radio);
+-#if HAS_LARGE_DISPLAY()
++#if !BUZA_ROT90
++    qr.SetAlignment(Align_t::CenterTop());
++#endif
++#if BUZA_ROT90
++#elif HAS_LARGE_DISPLAY()
+     scan_me.SetAlignment(Align_t::CenterTop());
+ #else // MINI
+     scan_me.SetAlignment(Align_t::LeftCenter());
+@@ -69,8 +78,6 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+     title_line.SetBackColor(COLOR_DARK_GRAY);
+     details.SetTextColor(COLOR_LIGHT_GRAY); // secondary text, the link itself stays white
+     details.SetAlignment(Align_t::LeftTop()); // both on one line
+-    qr.Hide();
+-    scan_me.Hide();
+ #endif
+ 
+     std::array<window_t *, layout_no_footer.size()> windows_no_footer { &inner_frame, &radio };
+@@ -89,10 +96,12 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, cons
+         .check();
+     link.SetText(string_view_utf8::MakeRAM(link_buffer.data()));
+ 
++#if !BUZA_ROT90
+     qr.get_string_builder()
+         .append_string("https://prusa.io/")
+         .append_string(qr_suffix)
+         .check();
++#endif
+ }
+ 
+ void FrameQRPrompt::layout_contents() {
+@@ -152,7 +161,9 @@ FrameQRPrompt::FrameQRPrompt(window_frame_t *parent, FSMAndPhase fsm_phase, ErrC
+     // link's internal buffer is used instead of link_buffer
+     link.set_error_code(err_code);
+ 
++#if !BUZA_ROT90
+     qr.set_error_code(err.err_code);
++#endif
+ }
+ 
+ // Phase -> corresponding error code -> message. Phases without an error code must not
+diff --git a/src/gui/standard_frame/frame_qr_prompt.hpp b/src/gui/standard_frame/frame_qr_prompt.hpp
+index daf6423..3381e8e 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.hpp
++++ b/src/gui/standard_frame/frame_qr_prompt.hpp
+@@ -64,8 +64,10 @@ protected:
+     std::array<char, 40> title_text {}; ///< in sentence case
+ #endif
+     window_text_t info;
++#if !BUZA_ROT90
+     window_text_t scan_me;
+     QRErrorUrlWindow qr;
++#endif
+     window_text_t details; // "More details at"
+     TextErrorUrlWindow link; // The link at the bottom of the screen
+     RadioButtonFSM radio;
+-- 
+2.56.1.windows.1
+

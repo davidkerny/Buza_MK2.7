@@ -1,0 +1,112 @@
+From cb1d78425865bc512a7ebaec14b7fe201c3f83a7 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 22:11:20 +0100
+Subject: [PATCH] gui: Repair the dialogs with the face in landscape
+
+The first start, the selftests and "Happy printing!": the picture and the
+text reached over the buttons and left a black strip there. Both are now
+in the middle between the header and the buttons, the text is aligned to
+the left. The greeting says which printer it is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen/initial/screen_welcome.cpp |  4 ++++
+ src/guiapi/src/window_msgbox.cpp          | 28 +++++++++++++++--------
+ 2 files changed, 22 insertions(+), 10 deletions(-)
+
+diff --git a/src/gui/screen/initial/screen_welcome.cpp b/src/gui/screen/initial/screen_welcome.cpp
+index 36d4990..c5f3778 100644
+--- a/src/gui/screen/initial/screen_welcome.cpp
++++ b/src/gui/screen/initial/screen_welcome.cpp
+@@ -13,6 +13,9 @@
+ ScreenWelcome::ScreenWelcome()
+     : PseudoScreenCallback {
+         [] {
++#if BUZA_ROT90
++            MsgBoxPepaCentered(_("Hi! I am your new Original Buza MK2.7 printer.\nI will guide you through the setup."), Responses_Ok);
++#else
+             const char *printer =
+ #if PRINTER_IS_PRUSA_XL()
+                 buddy::puppies::xl_can.is_enabled() ? "Prusa XL+" : "Original Prusa XL";
+@@ -37,6 +40,7 @@ ScreenWelcome::ScreenWelcome()
+             StringViewUtf8Parameters<32> params;
+             const string_view_utf8 greeting = _(text).formatted(params, printer);
+             MsgBoxPepaCentered(greeting, Responses_Ok);
++#endif
+         },
+     } {
+ }
+diff --git a/src/guiapi/src/window_msgbox.cpp b/src/guiapi/src/window_msgbox.cpp
+index 43cf307..8c1e43a 100644
+--- a/src/guiapi/src/window_msgbox.cpp
++++ b/src/guiapi/src/window_msgbox.cpp
+@@ -242,21 +242,28 @@ MsgBoxIconPepaCentered::MsgBoxIconPepaCentered(Rect16 rect, const PhaseResponses
+     const string_view_utf8 &txt, is_multiline multiline, const img::Resource *ic)
+     : MsgBoxIconned(rect, resp, def_btn, txt, multiline, ic) {
+     icon.SetRect(getIconRect());
+-    icon.SetAlignment(Align_t::CenterTop());
+-
+     text.SetRect(getTextRect());
++#if BUZA_ROT90
++    icon.SetAlignment(Align_t::Center());
++    text.SetAlignment(Align_t::LeftCenter());
++#else
++    icon.SetAlignment(Align_t::CenterTop());
+     text.SetAlignment(Align_t::Center());
++#endif
+ }
+ 
+ #if BUZA_ROT90
+-// BUZA_ROT90 (landscape 320x240): big icon on the left, text on the right, buttons at the bottom
+-static constexpr int16_t buza_rot90_icon_w = 110;
+-static constexpr int16_t buza_rot90_body_h = GuiDefaults::ScreenHeight - GuiDefaults::HeaderHeight - GuiDefaults::ButtonHeight;
++// Landscape: the picture and the text next to each other, both in the middle between the header and the buttons
++static constexpr int16_t buza_picture_width = 42;
++static constexpr int16_t buza_text_left = GuiDefaults::DialogMargin + buza_picture_width + 12;
++static constexpr int16_t buza_body_height = GuiDefaults::GetButtonRect(GuiDefaults::DialogFrameRect).Top() - GuiDefaults::HeaderHeight;
++static constexpr Rect16 buza_picture_rect(GuiDefaults::DialogMargin, GuiDefaults::HeaderHeight, buza_picture_width, buza_body_height);
++static constexpr Rect16 buza_text_rect(buza_text_left, GuiDefaults::HeaderHeight, GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - buza_text_left, buza_body_height);
+ #endif
+ 
+ Rect16 MsgBoxIconPepaCentered::getTextRect() {
+ #if BUZA_ROT90
+-    return Rect16(buza_rot90_icon_w, GuiDefaults::HeaderHeight + 10, GuiDefaults::ScreenWidth - buza_rot90_icon_w - 6, buza_rot90_body_h - 20);
++    return buza_text_rect;
+ #else
+     return Rect16(10, GuiDefaults::HeaderHeight + 147, GuiDefaults::ScreenWidth - 10, 23 * 4);
+ #endif
+@@ -264,7 +271,7 @@ Rect16 MsgBoxIconPepaCentered::getTextRect() {
+ 
+ Rect16 MsgBoxIconPepaCentered::getIconRect() {
+ #if BUZA_ROT90
+-    return Rect16(0, GuiDefaults::HeaderHeight, buza_rot90_icon_w, buza_rot90_body_h);
++    return buza_picture_rect;
+ #endif
+     return Rect16(0, GuiDefaults::HeaderHeight, GuiDefaults::ScreenWidth, 140);
+ }
+@@ -290,18 +297,19 @@ MsgBoxIconnedWait::MsgBoxIconnedWait(Rect16 rect, const PhaseResponses &resp, si
+     const string_view_utf8 &txt, is_multiline multiline)
+     : MsgBoxIconned(rect, resp, def_btn, txt, multiline, &img::hourglass0_26x39) {
+ #if BUZA_ROT90
+-    icon.SetRect(Rect16(0, GuiDefaults::HeaderHeight, buza_rot90_icon_w, buza_rot90_body_h));
++    icon.SetRect(buza_picture_rect);
+ #else
+     icon.SetRect(Rect16(0, GuiDefaults::HeaderHeight, GuiDefaults::ScreenWidth, 140));
+ #endif
+     icon.SetAlignment(Align_t::Center());
+ 
+ #if BUZA_ROT90
+-    text.SetRect(Rect16(buza_rot90_icon_w, GuiDefaults::HeaderHeight + 10, GuiDefaults::ScreenWidth - buza_rot90_icon_w - 6, buza_rot90_body_h - 20));
++    text.SetRect(buza_text_rect);
++    text.SetAlignment(Align_t::LeftCenter());
+ #else
+     text.SetRect(Rect16(10, GuiDefaults::HeaderHeight + 147, GuiDefaults::ScreenWidth - 10, 23 * 4));
+-#endif
+     text.SetAlignment(Align_t::Center());
++#endif
+ }
+ 
+ /*****************************************************************************/
+-- 
+2.56.1.windows.1
+

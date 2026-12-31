@@ -1,0 +1,532 @@
+From 2da3b46ce3db427ff74bcb8f3cb6c09a9ec3d520 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 22:40:47 +0100
+Subject: [PATCH] printing: Keep the picture of the printed file in the
+ external flash
+
+The first file of the list has its picture there already, now the printed
+one gets it, too, 5 s after the start. The picture comes back at once
+after the measuring of the bed, Tune or a dialog, and nobody asks the
+stick the print is read from.
+
+A picture that does not fill its slot no longer turns the slot black
+first, only what is around it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_big_thumb.cpp        | 166 +++++++++++++++++++-----------
+ src/gui/buza_big_thumb.hpp        |  20 +++-
+ src/gui/buza_file_thumbs.cpp      |   9 ++
+ src/gui/buza_file_thumbs.hpp      |   4 +
+ src/gui/buza_printing_widgets.cpp |  40 +++++--
+ src/gui/buza_printing_widgets.hpp |  18 +++-
+ src/gui/screen_bed_map.cpp        |   6 +-
+ src/gui/screen_bed_map.hpp        |   2 +-
+ src/gui/screen_printing.hpp       |   2 +-
+ 9 files changed, 190 insertions(+), 77 deletions(-)
+
+diff --git a/src/gui/buza_big_thumb.cpp b/src/gui/buza_big_thumb.cpp
+index 3b7e5d3..a8ce378 100644
+--- a/src/gui/buza_big_thumb.cpp
++++ b/src/gui/buza_big_thumb.cpp
+@@ -1,5 +1,5 @@
+ /// @file
+-/// BUZA_ROT90 landscape GUI v2: the picture of the first G-code in the external flash, see buza_big_thumb.hpp.
++/// BUZA_ROT90 landscape GUI v2: big pictures of G-codes in the external flash, see buza_big_thumb.hpp.
+ #include "buza_big_thumb.hpp"
+ #include "buza_printing_widgets.hpp"
+ 
+@@ -19,7 +19,6 @@
+ namespace buza_big_thumb {
+ 
+ namespace {
+-    constexpr const char *file_name = "/system/buza_thumb.qoi";
+     constexpr size_t max_size = 96 * 1024; ///< [B] a 640x480 render has about 60 kB
+ 
+     /// The same path with another size or time is another file
+@@ -38,14 +37,6 @@ namespace {
+         uint16_t height = 0;
+     };
+ 
+-    std::atomic<State> current_state = State::searching;
+-    std::atomic<uint32_t> current_revision = 0;
+-    std::atomic<uint8_t> current_placeholder = 0;
+-
+-    /// Guards the stored file and \p stored. The worker writes for a while, so the GUI task only tries to lock it.
+-    freertos::Mutex mutex;
+-    Header stored; ///< id: the first file, even if it has no picture
+-
+     std::optional<FileId> file_id(const char *path) {
+         struct stat st;
+         if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+@@ -54,13 +45,63 @@ namespace {
+         return FileId { buza_fnv1a(path), static_cast<uint32_t>(st.st_size), static_cast<uint32_t>(st.st_mtime) };
+     }
+ 
+-    bool read_header(Header &header) {
+-        unique_file_ptr file { fopen(file_name, "rb") };
++    class FileReader final : public AbstractByteReader {
++        FILE *file;
++
++    public:
++        explicit FileReader(FILE *file)
++            : file(file) {}
++        WritableBytes read(WritableBytes buffer) final { return buffer.first(fread(buffer.data(), 1, buffer.size(), file)); }
++    };
++
++    /// One file in the external flash
++    class Picture {
++    public:
++        explicit Picture(const char *file_name)
++            : file_name_(file_name) {}
++
++        /// Of which file it is, even if that one has no picture. Only for the worker task
++        const FileId &id() const { return stored_.id; }
++
++        std::atomic<State> state = State::searching;
++
++        void store(const char *path, const FileId &id, const std::atomic<bool> &abort);
++        bool draw(const char *path, bool is_checked, Rect16 slot, Color back, uint8_t corner_radius);
++
++    private:
++        bool read_header(Header &header) const;
++        State copy(const char *path, Header &header, const std::atomic<bool> &abort) const;
++
++        const char *const file_name_;
++        /// Guards the file and \p stored_. The worker writes for a while, so the GUI task only tries to lock it.
++        freertos::Mutex mutex_;
++        Header stored_;
++    };
++
++    void Picture::store(const char *path, const FileId &id, const std::atomic<bool> &abort) {
++        std::lock_guard lock { mutex_ };
++        Header header;
++        State result = State::none;
++        if (id != FileId {}) {
++            state = State::searching;
++            if (read_header(header) && header.id == id) {
++                result = State::stored;
++            } else {
++                header = { .id = id };
++                result = copy(path, header, abort);
++            }
++        }
++        stored_ = header;
++        state = result;
++    }
++
++    bool Picture::read_header(Header &header) const {
++        unique_file_ptr file { fopen(file_name_, "rb") };
+         return file && fread(&header, sizeof(header), 1, file.get()) == 1 && header.version == Header {}.version;
+     }
+ 
+     /// \returns searching = interrupted, try again later
+-    State copy_picture(const char *path, Header &header, const std::atomic<bool> &abort) {
++    State Picture::copy(const char *path, Header &header, const std::atomic<bool> &abort) const {
+         AnyGcodeFormatReader gcode { path };
+         IGcodeReader::ThumbnailDetails details;
+         AbstractByteReader *qoi = gcode.is_open() ? gcode->buza_stream_best_qoi_thumbnail(max_slot_w, max_slot_h, details) : nullptr;
+@@ -70,7 +111,7 @@ namespace {
+         header.width = details.width;
+         header.height = details.height;
+ 
+-        unique_file_ptr file { fopen(file_name, "wb") };
++        unique_file_ptr file { fopen(file_name_, "wb") };
+         bool ok = file && fwrite(&header, sizeof(header), 1, file.get()) == 1;
+         std::array<std::byte, 256> buffer;
+         std::byte last {};
+@@ -90,79 +131,86 @@ namespace {
+         if (ok && whole && !abort) {
+             return State::stored;
+         }
+-        unlink(file_name);
++        unlink(file_name_);
+         return abort || !usb_host::is_media_inserted() ? State::searching : State::none;
+     }
+ 
+-    class FileReader final : public AbstractByteReader {
+-        FILE *file;
++    /// \param is_checked the file with this path is still the one the picture was taken from
++    bool Picture::draw(const char *path, bool is_checked, Rect16 slot, Color back, uint8_t corner_radius) {
++        if (state != State::stored) {
++            return false;
++        }
++        std::unique_lock lock { mutex_, std::try_to_lock };
++        if (!lock.owns_lock() || (path && (buza_fnv1a(path) != stored_.id.path_hash || (!is_checked && file_id(path) != stored_.id)))) {
++            return false;
++        }
++        unique_file_ptr file { fopen(file_name_, "rb") };
++        if (!file || fseek(file.get(), sizeof(Header), SEEK_SET) != 0) {
++            return false;
++        }
++        FileReader reader { file.get() };
++        return buza_draw_qoi(slot, reader, stored_.width, stored_.height, back, corner_radius);
++    }
+ 
+-    public:
+-        explicit FileReader(FILE *file)
+-            : file(file) {}
+-        WritableBytes read(WritableBytes buffer) final { return buffer.first(fread(buffer.data(), 1, buffer.size(), file)); }
+-    };
++    Picture first { "/system/buza_thumb.qoi" };
++    std::atomic<uint32_t> first_revision = 0;
++    std::atomic<uint8_t> first_placeholder = 0;
++
++    Picture other_printed { "/system/buza_print.qoi" };
++    Picture *printed = &other_printed; ///< or \p first, if that one is printed. Valid when \p printed_job is the print of now
++    std::atomic<int32_t> printed_job = -1;
+ } // namespace
+ 
+ State state() {
+-    return current_state;
++    return first.state;
+ }
+ 
+ uint32_t revision() {
+-    return current_revision;
++    return first_revision;
+ }
+ 
+ uint8_t placeholder() {
+-    return current_placeholder;
++    return first_placeholder;
+ }
+ 
+ void forget() {
+-    current_state = State::searching;
++    first.state = State::searching;
+ }
+ 
+ void store(const char *path, const char *name, const std::atomic<bool> &abort) {
+     const FileId id = path ? file_id(path).value_or(FileId {}) : FileId {};
+-    if (current_state != State::searching && id == stored.id) {
++    const bool other_file = id != first.id();
++    if (first.state != State::searching && !other_file) {
+         return; // only this task changes it
+     }
+-
+-    std::lock_guard lock { mutex };
+-    const bool other_file = id != stored.id;
+-    State result = State::none;
+-    if (id != FileId {}) {
+-        current_state = State::searching;
+-        Header header;
+-        if (read_header(header) && header.id == id) {
+-            result = State::stored;
+-        } else {
+-            header = { .id = id };
+-            result = copy_picture(path, header, abort);
+-        }
+-        stored = header;
+-    } else {
+-        stored = {};
+-    }
+-    current_placeholder = buza_nothumb_pick(name);
++    first_placeholder = buza_nothumb_pick(name);
++    first.store(path, id, abort);
+     if (other_file) {
+-        ++current_revision;
++        ++first_revision;
+     }
+-    current_state = result;
+ }
+ 
+ bool draw(const char *path, Rect16 slot, Color back, uint8_t corner_radius) {
+-    if (current_state != State::stored) {
+-        return false;
+-    }
+-    std::unique_lock lock { mutex, std::try_to_lock };
+-    if (!lock.owns_lock() || (path && (buza_fnv1a(path) != stored.id.path_hash || file_id(path) != stored.id))) {
+-        return false;
+-    }
+-    unique_file_ptr file { fopen(file_name, "rb") };
+-    if (!file || fseek(file.get(), sizeof(Header), SEEK_SET) != 0) {
+-        return false;
++    return first.draw(path, false, slot, back, corner_radius);
++}
++
++void store_printed(const char *path, uint16_t job, const std::atomic<bool> &abort) {
++    const FileId id = file_id(path).value_or(FileId {});
++    if (first.state == State::stored && first.id() == id) {
++        printed = &first;
++    } else {
++        other_printed.store(path, id, abort);
++        printed = &other_printed;
+     }
+-    FileReader reader { file.get() };
+-    return buza_draw_qoi(slot, reader, stored.width, stored.height, back, corner_radius);
++    printed_job = job;
++}
++
++bool knows_printed(uint16_t job) {
++    return printed_job == job;
++}
++
++bool draw_printed(const char *path, uint16_t job, Rect16 slot, Color back, uint8_t corner_radius) {
++    return knows_printed(job) && printed->draw(path, true, slot, back, corner_radius);
+ }
+ 
+ } // namespace buza_big_thumb
+diff --git a/src/gui/buza_big_thumb.hpp b/src/gui/buza_big_thumb.hpp
+index 332596c..cd97eca 100644
+--- a/src/gui/buza_big_thumb.hpp
++++ b/src/gui/buza_big_thumb.hpp
+@@ -1,9 +1,10 @@
+ /// @file
+-/// BUZA_ROT90 landscape GUI v2: the big picture of the first G-code in the USB list, ready before anybody asks for it.
++/// BUZA_ROT90 landscape GUI v2: the big pictures of the first G-code in the USB list and of the printed one, ready before
++/// anybody asks for them.
+ ///
+-/// The worker copies its QOI thumbnail from the stick into one file in the external flash. The modern home screen, the
+-/// pre-print and the printing screen draw it from there and never wait for the stick. The RAM has no room for 27 000
+-/// pixels, the external flash has it and keeps it without power, too. It is written only when another file gets first.
++/// The worker copies their QOI thumbnails from the stick into two files in the external flash. The modern home screen, the
++/// pre-print and the printing screen draw them from there and never wait for the stick. The RAM has no room for 27 000
++/// pixels, the external flash has it and keeps it without power, too. It is written only for another file than the last time.
+ /// Pepik Cajzl carries a photo of the first tram of the day in his wallet. Same idea, ours is in colour.
+ #pragma once
+ 
+@@ -36,8 +37,17 @@ void forget();
+ /// Worker task: makes the picture of \p path (nullptr = there is no file) the stored one. \p name is the long file name.
+ void store(const char *path, const char *name, const std::atomic<bool> &abort);
+ 
+-/// GUI task: draws the stored picture. \p path = only if it belongs to this file, nullptr = whichever it is.
++/// GUI task: draws the picture of the first file. \p path = only if it belongs to this file, nullptr = whichever it is.
+ /// \returns false = nothing was drawn
+ bool draw(const char *path, Rect16 slot, Color back, uint8_t corner_radius);
+ 
++/// Worker task: gets the picture of the printed file ready. \p job = number of the print
++void store_printed(const char *path, uint16_t job, const std::atomic<bool> &abort);
++
++/// \returns store_printed() is through with this print
++bool knows_printed(uint16_t job);
++
++/// GUI task: like draw(), but it does not ask the stick for anything. \p path = the printed file
++bool draw_printed(const char *path, uint16_t job, Rect16 slot, Color back, uint8_t corner_radius);
++
+ } // namespace buza_big_thumb
+diff --git a/src/gui/buza_file_thumbs.cpp b/src/gui/buza_file_thumbs.cpp
+index 6f75f90..9ff2eb5 100644
+--- a/src/gui/buza_file_thumbs.cpp
++++ b/src/gui/buza_file_thumbs.cpp
+@@ -346,6 +346,15 @@ void prefetch_step() {
+     }
+ }
+ 
++bool store_printed(const char *path, uint16_t job_id) {
++    if (job.is_active()) {
++        return false;
++    }
++    batch.abort = false;
++    job.issue([path, job_id](AsyncJobExecutionControl &) { buza_big_thumb::store_printed(path, job_id, batch.abort); });
++    return true;
++}
++
+ void abort_batch() {
+     batch.abort = true;
+ }
+diff --git a/src/gui/buza_file_thumbs.hpp b/src/gui/buza_file_thumbs.hpp
+index a666ac7..c69b7ea 100644
+--- a/src/gui/buza_file_thumbs.hpp
++++ b/src/gui/buza_file_thumbs.hpp
+@@ -43,6 +43,10 @@ void prefetch_start();
+ /// Call on each GUI pass of the home screen while a stick is inserted
+ void prefetch_step();
+ 
++/// Printing screen: the worker gets the big picture of the printed file ready (buza_big_thumb).
++/// \returns false = it is busy, call again later
++bool store_printed(const char *path, uint16_t job);
++
+ /// Drops the files the worker has not opened yet. Call before anything that makes the knob wait for the same USB stick.
+ void abort_batch();
+ 
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index ef540f8..94d9ffc 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -2,6 +2,7 @@
+ /// BUZA_ROT90 landscape GUI v2 printing screen widgets, see buza_printing_widgets.hpp.
+ #include "buza_printing_widgets.hpp"
+ #include "buza_big_thumb.hpp"
++#include "buza_file_thumbs.hpp"
+ #include "buza_text_button.hpp"
+ #include "display.hpp"
+ #include "display_helper.h"
+@@ -13,6 +14,7 @@
+ #include <gcode/gcode_reader_any.hpp>
+ #include <guiconfig/GuiDefaults.hpp>
+ #include <algorithm>
++#include <common/marlin_vars.hpp>
+ #include <common/timing.h>
+ 
+ BuzaThumbSlot::BuzaThumbSlot(window_t *parent, Rect16 rect)
+@@ -91,6 +93,20 @@ void BuzaThumbSlot::draw_picture(Rect16 slot) {
+     }
+ }
+ 
++void BuzaPrintedThumb::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    if (event == GUI_event_t::LOOP && !is_ordered && ticks_diff(ticks_ms(), wait_start_ms) > copy_delay_ms) {
++        const uint16_t job = marlin_vars().job_id;
++        is_ordered = buza_big_thumb::knows_printed(job) || buza_file_thumbs::store_printed(GCodeInfo::getInstance().GetGcodeFilepath(), job);
++    }
++    BuzaThumbSlot::windowEvent(sender, event, param);
++}
++
++void BuzaPrintedThumb::draw_picture(Rect16 slot) {
++    if (!buza_big_thumb::draw_printed(GCodeInfo::getInstance().GetGcodeFilepath(), marlin_vars().job_id, slot, GetBackColor(), GuiDefaults::BuzaCornerRadius)) {
++        BuzaThumbSlot::draw_picture(slot);
++    }
++}
++
+ BuzaHomePicture::BuzaHomePicture(window_t *parent, const BuzaHomeTile &tile)
+     : BuzaThumbSlot(parent, BuzaHomeTile::picture_rect(tile.GetRect()))
+     , tile(tile) {
+@@ -117,6 +133,17 @@ void BuzaHomePicture::draw_picture(Rect16 slot) {
+     display::round_corners(slot, tile.frame_color(), radius);
+ }
+ 
++/// Black around a picture that does not fill its slot. Under the picture stays what was there until it comes: no black flash
++/// \param picture the part of it in the slot
++static void fill_around(Rect16 slot, Rect16 picture) {
++    const int left = picture.Left() - slot.Left(), above = picture.Top() - slot.Top();
++    const int right = slot.Width() - left - picture.Width(), below = slot.Height() - above - picture.Height();
++    display::fill_rect(Rect16(slot.Left(), slot.Top(), slot.Width(), above), COLOR_BLACK);
++    display::fill_rect(Rect16(slot.Left(), picture.Top() + picture.Height(), slot.Width(), below), COLOR_BLACK);
++    display::fill_rect(Rect16(slot.Left(), picture.Top(), left, picture.Height()), COLOR_BLACK);
++    display::fill_rect(Rect16(picture.Left() + picture.Width(), picture.Top(), right, picture.Height()), COLOR_BLACK);
++}
++
+ bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_t height, Color back, uint8_t corner_radius) {
+     static constexpr uint16_t max_side = 2048; // screen coordinates are int16
+     std::array<std::byte, qoi::Decoder::HEADER_SIZE> header;
+@@ -124,16 +151,15 @@ bool buza_draw_qoi(Rect16 slot, AbstractByteReader &qoi, uint16_t width, uint16_
+         || qoi::Decoder::get_image_width(header) != width || qoi::Decoder::get_image_height(header) != height) {
+         return false;
+     }
+-    if (width < slot.Width() || height < slot.Height()) {
+-        display::fill_rect(slot, COLOR_BLACK); // around a smaller image, a covering one paints it all
+-    }
+     // centred; left/top may be negative for a big image, st7789v_draw_qoi_clip keeps only the slot part
+     const Rect16 image(slot.Left() + (slot.Width() - width) / 2, slot.Top() + (slot.Height() - height) / 2, width, height);
++    const Rect16 visible = image.Intersection(slot);
++    fill_around(slot, visible);
+     const int16_t missing = st7789v_draw_qoi_clip(image, slot, qoi, COLOR_BLACK);
+-    if (missing <= slot.Bottom()) { // the stick is gone or the file is damaged: nothing of "Loading..." may stay there
+-        display::fill_rect(Rect16(slot.Left(), missing, slot.Width(), slot.Bottom() + 1 - missing), COLOR_BLACK);
++    if (missing <= visible.Bottom()) { // the stick is gone or the file is damaged: nothing of "Loading..." may stay there
++        display::fill_rect(Rect16(visible.Left(), missing, visible.Width(), visible.Bottom() + 1 - missing), COLOR_BLACK);
+     }
+-    display::round_corners(image.Intersection(slot), back, corner_radius);
++    display::round_corners(visible, back, corner_radius);
+     return true;
+ }
+ 
+@@ -141,8 +167,8 @@ void buza_draw_placeholder(Rect16 slot, uint8_t pick, Color back, ropfn rop) {
+     // 136x124 on black, drawn 1:1 and centred; the slot of the home screen is not so high
+     static constexpr const img::Resource *pictures[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
+     const img::Resource &picture = *pictures[pick];
+-    display::fill_rect(slot, COLOR_BLACK);
+     const auto place = point_ui16(slot.Left() + (slot.Width() - picture.w) / 2, slot.Top() + (slot.Height() - picture.h) / 2);
++    fill_around(slot, Rect16(place.x, place.y, picture.w, picture.h));
+     display::draw_img_clip(place, picture, slot, back, rop);
+ }
+ 
+diff --git a/src/gui/buza_printing_widgets.hpp b/src/gui/buza_printing_widgets.hpp
+index f9920aa..fb75a40 100644
+--- a/src/gui/buza_printing_widgets.hpp
++++ b/src/gui/buza_printing_widgets.hpp
+@@ -29,6 +29,8 @@ protected:
+ 
+     virtual void draw_picture(Rect16 slot); ///< thumbnail of the G-code, or the placeholder
+ 
++    uint32_t wait_start_ms; ///< when the window was made, or hold() called
++
+ private:
+     enum class State : uint8_t {
+         held, ///< waits for show()
+@@ -37,11 +39,25 @@ private:
+     };
+ 
+     static constexpr int32_t loading_delay_ms = 300;
+-    uint32_t wait_start_ms;
+     State state = State::queued;
+     bool loading_shown = false;
+ };
+ 
++/// Printing screen: a while after the start the picture is copied to the external flash, so from then on it is back at once
++/// and does not need the stick the print is read from
++class BuzaPrintedThumb : public BuzaThumbSlot {
++public:
++    using BuzaThumbSlot::BuzaThumbSlot;
++
++protected:
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
++    void draw_picture(Rect16 slot) override;
++
++private:
++    static constexpr int32_t copy_delay_ms = 5000; ///< the print needs the stick and the knob the external flash more
++    bool is_ordered = false;
++};
++
+ class BuzaHomeTile;
+ 
+ /// Modern home screen: the picture of the first file in the USB list (buza_big_thumb) inside its tile. Never reads the
+diff --git a/src/gui/screen_bed_map.cpp b/src/gui/screen_bed_map.cpp
+index 088e1c8..40c44ce 100644
+--- a/src/gui/screen_bed_map.cpp
++++ b/src/gui/screen_bed_map.cpp
+@@ -170,7 +170,7 @@ void ScreenBedMap::update_text() {
+ 
+ #if BUZA_BED_MAP_PRINTING()
+ BuzaPrintPicture::BuzaPrintPicture(window_t *parent, Rect16 rect)
+-    : BuzaThumbSlot(parent, rect)
++    : BuzaPrintedThumb(parent, rect)
+     , view_(rect.Width(), rect.Height(), buza_bed_heights, nullptr)
+     , changes_(buza_bed_heights.changes) { // from an older print
+     view_.turn(4);
+@@ -194,14 +194,14 @@ void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *pa
+             Invalidate();
+         }
+     }
+-    BuzaThumbSlot::windowEvent(sender, event, param);
++    BuzaPrintedThumb::windowEvent(sender, event, param);
+ }
+ 
+ void BuzaPrintPicture::unconditionalDraw() {
+     if (shows_bed_) {
+         draw_bed(view_, GetRect(), { 0, static_cast<int16_t>(Width()) });
+     } else {
+-        BuzaThumbSlot::unconditionalDraw();
++        BuzaPrintedThumb::unconditionalDraw();
+     }
+ }
+ #endif
+diff --git a/src/gui/screen_bed_map.hpp b/src/gui/screen_bed_map.hpp
+index 6c57fd8..1064fd2 100644
+--- a/src/gui/screen_bed_map.hpp
++++ b/src/gui/screen_bed_map.hpp
+@@ -62,7 +62,7 @@ private:
+ #if BUZA_BED_MAP_PRINTING()
+ /// Picture of the printed G-code. While the bed is measured before the print, the bed stands there, and stays until the
+ /// printer begins to extrude. Marlin writes the variance to the status line, see probe_major_points().
+-class BuzaPrintPicture final : public BuzaThumbSlot {
++class BuzaPrintPicture final : public BuzaPrintedThumb {
+ public:
+     BuzaPrintPicture(window_t *parent, Rect16 rect);
+ 
+diff --git a/src/gui/screen_printing.hpp b/src/gui/screen_printing.hpp
+index ba50e6d..037614a 100644
+--- a/src/gui/screen_printing.hpp
++++ b/src/gui/screen_printing.hpp
+@@ -77,7 +77,7 @@ class screen_printing_data_t : public ScreenPrintingModel {
+     #if BUZA_BED_MAP_PRINTING()
+     BuzaPrintPicture w_thumb; // BUZA_ROT90 GUI v2: G-code thumbnail slot left of the info column, or the bed while it is measured
+     #else
+-    BuzaThumbSlot w_thumb;
++    BuzaPrintedThumb w_thumb;
+     #endif
+     const char *buza_state_txt = nullptr; // status line text derived from the state (Paused, Print finished...)
+ #endif
+-- 
+2.56.1.windows.1
+

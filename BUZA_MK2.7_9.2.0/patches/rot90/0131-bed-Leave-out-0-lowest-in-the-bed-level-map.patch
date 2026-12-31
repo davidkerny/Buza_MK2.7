@@ -1,0 +1,42 @@
+From 6ee382976ec9ee18386bf518fe9de14e498e7c27 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 22:11:21 +0100
+Subject: [PATCH] bed: Leave out "0 = lowest" in the bed level map
+
+The numbers say it themselves.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_bed_map.cpp | 2 +-
+ src/gui/screen_bed_map.hpp | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/screen_bed_map.cpp b/src/gui/screen_bed_map.cpp
+index 1d00d05..088e1c8 100644
+--- a/src/gui/screen_bed_map.cpp
++++ b/src/gui/screen_bed_map.cpp
+@@ -162,7 +162,7 @@ void ScreenBedMap::update_text() {
+     } else if (range.measured_points == 0) {
+         strlcpy(text_buffer_.data(), "Not measured", text_buffer_.size());
+     } else {
+-        snprintf(text_buffer_.data(), text_buffer_.size(), "0 = lowest   Variance %d.%02dmm   %s", variance / 100, variance % 100, range.landscape());
++        snprintf(text_buffer_.data(), text_buffer_.size(), "Variance %d.%02dmm   %s", variance / 100, variance % 100, range.landscape());
+     }
+     text_.SetText(string_view_utf8::MakeRAM(text_buffer_.data()));
+     text_.Invalidate(); // another text at the same address
+diff --git a/src/gui/screen_bed_map.hpp b/src/gui/screen_bed_map.hpp
+index 7e350de..6c57fd8 100644
+--- a/src/gui/screen_bed_map.hpp
++++ b/src/gui/screen_bed_map.hpp
+@@ -54,7 +54,7 @@ private:
+     WindowBedMap bed_;
+     window_text_t text_;
+     IRadioButton buttons_;
+-    std::array<char, sizeof("0 = lowest   Variance 0.00mm   Hilly")> text_buffer_;
++    std::array<char, sizeof("Variance 0.00mm   Hilly")> text_buffer_;
+     bool is_rotating_ = false;
+     bool is_measuring_ = false;
+ };
+-- 
+2.56.1.windows.1
+

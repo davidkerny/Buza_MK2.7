@@ -1,0 +1,54 @@
+From 54abbffa7ea4691d47f9444cc8ff08e037570fd2 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 23:09:34 +0100
+Subject: [PATCH] bed: Keep the measured heights after a print
+
+The end of a print takes the print area back to the whole bed, which
+zeroes the mesh, and the bed level map had nothing to show. Now they are
+forgotten only when a new measuring begins.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp | 8 ++++----
+ src/common/buza_bed_heights.hpp                    | 2 +-
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp
+index 522de94..b79c402 100644
+--- a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp
++++ b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp
+@@ -80,16 +80,16 @@
+ 
+   unified_bed_leveling::unified_bed_leveling() {
+     reset();
++    #if BUZA_BED_MAP()
++      buza_bed_heights.forget();
++    #endif
+   }
+ 
+   void unified_bed_leveling::reset() {
+     const bool was_enabled = planner.leveling_active;
+     set_bed_leveling_enabled(false);
+     storage_slot = -1;
+-    ZERO(z_values);
+-    #if BUZA_BED_MAP()
+-      buza_bed_heights.forget();
+-    #endif
++    ZERO(z_values); // also at the end of a print, buza_bed_heights stay to be looked at
+     #if ENABLED(EXTENSIBLE_UI)
+       for (uint8_t x = 0; x < GRID_MAX_POINTS_X; x++)
+         for (uint8_t y = 0; y < GRID_MAX_POINTS_Y; y++)
+diff --git a/src/common/buza_bed_heights.hpp b/src/common/buza_bed_heights.hpp
+index 413b911..2a86170 100644
+--- a/src/common/buza_bed_heights.hpp
++++ b/src/common/buza_bed_heights.hpp
+@@ -66,5 +66,5 @@ struct BuzaBedHeights {
+ };
+ 
+ /// Written by Marlin, read by the GUI. A height is one halfword, so nobody sees a half of it and no lock is needed.
+-/// Marlin forgets them before the first use (unified_bed_leveling::reset() in its constructor).
++/// Forgotten in the constructor of unified_bed_leveling, before the first use, and then only when a new measuring begins.
+ inline BuzaBedHeights buza_bed_heights;
+-- 
+2.56.1.windows.1
+

@@ -1,0 +1,186 @@
+From c2e091fdc98fef68549d8848971ae1e6ffc5afa6 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 18:35:58 +0100
+Subject: [PATCH] editor: Count the lines while nothing happens
+
+The menu says "Line 134 of 742" also in a file over 64 kB. The counting goes
+on after a change, it does not start again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_gcode_text.cpp     | 55 ++++++++++++++++++++++++++-------
+ src/gui/buza_gcode_text.hpp     |  6 ++++
+ src/gui/screen_gcode_editor.cpp | 11 +++++--
+ 3 files changed, 58 insertions(+), 14 deletions(-)
+
+diff --git a/src/gui/buza_gcode_text.cpp b/src/gui/buza_gcode_text.cpp
+index 1565b0e..43621ec 100644
+--- a/src/gui/buza_gcode_text.cpp
++++ b/src/gui/buza_gcode_text.cpp
+@@ -77,6 +77,7 @@ void BuzaGcodeText::use_block(std::span<char> block) {
+ 
+ bool BuzaGcodeText::open(const char *path) {
+     counted_ = {};
++    ahead_ = {};
+     newlines_ = none;
+     return load(path);
+ }
+@@ -266,8 +267,10 @@ uint32_t BuzaGcodeText::undo() {
+     size_ = before_.size;
+     newlines_ = before_.newlines;
+     changed_ = before_.changed;
+-    if (counted_.position > before_.position) {
+-        counted_ = {};
++    for (Counted *known : { &counted_, &ahead_ }) {
++        if (known->position > before_.position) {
++            *known = {};
++        }
+     }
+     return std::exchange(before_.position, none);
+ }
+@@ -409,15 +412,41 @@ uint32_t BuzaGcodeText::line_number(uint32_t start, const Progress &progress) {
+ 
+ uint32_t BuzaGcodeText::line_count(const Progress &progress) {
+     if (newlines_ == none) {
+-        const uint32_t count = count_newlines(counted_.position, size_, progress);
++        const Counted &known = ahead_.position > counted_.position ? ahead_ : counted_;
++        const uint32_t count = count_newlines(known.position, size_, progress);
+         if (count == none) {
+             return none;
+         }
+-        newlines_ = counted_.newlines + count;
++        newlines_ = known.newlines + count;
+     }
+     return newlines_ + 1;
+ }
+ 
++bool BuzaGcodeText::count_ahead(uint32_t start) {
++    static constexpr uint32_t part = 8 * 1024;
++    if (newlines_ == none) {
++        const uint32_t to = std::min(ahead_.position + part, size_);
++        const uint32_t count = count_newlines(ahead_.position, to, {});
++        if (count == none) {
++            return false;
++        }
++        ahead_ = { .position = to, .newlines = ahead_.newlines + count };
++        if (to == size_) {
++            newlines_ = ahead_.newlines;
++        }
++        return true;
++    }
++    if (start > size_ || counting_distance(start) == 0) {
++        return false;
++    }
++    if (start < counted_.position && start < counted_.position - start) {
++        counted_ = {}; // the beginning is nearer
++    }
++    const bool forward = start > counted_.position;
++    const uint32_t step = std::min(part, forward ? start - counted_.position : counted_.position - start);
++    return line_number(forward ? counted_.position + step : counted_.position - step) != none;
++}
++
+ uint32_t BuzaGcodeText::start_of_line(uint32_t number, const Progress &progress) {
+     if (number <= counted_.newlines) {
+         counted_ = {};
+@@ -478,21 +507,25 @@ uint32_t BuzaGcodeText::find_text(uint32_t start, std::string_view what, const P
+ }
+ 
+ void BuzaGcodeText::recount(uint32_t position, uint32_t length, std::string_view text) {
+-    if (newlines_ == none && counted_.position <= position) {
++    if (newlines_ == none && std::max(counted_.position, ahead_.position) <= position) {
+         return;
+     }
+     const uint32_t removed = count_newlines(position, position + length, {});
+-    if (removed == none || (counted_.position > position && counted_.position < position + length)) {
+-        counted_ = {};
+-    }
+     if (removed == none) {
++        counted_ = {};
++        ahead_ = {};
+         newlines_ = none;
+         return;
+     }
+     const uint32_t difference = std::ranges::count(text, '\n') - removed;
+-    if (counted_.position > position) {
+-        counted_.position += text.size() - length;
+-        counted_.newlines += difference;
++    for (Counted *known : { &counted_, &ahead_ }) {
++        if (known->position >= position + length && known->position > position) {
++            known->position += text.size() - length;
++            known->newlines += difference;
++        } else if (known->position > position) { // in the middle of what is going away
++            const uint32_t behind = count_newlines(position, known->position, {});
++            *known = behind == none ? Counted {} : Counted { .position = position, .newlines = known->newlines - behind };
++        }
+     }
+     if (newlines_ != none) {
+         newlines_ += difference;
+diff --git a/src/gui/buza_gcode_text.hpp b/src/gui/buza_gcode_text.hpp
+index 8d93b04..6a70a6a 100644
+--- a/src/gui/buza_gcode_text.hpp
++++ b/src/gui/buza_gcode_text.hpp
+@@ -71,6 +71,11 @@ public:
+     uint32_t line_count(const Progress &progress = {});
+     bool is_line_count_known() const { return newlines_ != none; }
+ 
++    /// Does a small part of the counting before anybody asks: first all lines, then the number of the one at \p start.
++    /// It takes some milliseconds, so call it again and again while nothing else happens.
++    /// \returns false if there is nothing left to count or if it fails
++    bool count_ahead(uint32_t start);
++
+     /// \returns start of the line \p number (at most line_count()), \p none if it fails
+     uint32_t start_of_line(uint32_t number, const Progress &progress = {});
+ 
+@@ -148,6 +153,7 @@ private:
+         uint32_t position = 0;
+         uint32_t newlines = 0; ///< in front of \p position
+     } counted_;
++    Counted ahead_; ///< how far count_ahead() is with all lines
+     uint32_t newlines_ = none; ///< in the whole text
+ 
+     /// The text before the last change
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+index 3a26eea..60cbd60 100644
+--- a/src/gui/screen_gcode_editor.cpp
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -352,21 +352,26 @@ void ScreenGcodeEditor::windowEvent([[maybe_unused]] window_t *sender, GUI_event
+     switch (event) {
+     case GUI_event_t::LOOP:
+         check_drive();
+-        if (wants_menu_ && !GetFirstDialog()) {
++        if (GetFirstDialog()) {
++            break;
++        }
++        if (wants_menu_) {
+             wants_menu_ = false;
+             open_menu();
++            break;
+         }
++        text_.count_ahead(lines_.focused()); // so the menu knows "Line 134 of 742" also in a big file
+         break;
+     case GUI_event_t::CLICK:
+         click();
+         break;
+     case GUI_event_t::HOLD:
++        static_cast<GuiEventContext *>(param)->accept();
+         if (mode_ == Mode::cursor) {
+             set_mode(Mode::lines);
+         }
+         open_menu();
+         break;
+-        static_cast<GuiEventContext *>(param)->accept();
+     default:
+         break;
+     }
+@@ -563,7 +568,7 @@ string_view_utf8 ScreenGcodeEditor::place_of_line(uint32_t start, StringViewUtf8
+         return _("G-code");
+     }
+ 
+-    // The menu must come at once, so the lines of a big file are counted only near the last known number
++    // The menu must come at once. The lines of a big file are counted while nothing happens, until then it says what it knows.
+     if (text_.counting_distance(start) > quickly_read) {
+         return _("%u %% of the file").formatted(params, static_cast<unsigned>(start / (text_.size() / 100 + 1)));
+     }
+-- 
+2.56.1.windows.1
+

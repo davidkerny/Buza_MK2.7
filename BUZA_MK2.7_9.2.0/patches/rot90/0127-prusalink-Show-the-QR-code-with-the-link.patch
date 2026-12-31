@@ -1,0 +1,127 @@
+From 6d93c10a08a3e05814140e711a98b249c44589c8 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 20:54:57 +0100
+Subject: [PATCH] prusalink: Show the QR code with the link
+
+The item was there all the time, only hidden. Now it is in landscape and
+says when there is no network or PrusaLink is off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_prusa_link.cpp | 46 ++++++++++++++++++++++++++++-------
+ src/gui/screen_prusa_link.hpp | 13 ++++++++++
+ 2 files changed, 50 insertions(+), 9 deletions(-)
+
+diff --git a/src/gui/screen_prusa_link.cpp b/src/gui/screen_prusa_link.cpp
+index d87bbee..2d2aae7 100644
+--- a/src/gui/screen_prusa_link.cpp
++++ b/src/gui/screen_prusa_link.cpp
+@@ -67,7 +67,7 @@ MI_PL_USER::MI_PL_USER()
+ }
+ 
+ MI_PL_QRCODE::MI_PL_QRCODE()
+-    : IWindowMenuItem(_(label), nullptr, is_enabled_t::yes, is_hidden_t::dev, expands_t::yes) {}
++    : IWindowMenuItem(_(label), nullptr, is_enabled_t::yes, BUZA_ROT90 ? is_hidden_t::no : is_hidden_t::dev, expands_t::yes) {}
+ 
+ void MI_PL_QRCODE::click(IWindowMenu &) {
+     Screens::Access()->Open(ScreenFactory::Screen<ScreenPrusaLinkQRCode>);
+@@ -98,6 +98,40 @@ void ScreenMenuPrusaLink::windowEvent(window_t *sender, GUI_event_t event, void
+     }
+ }
+ 
++/// The address of the active network interface, 0 = none
++static uint32_t ip_address() {
++    lan_t config = {};
++    netdev_get_ipv4_addresses(netdev_get_active_id(), &config);
++    return config.addr_ip4.addr;
++}
++
++/// With the name and the password, so the browser of the phone can sign in by itself
++static void write_link(StringBuilder &&link, uint32_t ip) {
++    link.append_printf("http://" PRUSA_LINK_USERNAME ":%s@%lu.%lu.%lu.%lu/", wui_get_password(),
++        (ip >> 0) & 0xff, (ip >> 8) & 0xff, (ip >> 16) & 0xff, (ip >> 24) & 0xff);
++}
++
++#if BUZA_ROT90
++ScreenPrusaLinkQRCode::ScreenPrusaLinkQRCode()
++    : BuzaBackScreen(&img::settings_16x16, is_closed_on_timeout_t::no)
++    , qr(this, Rect16(8, GuiDefaults::HeaderHeight + 4, 168, 168), Align_t::Center())
++    , text(this, Rect16(188, GuiDefaults::HeaderHeight + 12, 124, 160), is_multiline::yes) {
++    header.buza_set_text_raw(_("PrusaLink QR code"));
++    EnableLongHoldScreenAction();
++
++    const uint32_t ip = ip_address();
++    if (!config_store().prusalink_enabled.get()) {
++        text.SetText(_("PrusaLink is off."));
++        qr.Hide();
++    } else if (ip == 0) {
++        text.SetText(_("The printer is not connected to a network."));
++        qr.Hide();
++    } else {
++        text.SetText(_("Scan with a phone on the same network."));
++        write_link(qr.get_string_builder(), ip);
++    }
++}
++#else
+ static constexpr const char *screen_prusa_link_qrcode = N_(
+     "Link is valid only if you are connected to the same network as the printer.");
+ 
+@@ -107,14 +141,7 @@ ScreenPrusaLinkQRCode::ScreenPrusaLinkQRCode()
+     , icon_phone(this, FrameQRLayout::phone_icon_rect(), &img::hand_qr_59x72)
+     , qr(this, FrameQRLayout::qrcode_rect(), Align_t::Center()) {
+ 
+-    lan_t config = {};
+-    netdev_get_ipv4_addresses(netdev_get_active_id(), &config);
+-
+-    qr.get_string_builder().append_printf("http://" PRUSA_LINK_USERNAME ":%s@%lu.%lu.%lu.%lu/", wui_get_password(),
+-        (config.addr_ip4.addr >> 0) & 0xff,
+-        (config.addr_ip4.addr >> 8) & 0xff,
+-        (config.addr_ip4.addr >> 16) & 0xff,
+-        (config.addr_ip4.addr >> 24) & 0xff);
++    write_link(qr.get_string_builder(), ip_address());
+ }
+ 
+ void ScreenPrusaLinkQRCode::windowEvent(window_t *, GUI_event_t event, void *) {
+@@ -128,3 +155,4 @@ void ScreenPrusaLinkQRCode::windowEvent(window_t *, GUI_event_t event, void *) {
+         break;
+     }
+ }
++#endif
+diff --git a/src/gui/screen_prusa_link.hpp b/src/gui/screen_prusa_link.hpp
+index 4e656fd..02a79ce 100644
+--- a/src/gui/screen_prusa_link.hpp
++++ b/src/gui/screen_prusa_link.hpp
+@@ -6,6 +6,9 @@
+ #include <gui/MItem_network.hpp>
+ #include <gui/qr.hpp>
+ #include <guiconfig/guiconfig.h>
++#if BUZA_ROT90
++    #include <gui/buza_titled_screen.hpp>
++#endif
+ #include <i_window_menu_item.hpp>
+ #include <lang/i18n.h>
+ #include <screen.hpp>
+@@ -90,6 +93,15 @@ protected:
+     virtual void windowEvent(window_t *sender, GUI_event_t event, void *param) override;
+ };
+ 
++#if BUZA_ROT90
++class ScreenPrusaLinkQRCode final : public BuzaBackScreen {
++    QRDynamicStringWindow<100> qr;
++    window_text_t text;
++
++public:
++    ScreenPrusaLinkQRCode();
++};
++#else
+ class ScreenPrusaLinkQRCode final : public screen_t {
+     window_text_t text;
+     window_icon_t icon_phone;
+@@ -99,3 +111,4 @@ public:
+     ScreenPrusaLinkQRCode();
+     void windowEvent(window_t *, GUI_event_t, void *) final;
+ };
++#endif
+-- 
+2.56.1.windows.1
+

@@ -1,0 +1,428 @@
+From 724b8c6812021892df2b4757cbc5aad920d20206 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 21:52:48 +0100
+Subject: [PATCH] build: Add options to leave out the extra functions
+
+The flash of the MINI is 99.5 % full. What is nice but not needed can be
+switched off now when the room is needed for something else, everything
+is on by default. Bytes that each one takes:
+
+  BUZA_BED_MAP 5864, of that BUZA_BED_MAP_PRINTING 632 (next commit)
+  BUZA_GCODE_EDITOR 13272
+  BUZA_HOME_ICONS 560
+  BUZA_STALLGUARD_MENU 1128
+  BUZA_QR_CODES 5032
+
+They are options like HAS_XXX: #include <option/buza_bed_map.h> and
+#if BUZA_BED_MAP(). Only the files that ask are compiled again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ CMakeLists.txt                                | 12 ++++++++++
+ .../Marlin/src/feature/bedlevel/ubl/ubl.cpp   |  7 +++---
+ src/gui/CMakeLists.txt                        |  8 ++++++-
+ src/gui/MItem_menus.cpp                       |  5 ++--
+ src/gui/dialogs/DialogConnectReg.cpp          |  5 +++-
+ src/gui/qr.cpp                                |  3 +++
+ src/gui/screen_home.cpp                       |  3 ++-
+ src/gui/screen_home.hpp                       |  5 ++++
+ src/gui/screen_menu_control.hpp               |  3 ++-
+ src/gui/screen_menu_experimental_settings.hpp |  7 +++++-
+ src/gui/screen_menu_user_interface.hpp        |  3 +++
+ src/gui/screen_prusa_link.hpp                 |  9 ++++++--
+ src/gui/window_filebrowser.cpp                | 23 +++++++++++++++----
+ 13 files changed, 76 insertions(+), 17 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 82ee076..1a83f1a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -47,6 +47,18 @@ if(BUZA_ROT90)
+   # GUI v2: one footer line, 4 items (nozzle, bed fixed + 2 user slots)
+   add_compile_definitions(BUZA_FOOTER_1X4=1)
+ endif()
++# Extra functions, they can be left out when the flash is needed for something else (cmake -DBUZA_BED_MAP=OFF). In the code
++# #include <option/buza_bed_map.h> and #if BUZA_BED_MAP()
++include(CMakeDependentOption)
++cmake_dependent_option(BUZA_BED_MAP "Buza: the measured bed in 3D, Control -> Bed level map" ON "BUZA_ROT90" OFF)
++cmake_dependent_option(BUZA_BED_MAP_PRINTING "Buza: the same on the printing screen while the bed is measured" ON "BUZA_BED_MAP" OFF)
++cmake_dependent_option(BUZA_GCODE_EDITOR "Buza: editor of G-codes on the printer" ON "BUZA_ROT90" OFF)
++cmake_dependent_option(BUZA_HOME_ICONS "Buza: the second look of the home screen, Icons" ON "BUZA_ROT90" OFF)
++option(BUZA_STALLGUARD_MENU "Buza: sensitivity of homing and Crash Detection in Experimental (MINI)" ON)
++option(BUZA_QR_CODES "Buza: all QR codes, without them only the texts stay" ON)
++foreach(extra BUZA_BED_MAP BUZA_BED_MAP_PRINTING BUZA_GCODE_EDITOR BUZA_HOME_ICONS BUZA_STALLGUARD_MENU BUZA_QR_CODES)
++  define_boolean_option(${extra} ${${extra}})
++endforeach()
+ option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignores MADCTL)" OFF)
+ if(BUZA_ROT90_SWEMU)
+   add_compile_definitions(BUZA_ROT90_SWEMU=1)
+diff --git a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp
+index 358886c..522de94 100644
+--- a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp
++++ b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl.cpp
+@@ -20,6 +20,7 @@
+  *
+  */
+ 
++#include <option/buza_bed_map.h>
+ #include "../../../inc/MarlinConfig.h"
+ 
+ #if ENABLED(AUTO_BED_LEVELING_UBL)
+@@ -39,7 +40,7 @@
+ 
+   #include "math.h"
+ 
+-  #if BUZA_ROT90
++  #if BUZA_BED_MAP()
+     #include <buza_bed_heights.hpp>
+   #endif
+ 
+@@ -86,7 +87,7 @@
+     set_bed_leveling_enabled(false);
+     storage_slot = -1;
+     ZERO(z_values);
+-    #if BUZA_ROT90
++    #if BUZA_BED_MAP()
+       buza_bed_heights.forget();
+     #endif
+     #if ENABLED(EXTENSIBLE_UI)
+@@ -100,7 +101,7 @@
+   void unified_bed_leveling::invalidate() {
+     set_bed_leveling_enabled(false);
+     set_all_mesh_points_to_value(NAN);
+-    #if BUZA_ROT90
++    #if BUZA_BED_MAP()
+       buza_bed_heights.forget();
+     #endif
+   }
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index b467e02..9c51b9b 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,7 +151,13 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_gcode_text.cpp buza_gcode_commands.cpp buza_pick_list.cpp buza_titled_screen.cpp buza_info_screens.cpp buza_bed_view.cpp screen_bed_map.cpp screen_gcode_editor.cpp dialogs/buza_item_dialog.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_titled_screen.cpp buza_info_screens.cpp dialogs/buza_item_dialog.cpp)
++  if(BUZA_GCODE_EDITOR)
++    target_sources(firmware PRIVATE buza_gcode_text.cpp buza_gcode_commands.cpp buza_pick_list.cpp screen_gcode_editor.cpp)
++  endif()
++  if(BUZA_BED_MAP)
++    target_sources(firmware PRIVATE buza_bed_view.cpp screen_bed_map.cpp)
++  endif()
+ endif()
+ 
+ if(PRINTER STREQUAL "MK3.5")
+diff --git a/src/gui/MItem_menus.cpp b/src/gui/MItem_menus.cpp
+index a9523c6..dc475af 100644
+--- a/src/gui/MItem_menus.cpp
++++ b/src/gui/MItem_menus.cpp
+@@ -52,9 +52,10 @@
+ #include <option/has_toolchanger.h>
+ #include <option/has_indx.h>
+ 
++#include <option/buza_bed_map.h>
+ #if PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_MINI()
+     #include <screen_menu_bed_level_correction.hpp>
+-    #if BUZA_ROT90
++    #if BUZA_BED_MAP()
+         #include <screen_bed_map.hpp>
+     #endif
+ #endif
+@@ -192,7 +193,7 @@ template struct MI_SCREEN_CTOR<ScreenMenuSTSCalibrations>;
+ 
+ #if PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_MINI()
+ template struct MI_SCREEN_CTOR<ScreenMenuBedLevelCorrection>;
+-    #if BUZA_ROT90
++    #if BUZA_BED_MAP()
+ template struct MI_SCREEN_CTOR<ScreenBedMap>;
+     #endif
+ #endif
+diff --git a/src/gui/dialogs/DialogConnectReg.cpp b/src/gui/dialogs/DialogConnectReg.cpp
+index cb1d4b1..27c4519 100644
+--- a/src/gui/dialogs/DialogConnectReg.cpp
++++ b/src/gui/dialogs/DialogConnectReg.cpp
+@@ -1,3 +1,4 @@
++#include <option/buza_qr_codes.h>
+ #include "DialogConnectReg.hpp"
+ #include <raii/auto_restore.hpp>
+ #include "../img_resources.hpp"
+@@ -114,7 +115,9 @@ void DialogConnectRegister::windowEvent(window_t *sender, GUI_event_t event, voi
+                 text_detail.SetRect(adjusted_rect);
+ #endif
+ 
+-#if HAS_MINI_DISPLAY()
++#if !BUZA_QR_CODES()
++                text_state.SetText(_("Visit prusa.io/add on a computer or a phone and enter the code."));
++#elif HAS_MINI_DISPLAY()
+                 text_state.SetText(_("Scan the QR code using the Prusa app or camera, or visit prusa.io/add"));
+ #else
+                 text_state.SetText(_("1. Scan the QR code using the Prusa app or camera, or visit prusa.io/add\n\n2. Log in"));
+diff --git a/src/gui/qr.cpp b/src/gui/qr.cpp
+index 51300fa..07cc039 100644
+--- a/src/gui/qr.cpp
++++ b/src/gui/qr.cpp
+@@ -1,3 +1,4 @@
++#include <option/buza_qr_codes.h>
+ #include <gui/qr.hpp>
+ 
+ #include "window_qr.hpp"
+@@ -10,11 +11,13 @@ QRStaticStringWindow::QRStaticStringWindow(window_t *parent, Rect16 rect, Align_
+ }
+ 
+ void QRStaticStringWindow::unconditionalDraw() {
++#if BUZA_QR_CODES()
+     draw_qr({
+         .data = data,
+         .rect = GetRect(),
+         .align = GetAlignment(),
+     });
++#endif
+ }
+ 
+ QRErrorUrlWindow::QRErrorUrlWindow(window_t *parent, Rect16 rect, ErrCode ec)
+diff --git a/src/gui/screen_home.cpp b/src/gui/screen_home.cpp
+index 9d5c710..a204b76 100644
+--- a/src/gui/screen_home.cpp
++++ b/src/gui/screen_home.cpp
+@@ -51,6 +51,7 @@
+ #include <option/has_human_interactions.h>
+ #include <option/has_selftest.h>
+ #include <option/has_internal_storage_flash.h>
++#include <option/buza_home_icons.h>
+ 
+ #include <config_store/store_instance.hpp>
+ #include "screen_menu_settings.hpp"
+@@ -276,7 +277,7 @@ screen_home_data_t::screen_home_data_t()
+ #if HAS_MINI_DISPLAY() && !BUZA_ROT90
+     , logo(this, logoRect, &img::prusa_mini_logo_153x40)
+ #endif
+-#if BUZA_ROT90
++#if BUZA_ROT90 && BUZA_HOME_ICONS()
+     , modern(config_store().buza_modern_home.get())
+ #endif
+     , w_buttons {
+diff --git a/src/gui/screen_home.hpp b/src/gui/screen_home.hpp
+index 8e7701b..3976557 100644
+--- a/src/gui/screen_home.hpp
++++ b/src/gui/screen_home.hpp
+@@ -15,6 +15,7 @@
+ #include <guiconfig/guiconfig.h>
+ #include <option/has_mmu2.h>
+ #include <option/has_nfc.h>
++#include <option/buza_home_icons.h>
+ 
+ #if HAS_MMU2()
+     #include "../../lib/Marlin/Marlin/src/feature/prusa/MMU2/mmu2_state.h"
+@@ -52,7 +53,11 @@ private:
+     window_icon_t logo;
+ #endif
+ #if BUZA_ROT90
++    #if BUZA_HOME_ICONS()
+     const bool modern; ///< the big USB tile with a picture, else six equal tiles (Settings / User interface)
++    #else
++    static constexpr bool modern = true;
++    #endif
+     BuzaHomeTile w_buttons[button_count]; ///< GUI v2: tile = button + its label
+     std::optional<BuzaHomePicture> picture; ///< of the first file, only on the modern screen
+     FilamentType loaded_filament; ///< the one the Filament tile is called after
+diff --git a/src/gui/screen_menu_control.hpp b/src/gui/screen_menu_control.hpp
+index e8a7ce0..3b496be 100644
+--- a/src/gui/screen_menu_control.hpp
++++ b/src/gui/screen_menu_control.hpp
+@@ -14,6 +14,7 @@
+ #include <option/has_mmu2.h>
+ #include <option/has_coldpull.h>
+ #include <option/has_sheet_profiles.h>
++#include <option/buza_bed_map.h>
+ #include <printers.h>
+ #include "MItem_mmu.hpp"
+ #include <device/board.h>
+@@ -57,7 +58,7 @@ using ScreenMenuControlSpec = ScreenMenu<EFooter::On,
+ #endif
+ #if PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_MINI()
+     MI_MESH_BED,
+-    #if BUZA_ROT90
++    #if BUZA_BED_MAP()
+     MI_BED_MAP,
+     #endif
+     MI_BED_LEVEL_CORRECTION,
+diff --git a/src/gui/screen_menu_experimental_settings.hpp b/src/gui/screen_menu_experimental_settings.hpp
+index 3198165..f275c4f 100644
+--- a/src/gui/screen_menu_experimental_settings.hpp
++++ b/src/gui/screen_menu_experimental_settings.hpp
+@@ -4,6 +4,7 @@
+ #include <array>
+ 
+ #include <option/has_extra_experimental_settings.h>
++#include <option/buza_stallguard_menu.h>
+ 
+ #include <screen_menu.hpp>
+ #include <MItem_menus.hpp>
+@@ -48,6 +49,7 @@ using ScreenMenuExperimentalSettings__ = ScreenMenu<GuiDefaults::MenuFooter,
+     MI_RESET_CURRENTS,
+ #endif
+ #if PRINTER_IS_PRUSA_MINI()
++    #if BUZA_STALLGUARD_MENU()
+     MI_BUZA_HOMING_SENS_X,
+     MI_BUZA_HOMING_SENS_Y,
+     MI_BUZA_CRASH_SENS_X,
+@@ -55,6 +57,7 @@ using ScreenMenuExperimentalSettings__ = ScreenMenu<GuiDefaults::MenuFooter,
+     MI_BUZA_CRASH_PERIOD_X,
+     MI_BUZA_CRASH_PERIOD_Y,
+     MI_BUZA_RESET_STALLGUARD,
++    #endif
+     MI_BUZA_FSENSOR_TYPE,
+ #endif
+     MI_SERIAL_PRINTING_SCREEN_ENABLE
+@@ -82,13 +85,15 @@ class ScreenMenuExperimentalSettings : public ScreenMenuExperimentalSettings__ {
+     void clicked_return();
+ 
+ #if PRINTER_IS_PRUSA_MINI()
+-    void for_all_stallguard(auto &&f) {
++    void for_all_stallguard([[maybe_unused]] auto &&f) {
++    #if BUZA_STALLGUARD_MENU()
+         f(Item<MI_BUZA_HOMING_SENS_X>());
+         f(Item<MI_BUZA_HOMING_SENS_Y>());
+         f(Item<MI_BUZA_CRASH_SENS_X>());
+         f(Item<MI_BUZA_CRASH_SENS_Y>());
+         f(Item<MI_BUZA_CRASH_PERIOD_X>());
+         f(Item<MI_BUZA_CRASH_PERIOD_Y>());
++    #endif
+     }
+ #endif
+ 
+diff --git a/src/gui/screen_menu_user_interface.hpp b/src/gui/screen_menu_user_interface.hpp
+index 93577a9..7d4c20b 100644
+--- a/src/gui/screen_menu_user_interface.hpp
++++ b/src/gui/screen_menu_user_interface.hpp
+@@ -10,13 +10,16 @@
+ #include <option/has_tool_mapping.h>
+ 
+ #include <option/has_touch.h>
++#include <option/buza_home_icons.h>
+ #if HAS_TOUCH()
+     #include "MItem_touch.hpp"
+ #endif
+ 
+ using ScreenMenuUserInterface__ = BasicScreenMenu<
+ #if BUZA_ROT90
++    #if BUZA_HOME_ICONS()
+     MI_BUZA_HOME_SCREEN,
++    #endif
+ #endif
+     MI_FOOTER_SETTINGS,
+     MI_SOUND_MODE,
+diff --git a/src/gui/screen_prusa_link.hpp b/src/gui/screen_prusa_link.hpp
+index 02a79ce..0edccfa 100644
+--- a/src/gui/screen_prusa_link.hpp
++++ b/src/gui/screen_prusa_link.hpp
+@@ -1,6 +1,7 @@
+ /// @file
+ #pragma once
+ 
++#include <option/buza_qr_codes.h>
+ #include <config_store/constants.hpp>
+ #include <gui/basic_screen_menu.hpp>
+ #include <gui/MItem_network.hpp>
+@@ -82,8 +83,12 @@ using ScreenMenuPrusaLinkBase = BasicScreenMenu<
+     MI_PL_PASSWORD_VALUE,
+     MI_IP4_ADDR,
+     MI_HOSTNAME,
+-    MI_PL_REGENERATE_PASSWORD,
+-    MI_PL_QRCODE>;
++    MI_PL_REGENERATE_PASSWORD
++#if BUZA_QR_CODES()
++    ,
++    MI_PL_QRCODE
++#endif
++    >;
+ 
+ class ScreenMenuPrusaLink final : public ScreenMenuPrusaLinkBase {
+ public:
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 5865795..9bf5a6d 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -2,6 +2,7 @@
+  * @file window_filebrowser.cpp
+  */
+ 
++#include <option/buza_gcode_editor.h>
+ #include "window_filebrowser.hpp"
+ #include <logging/log.hpp>
+ #include "sound.hpp"
+@@ -22,7 +23,9 @@
+     #include "buza_item_dialog.hpp"
+     #include "dialog_text_input.hpp"
+     #include "print_utils.hpp"
+-    #include "screen_gcode_editor.hpp"
++    #if BUZA_GCODE_EDITOR()
++        #include "screen_gcode_editor.hpp"
++    #endif
+     #include <cerrno>
+     #include <dirent.h>
+     #include <fcntl.h>
+@@ -230,10 +233,16 @@ void WindowFileBrowser::go_up() {
+ #if BUZA_ROT90
+ void WindowFileBrowser::open_menu() {
+     using enum buza_item_menu::Action;
+-    static constexpr std::array gcode_actions { return_, edit, properties, rename, move, remove };
+     static constexpr std::array file_actions { return_, properties, rename, move, remove };
++    #if BUZA_GCODE_EDITOR()
++    static constexpr std::array gcode_actions { return_, edit, properties, rename, move, remove };
+     static constexpr std::array folder_actions { return_, properties, rename, remove, new_folder, new_gcode };
+     static constexpr std::array return_actions { return_, new_folder, new_gcode, sort };
++    #else
++    static constexpr std::array gcode_actions = file_actions;
++    static constexpr std::array folder_actions { return_, properties, rename, remove, new_folder };
++    static constexpr std::array return_actions { return_, new_folder, sort };
++    #endif
+     static constexpr std::array moving_actions { return_, move_here, copy_here, new_folder, cancel_move };
+ 
+     const auto slot = focused_slot();
+@@ -288,9 +297,14 @@ void WindowFileBrowser::open_menu() {
+     }
+ 
+     switch (action) {
++    #if BUZA_GCODE_EDITOR()
+     case edit:
+         edit_file();
+         break;
++    case new_gcode:
++        create_gcode();
++        break;
++    #endif
+     case properties:
+         show_properties(path.data());
+         break;
+@@ -315,9 +329,6 @@ void WindowFileBrowser::open_menu() {
+     case new_folder:
+         create_folder();
+         break;
+-    case new_gcode:
+-        create_gcode();
+-        break;
+     case sort:
+     default:
+         break;
+@@ -386,6 +397,7 @@ void WindowFileBrowser::create_folder() {
+     }
+ }
+ 
++    #if BUZA_GCODE_EDITOR()
+ void WindowFileBrowser::create_gcode() {
+     static constexpr auto create = [](const char *path) {
+         const int file = open(path, O_WRONLY | O_CREAT | O_EXCL);
+@@ -405,6 +417,7 @@ void WindowFileBrowser::edit_file() {
+     save_top_canonical();
+     ScreenGcodeEditor::open(path.data(), current_display());
+ }
++    #endif
+ 
+ void WindowFileBrowser::set_moving(const char *path) {
+     strlcpy(moving_from.data(), path, moving_from.size());
+-- 
+2.56.1.windows.1
+

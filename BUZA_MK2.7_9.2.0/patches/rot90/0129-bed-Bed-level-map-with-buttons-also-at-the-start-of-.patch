@@ -1,0 +1,1360 @@
+From ef671d1fae6160caac541159916de030c78c7fd6 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 21:52:49 +0100
+Subject: [PATCH] bed: Bed level map with buttons, also at the start of a print
+
+- The buttons Back, Rotate and Measure instead of holding the knob. While
+  the knob turns the bed there is only Back.
+- A word for the variance: Flat up to 1 mm, Wavy up to 2 mm, Hilly up to
+  4 mm, Alps above.
+- While the bed is measured before a print, it stands in the place of the
+  picture, and stays until the printer extrudes. The variance is a
+  message in the status line.
+- The drawing takes half of the flash it did: constants instead of
+  fitting the camera, one more ring of vertices instead of the code for
+  the sides, averages instead of a cubic interpolation.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/feature/bedlevel/ubl/ubl_G29.cpp      |  14 +-
+ src/common/buza_bed_heights.hpp               |  50 +-
+ src/common/client_response_texts.hpp          |   4 +
+ src/common/general_response.cpp               |   2 +
+ .../marlin_server_types/general_response.hpp  |   2 +
+ src/gui/MItem_menus.hpp                       |   5 +-
+ src/gui/buza_bed_view.cpp                     | 444 ++++++------------
+ src/gui/buza_bed_view.hpp                     |  94 ++--
+ src/gui/screen_bed_map.cpp                    | 211 ++++++---
+ src/gui/screen_bed_map.hpp                    |  60 ++-
+ src/gui/screen_printing.hpp                   |  10 +-
+ 11 files changed, 437 insertions(+), 459 deletions(-)
+
+diff --git a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp
+index 3c16605..d66aff1 100644
+--- a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp
++++ b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp
+@@ -24,6 +24,8 @@
+ #include "config_store/store_instance.hpp"
+ #include <option/has_crash_detection.h>
+ #include <option/has_power_panic.h>
++#include <option/buza_bed_map.h>
++#include <option/buza_bed_map_printing.h>
+ 
+ #if ENABLED(AUTO_BED_LEVELING_UBL)
+ 
+@@ -40,7 +42,7 @@
+   #include "../../../gcode/gcode.h"
+   #include "../../../libs/least_squares_fit.h"
+   #include "../../../feature/print_area.h"
+-  #if BUZA_ROT90
++  #if BUZA_BED_MAP()
+     #include <buza_bed_heights.hpp>
+   #endif
+   #include <fanctl.hpp>
+@@ -806,8 +808,7 @@
+       g29_min_max_measured_z = { std::min(prev_measured_z.min, measured_z), std::max(prev_measured_z.max, measured_z) };
+       log_info(Marlin, "Measured z: %f", (double) measured_z);
+ 
+-      #if BUZA_ROT90
+-        // For the screen Bed map
++      #if BUZA_BED_MAP()
+         static_assert(BuzaBedHeights::points == GRID_MAJOR_POINTS_X && BuzaBedHeights::points == GRID_MAJOR_POINTS_Y);
+         buza_bed_heights.set((x - GRID_BORDER) / GRID_MAJOR_STEP, (y - GRID_BORDER) / GRID_MAJOR_STEP, measured_z);
+       #endif
+@@ -822,6 +823,13 @@
+       #endif
+     });
+ 
++    #if BUZA_BED_MAP_PRINTING()
++      if (num_of_probed_points && !ubl.g29_probing_failed) {
++        const auto range = buza_bed_heights.range();
++        ui.status_printf_P(0, PSTR("Variance %d.%02dmm %s"), range.variance() / 100, range.variance() % 100, range.landscape());
++      }
++    #endif
++
+     // make sure the probe is stowed when finished no matter the `stow_probe` argument
+     STOW_PROBE();
+ 
+diff --git a/src/common/buza_bed_heights.hpp b/src/common/buza_bed_heights.hpp
+index 021971f..413b911 100644
+--- a/src/common/buza_bed_heights.hpp
++++ b/src/common/buza_bed_heights.hpp
+@@ -1,5 +1,5 @@
+ /// @file
+-/// Heights of the bed as the probe measured them, for the screen Bed mesh.
++/// Heights of the bed as the probe measured them, for Bed level map.
+ ///
+ /// The mesh of Marlin does not know them: Bed level correction is added to it, and where nobody measured (a print measures
+ /// only its own area) it makes the heights up. Pepik Cajzl does the same with his working hours.
+@@ -14,19 +14,55 @@ struct BuzaBedHeights {
+     static constexpr int points = 7; ///< in each direction
+     static constexpr int16_t unknown = INT16_MIN;
+ 
+-    std::array<std::array<int16_t, points>, points> um; ///< [y][x], [0][0] = front left
++    std::array<int16_t, points * points> um; ///< [y * points + x], the first one is front left
++    uint8_t changes; ///< another number = something has changed
+ 
+     void forget() {
+-        for (auto &row : um) {
+-            row.fill(unknown);
+-        }
++        um.fill(unknown);
++        ++changes;
+     }
+ 
+     void set(int x, int y, float mm) {
+-        um[y][x] = std::clamp<long>(lroundf(mm * 1000), unknown + 1, INT16_MAX);
++        um[y * points + x] = std::clamp<long>(lroundf(mm * 1000), unknown + 1, INT16_MAX);
++        ++changes;
+     }
+ 
+-    bool operator==(const BuzaBedHeights &) const = default;
++    struct Range {
++        int16_t lowest = INT16_MAX, highest = INT16_MIN; ///< [um]
++        uint8_t lowest_point = 0, highest_point = 0; ///< indexes of \p um
++        uint8_t measured_points = 0;
++
++        /// Between the highest and the lowest point [0.01 mm]
++        int variance() const { return std::clamp((highest - lowest + 5) / 10, 0, 999); }
++
++        /// Old printers have more than 2 mm and print fine, the mesh takes care of it
++        const char *landscape() const {
++            const int height = variance();
++            return height <= 100 ? "Flat" : height <= 200 ? "Wavy"
++                : height <= 400                           ? "Hilly"
++                                                          : "Alps";
++        }
++    };
++
++    Range range() const {
++        Range result;
++        for (int i = 0; i < points * points; ++i) {
++            const int16_t height = um[i];
++            if (height == unknown) {
++                continue;
++            }
++            ++result.measured_points;
++            if (height < result.lowest) {
++                result.lowest = height;
++                result.lowest_point = i;
++            }
++            if (height > result.highest) {
++                result.highest = height;
++                result.highest_point = i;
++            }
++        }
++        return result.measured_points ? result : Range { .lowest = 0, .highest = 0 };
++    }
+ };
+ 
+ /// Written by Marlin, read by the GUI. A height is one halfword, so nobody sees a half of it and no lock is needed.
+diff --git a/src/common/client_response_texts.hpp b/src/common/client_response_texts.hpp
+index 5099447..6f42fbc 100644
+--- a/src/common/client_response_texts.hpp
++++ b/src/common/client_response_texts.hpp
+@@ -110,6 +110,10 @@ inline constexpr const char *get_response_text(Response response) {
+         return N_("4 DOCKS");
+     case Response::Docks8:
+         return N_("8 DOCKS");
++    case Response::Rotate:
++        return N_("ROTATE");
++    case Response::Measure:
++        return N_("MEASURE");
+     case Response::Other:
+         return N_("OTHER");
+ 
+diff --git a/src/common/general_response.cpp b/src/common/general_response.cpp
+index 5895317..48ebc26 100644
+--- a/src/common/general_response.cpp
++++ b/src/common/general_response.cpp
+@@ -56,6 +56,8 @@ static constexpr EnumArray<Response, const char *, Response::_count> response_st
+     R(Postpone5Days),
+     R(Docks4),
+     R(Docks8),
++    R(Rotate),
++    R(Measure),
+     R(Other),
+     R(Empty),
+ };
+diff --git a/src/common/marlin_server_types/general_response.hpp b/src/common/marlin_server_types/general_response.hpp
+index d20657c..495ce04 100644
+--- a/src/common/marlin_server_types/general_response.hpp
++++ b/src/common/marlin_server_types/general_response.hpp
+@@ -60,6 +60,8 @@ enum class Response : uint8_t {
+     Postpone5Days,
+     Docks4,
+     Docks8,
++    Rotate,
++    Measure,
+     Other,
+     Empty,
+ 
+diff --git a/src/gui/MItem_menus.hpp b/src/gui/MItem_menus.hpp
+index 2dff7e4..45c07ff 100644
+--- a/src/gui/MItem_menus.hpp
++++ b/src/gui/MItem_menus.hpp
+@@ -20,6 +20,7 @@
+ #include <ScreenFactory.hpp>
+ 
+ #include <option/has_esp.h>
++#include <option/buza_bed_map.h>
+ 
+ class MI_SCREEN_BASE : public IWindowMenuItem {
+ protected:
+@@ -219,9 +220,9 @@ using MI_SELFTEST_SNAKE
+ 
+ #if PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_MINI()
+ 
+-#if BUZA_ROT90
++#if BUZA_BED_MAP()
+ using MI_BED_MAP
+-    = MI_SCREEN<N_("Bed Map"), class ScreenBedMap, &img::buza_bed_map_16x16>;
++    = MI_SCREEN<N_("Bed Level Map"), class ScreenBedMap, &img::buza_bed_map_16x16>;
+ #endif
+ 
+ using MI_BED_LEVEL_CORRECTION
+diff --git a/src/gui/buza_bed_view.cpp b/src/gui/buza_bed_view.cpp
+index f6de6f0..de23330 100644
+--- a/src/gui/buza_bed_view.cpp
++++ b/src/gui/buza_bed_view.cpp
+@@ -3,7 +3,6 @@
+ #include "buza_bed_view.hpp"
+ 
+ #include <algorithm>
+-#include <climits>
+ #include <cmath>
+ #include <cstdlib>
+ #include <numbers>
+@@ -12,24 +11,29 @@
+ 
+ namespace {
+ constexpr int steps_around = 36;
+-constexpr float degree = std::numbers::pi_v<float> / 180;
+ 
+ /// A flatter bed does not get all the colours nor the full height, else its noise would look like the Alps
+ constexpr int full_range = 300; // [um]
+ 
+ // Lengths in the 3D space, the radius of the bed is 1
++constexpr float half_width = 0.76f; // 248 x 212 mm. A printer of another size gets the same picture.
++constexpr float half_depth = 0.65f;
+ constexpr float thickness = 0.08f; // the word Front is written on it
+ constexpr float eye_distance = 4.9f;
+-constexpr float tilt = 37 * degree;
+-constexpr float lift_from_front = 0.092f; ///< of the highest point. Low, so the hills don't hide the numbers behind them.
+-constexpr float lift_from_side = 0.26f;
++constexpr float tilt_sine = 0.6018f; // 37 degrees
++constexpr float tilt_cosine = 0.7986f;
+ 
+-// While it turns, its corners stay on a circle. With these two the circle just fits, whatever the size of the printer is.
+-constexpr float scale_from_side = 99; // [px]
+-constexpr float middle_from_side = BuzaBedView::height / 2 - 0.035f * scale_from_side; // [px]
++/// How far the picture reaches from the middle of the bed, for the scale
++struct Look {
++    float lift; ///< of the highest point
++    float side, top, bottom;
++};
++constexpr Look from_front { .lift = 0.092f, .side = 0.910f, .top = 0.441f, .bottom = 0.529f }; // low, so the hills don't hide the numbers
++constexpr Look from_side { .lift = 0.26f, .side = 1.103f, .top = 0.738f, .bottom = 0.830f }; // whatever the angle is
+ 
+ constexpr int margin = 3; ///< around the bed [px]
+ constexpr int flag_height = 26;
++constexpr int flag_overhang = 17; ///< to the side of the bed
+ constexpr int number_length = 4; ///< characters of "0.59"
+ constexpr std::string_view front_text = "Front";
+ 
+@@ -54,44 +58,40 @@ constexpr uint16_t half_as_bright(uint16_t colour) {
+ constexpr uint16_t black = 0;
+ constexpr uint16_t white = 0xFFFF;
+ constexpr uint16_t light = rgb565(0xC8C8C8);
+-constexpr uint16_t unmeasured = rgb565(0x2A2A2A);
++constexpr uint16_t unmeasured_colour = rgb565(0x2A2A2A);
++
++/// Blue is low, orange is high, a flat bed is grey
++constexpr int low = 0, high = 63;
++constexpr std::array<uint16_t, high + 1> colours = [] {
++    std::array<uint16_t, high + 1> result {};
++    for (int i = low; i <= high; ++i) {
++        constexpr uint16_t blue = rgb565(0x1F5FA8), middle = rgb565(0x5A5A5A), orange = rgb565(0xF8651B);
++        result[i] = i < 32 ? mix(blue, middle, i) : mix(middle, orange, i - 31);
++    }
++    return result;
++}();
+ } // namespace
+ 
+ /// Some rows of the picture that are being drawn
+ class BuzaBedView::Canvas {
+ public:
+-    static constexpr int low = 0;
+-    static constexpr int high = 63;
+-    using Colours = std::array<uint16_t, high + 1>;
+-
+-    /// Blue is low, orange is high, a flat bed is grey
+-    static constexpr Colours colours = [] {
+-        Colours result {};
+-        for (int i = low; i <= high; ++i) {
+-            constexpr uint16_t blue = rgb565(0x1F5FA8), middle = rgb565(0x5A5A5A), orange = rgb565(0xF8651B);
+-            result[i] = i < 32 ? mix(blue, middle, i) : mix(middle, orange, i - 31);
+-        }
+-        return result;
+-    }();
++    enum class Kind : uint8_t {
++        top,
++        side, ///< darker
++        unmeasured,
++    };
+ 
+-    Canvas(const Box &box, int top, uint16_t *pixels, const font_data::Font &font)
+-        : left_(box.left)
+-        , right_(box.right)
++    Canvas(Columns columns, int top, uint16_t *pixels)
++        : left_(columns.left)
++        , right_(columns.right)
+         , top_(top)
+         , bottom_(top + rows)
+-        , pixels_(pixels)
+-        , font_(font) {
+-        std::fill_n(pixels, rows * (right_ - left_), black);
++        , pixels_(pixels) {
++        std::fill_n(pixels, rows * columns.width(), black);
+     }
+ 
+     bool misses(int first_row, int last_row) const { return first_row >= bottom_ || last_row < top_; }
+ 
+-    enum class Kind : uint8_t {
+-        top,
+-        side, ///< darker
+-        unmeasured,
+-    };
+-
+     /// The colour changes from corner to corner
+     void triangle(Vertex a, Vertex b, Vertex c, Kind kind) {
+         if (a.y > b.y) {
+@@ -103,9 +103,6 @@ public:
+         if (a.y > b.y) {
+             std::swap(a, b);
+         }
+-        if (misses(a.y, c.y) || a.y == c.y) {
+-            return;
+-        }
+         for (int y = std::max<int>(a.y, top_), last = std::min<int>(c.y, bottom_ - 1); y <= last; ++y) {
+             End from = end(a, c, y);
+             End to = y < b.y ? end(a, b, y) : end(b, c, y);
+@@ -115,58 +112,53 @@ public:
+             int x = (from.x + half) >> 16;
+             const int end_x = std::min(((to.x + half) >> 16) + 1, right_);
+             const int step = (to.colour - from.colour) / std::max(end_x - 1 - x, 1);
+-            int colour = from.colour;
+-            if (x < left_) {
+-                colour += step * (left_ - x);
+-                x = left_;
+-            }
+-            uint16_t *pixel = &at(x, y);
+-            for (; x < end_x; ++x, colour += step) {
+-                const uint16_t top = colours[colour >> 16];
+-                *pixel++ = kind == Kind::top ? top : kind == Kind::side ? half_as_bright(top)
+-                                                                        : unmeasured;
++            for (int colour = from.colour; x < end_x; ++x, colour += step) {
++                if (x >= left_) {
++                    const uint16_t top = colours[colour >> 16];
++                    at(x, y) = kind == Kind::top ? top : kind == Kind::side ? half_as_bright(top)
++                                                                            : unmeasured_colour;
++                }
+             }
+         }
+     }
+ 
+     /// Darkens what is under it
+-    void line(const Place &a, const Place &b) {
++    void line(const Vertex &a, const Vertex &b) {
+         if (misses(std::min(a.y, b.y), std::max(a.y, b.y))) {
+             return;
+         }
+         const int dx = b.x - a.x, dy = b.y - a.y;
+         const int steps = std::max({ std::abs(dx), std::abs(dy), 1 });
+         for (int i = 0; i <= steps; ++i) {
+-            const int x = a.x + (2 * dx * i + steps) / (2 * steps), y = a.y + (2 * dy * i + steps) / (2 * steps);
+-            if (contains(x, y)) {
+-                at(x, y) = mix(black, at(x, y), 20);
++            if (uint16_t *pixel = find(a.x + dx * i / steps, a.y + dy * i / steps)) {
++                *pixel = half_as_bright(*pixel) + (*pixel >> 3 & 0x18E3); // 5/8
+             }
+         }
+     }
+ 
+-    void fill(int left, int top, int fill_width, int fill_height, uint16_t colour) {
+-        for (int y = std::max(top, top_); y < std::min(top + fill_height, bottom_); ++y) {
+-            std::fill_n(&at(left, y), fill_width, colour);
++    void fill(int left, int top, int width, int height, uint16_t colour) {
++        for (int y = std::max(top, top_); y < std::min(top + height, bottom_); ++y) {
++            std::fill_n(&at(left, y), width, colour);
+         }
+     }
+ 
+     /// Letters without a plate behind them
+-    void text(int left, int top, std::string_view text, uint16_t colour) {
+-        if (misses(top, top + font_.h - 1)) {
++    void text(int left, int top, std::string_view text, uint16_t colour, const font_data::Font &font) {
++        if (misses(top, top + font.h - 1)) {
+             return;
+         }
+         for (const char c : text) {
+-            const uint8_t *bitmap = font_.character_bitmap(c);
+-            for (int y = std::max(top, top_); y < std::min(top + font_.h, bottom_); ++y) {
+-                for (int column = 0; column < font_.w; ++column) {
+-                    const int i = (y - top) * font_.w + column;
++            const uint8_t *bitmap = font.character_bitmap(c);
++            for (int y = std::max(top, top_); y < std::min(top + font.h, bottom_); ++y) {
++                for (int column = 0; column < font.w; ++column) {
++                    const int i = (y - top) * font.w + column;
+                     const uint32_t coverage = i % 2 ? bitmap[i / 2] & 15 : bitmap[i / 2] >> 4;
+-                    if (const int x = left + column; coverage && contains(x, y)) {
+-                        at(x, y) = mix(at(x, y), colour, coverage * 32 / 15);
++                    if (uint16_t *pixel = find(left + column, y)) {
++                        *pixel = mix(*pixel, colour, coverage * 32 / 15);
+                     }
+                 }
+             }
+-            left += font_.w;
++            left += font.w;
+         }
+     }
+ 
+@@ -185,282 +177,150 @@ private:
+         int x, colour;
+     };
+     static End end(const Vertex &a, const Vertex &b, int y) {
+-        const int rows_all = std::max(b.y - a.y, 1), row = y - a.y;
+-        return { (a.x << 16) + (b.x - a.x) * 65536 / rows_all * row, (a.colour << 16) + (b.colour - a.colour) * 65536 / rows_all * row };
++        const int height = std::max(b.y - a.y, 1), row = y - a.y;
++        return { (a.x << 16) + (b.x - a.x) * 65536 / height * row, (a.colour << 16) + (b.colour - a.colour) * 65536 / height * row };
+     }
+ 
+-    bool contains(int x, int y) const { return x >= left_ && x < right_ && y >= top_ && y < bottom_; }
+     uint16_t &at(int x, int y) { return pixels_[(y - top_) * (right_ - left_) + x - left_]; }
++    uint16_t *find(int x, int y) { return x >= left_ && x < right_ && y >= top_ && y < bottom_ ? &at(x, y) : nullptr; }
+ 
+     const int left_, right_, top_, bottom_;
+     uint16_t *const pixels_;
+-    const font_data::Font &font_;
+ };
+ 
+-/// Projects the 3D space to the picture
+-struct BuzaBedView::Camera {
+-    struct Point {
+-        float right, down;
+-    };
+-
+-    float sine, cosine; ///< of the turned bed
+-    float scale = 1;
+-    float middle = 0; ///< row of the middle of the bed
+-
+-    /// \p right is 0 in the middle
+-    Point project(float right, float back, float up) const {
+-        static constexpr float tilt_sine = 0.6018f, tilt_cosine = 0.7986f;
+-        static_assert(tilt == 37 * degree);
+-        const float turned_right = right * cosine - back * sine;
+-        const float turned_back = right * sine + back * cosine;
+-        const float zoom = scale * eye_distance / (eye_distance + turned_back * tilt_cosine - up * tilt_sine);
+-        return { zoom * turned_right, middle - zoom * (turned_back * tilt_sine + up * tilt_cosine) };
+-    }
+-
+-    Place place(float right, float back, float up) const {
+-        const Point point = project(right, back, up);
+-        return { static_cast<int16_t>(width / 2 + lroundf(point.right)), static_cast<int16_t>(lroundf(point.down)) };
+-    }
+-};
+-
+-BuzaBedView::Box BuzaBedView::Box::united(const Box &other) const {
+-    return { std::min(left, other.left), std::min(top, other.top), std::max(right, other.right), std::max(bottom, other.bottom) };
+-}
+-
+-BuzaBedView::BuzaBedView(float bed_width, float bed_depth, const font_data::Font &font)
+-    : font_(font)
+-    , half_width_(bed_width / hypotf(bed_width, bed_depth))
+-    , half_depth_(bed_depth / hypotf(bed_width, bed_depth)) {
++BuzaBedView::BuzaBedView(int16_t width, int16_t height, const BuzaBedHeights &heights, const font_data::Font *font)
++    : heights_(heights)
++    , font_(font)
++    , width_(width)
++    , height_(height) {
+ }
+ 
+-void BuzaBedView::set_heights(const BuzaBedHeights &heights) {
+-    lowest_ = INT16_MAX;
+-    highest_ = INT16_MIN;
+-    measured_.fill(0);
+-    measured_points_ = 0;
+-    for (int i = 0; i < points * points; ++i) {
+-        const int height = heights.um[i / points][i % points];
+-        if (height == BuzaBedHeights::unknown) {
+-            continue;
+-        }
+-        measured_[i / points] |= 1 << i % points;
+-        ++measured_points_;
+-        if (height < lowest_) {
+-            lowest_ = height;
+-            lowest_point_ = i;
+-        }
+-        if (height > highest_) {
+-            highest_ = height;
+-            highest_point_ = i;
+-        }
+-    }
+-    if (measured_points_ == 0) {
+-        lowest_ = highest_ = 0;
+-    }
+-
+-    for (int i = 0; i < points * points; ++i) {
+-        int nearest = INT_MAX;
+-        int height = 0;
+-        for (int k = 0; k < points * points; ++k) {
+-            const int distance = std::abs(k / points - i / points) + std::abs(k % points - i % points);
+-            if (distance < nearest && is_measured(k % points, k / points)) {
+-                nearest = distance;
+-                height = heights.um[k / points][k % points];
+-            }
+-        }
+-        um_[i / points][i % points] = height;
+-    }
++void BuzaBedView::update() {
++    range_ = heights_.range();
+     place();
+ }
+ 
+ void BuzaBedView::turn(int steps) {
+     angle_ = ((angle_ + steps) % steps_around + steps_around) % steps_around;
+-    sine_ = sinf(angle_ * (360 / steps_around) * degree);
+-    cosine_ = cosf(angle_ * (360 / steps_around) * degree);
++    const float angle = angle_ * (2 * std::numbers::pi_v<float> / steps_around);
++    sine_ = sinf(angle);
++    cosine_ = cosf(angle);
+     place();
+ }
+ 
+-int BuzaBedView::height_of_vertex(int i, int j) const {
+-    // The same in both directions: a smooth curve through the points, the edges go on straight
+-    const auto along = [](int vertex, const auto &height_at) -> int {
+-        const int point = vertex / 2; // on or right behind the vertex
+-        if (vertex % 2) {
+-            return height_at(point);
+-        }
+-        if (vertex == 0) {
+-            return height_at(0) + (height_at(0) - height_at(1)) / 3;
+-        }
+-        if (point == points) {
+-            return height_at(points - 1) + (height_at(points - 1) - height_at(points - 2)) / 3;
+-        }
+-        const int before = height_at(std::max(point - 2, 0)), behind = height_at(std::min(point + 1, points - 1));
+-        return (9 * (height_at(point - 1) + height_at(point)) - before - behind) / 16;
+-    };
+-    // The curve swings a bit over the points, but there is no room above the highest one
+-    return std::clamp(along(j, [&](int y) { return along(i, [&](int x) { return um_[y][x] - lowest_; }); }), 0, highest_ - lowest_);
+-}
+-
+-BuzaBedView::Camera BuzaBedView::camera() const {
+-    if (!is_from_front()) {
+-        return { .sine = sine_, .cosine = cosine_, .scale = scale_from_side, .middle = middle_from_side };
+-    }
+-    Camera camera { .sine = 0, .cosine = 1 };
+-    const float right = camera.project(half_width_, -half_depth_, lift_from_front).right;
+-    const float top = camera.project(0, half_depth_, lift_from_front).down;
+-    const float bottom = camera.project(0, -half_depth_, -thickness).down;
+-    camera.scale = std::min((width - 2 * margin) / (2 * right), (height - 2 * margin) / (bottom - top));
+-    camera.middle = height / 2 - camera.scale * (top + bottom) / 2;
+-    return camera;
++int BuzaBedView::height_of(int x, int y) const {
++    return is_measured(x, y) ? heights_.um[y * points + x] - range_.lowest : (range_.highest - range_.lowest) / 2;
+ }
+ 
+ void BuzaBedView::place() {
+-    const Camera camera = this->camera();
+-    const int range = std::max(highest_ - lowest_, full_range);
+-    const float lift = (is_from_front() ? lift_from_front : lift_from_side) / range;
+-
+-    box_ = { width, height, 0, 0 };
+-    const auto put = [&](float right, float back, float up) {
+-        const Place place = camera.place(right * half_width_, back * half_depth_, up);
+-        box_ = box_.united({ place.x, place.y, static_cast<int16_t>(place.x + 1), static_cast<int16_t>(place.y + 1) });
+-        return place;
+-    };
+-
+-    // Measured points are 3 steps of the mesh from each other, the edge is 1 step from the first one
+-    static constexpr auto position = [](int vertex) { return vertex == 0 ? -1.f : vertex == vertices - 1 ? 1.f
+-                                                                                                        : (1 + 1.5f * (vertex - 1)) / 10 - 1; };
+-    for (int j = 0; j < vertices; ++j) {
+-        for (int i = 0; i < vertices; ++i) {
+-            const int height = height_of_vertex(i, j);
+-            const int colour = 32 + (height - (highest_ - lowest_) / 2) * Canvas::high / range;
+-            surface_[j][i] = { put(position(i), position(j), height * lift), static_cast<uint8_t>(std::clamp(colour, Canvas::low, Canvas::high)) };
+-        }
+-    }
+-    for (int j = 0; j < vertices - 1; ++j) {
+-        for (int i = 0; i < vertices - 1; ++i) {
+-            Rows rows { UINT8_MAX, 0 };
+-            for (int corner = 0; corner < 4; ++corner) {
+-                const uint8_t y = surface_[j + corner / 2][i + corner % 2].y;
+-                rows = { std::min(rows.first, y), std::max(rows.last, y) };
+-            }
+-            fields_[j][i] = rows;
+-        }
++    const Look &look = is_from_front() ? from_front : from_side;
++    scale_ = std::min((width_ / 2 - margin) / look.side, (height_ - 2 * margin) / (look.top + look.bottom));
++    const float middle = height_ / 2 + scale_ * (look.top - look.bottom) / 2;
++    const int difference = range_.highest - range_.lowest;
++    const int range = std::max(difference, full_range);
++
++    for (int i = 0; i < vertices * vertices; ++i) {
++        // The ground is right below the edge. A vertex between two points has the height of both.
++        struct Along {
++            bool is_ground;
++            float place; ///< -1.05 to 1.05, the edge is as far from the first point as the middle between two
++            int before, behind; ///< points
++        };
++        const auto along = [](int vertex) -> Along {
++            const int step = std::clamp(vertex, 1, vertices - 2) - 1;
++            return { step != vertex - 1, (step - points) * 0.15f, std::max(step - 1, 0) / 2, std::min(step / 2, points - 1) };
++        };
++        const Along x = along(i % vertices), y = along(i / vertices);
++
++        const int height = (height_of(x.before, y.before) + height_of(x.behind, y.before) + height_of(x.before, y.behind) + height_of(x.behind, y.behind)) / 4;
++        const float right = x.place * half_width, back = y.place * half_depth;
++        const float up = x.is_ground || y.is_ground ? -thickness : look.lift * height / range;
++
++        const float turned_right = right * cosine_ - back * sine_;
++        const float turned_back = right * sine_ + back * cosine_;
++        const float zoom = scale_ * eye_distance / (eye_distance + turned_back * tilt_cosine - up * tilt_sine);
++        surface_[i] = {
++            .x = static_cast<int16_t>(width_ / 2 + lroundf(zoom * turned_right)),
++            .y = static_cast<uint8_t>(lroundf(middle - zoom * (turned_back * tilt_sine + up * tilt_cosine))),
++            .colour = static_cast<uint8_t>(std::clamp(32 + (height - difference / 2) * high / range, low, high)),
++        };
+     }
+-    for (int corner = 0; corner < 4; ++corner) {
+-        ground_[corner] = put(corner == 1 || corner == 2 ? 1 : -1, corner >= 2 ? 1 : -1, -thickness);
+-    }
+-
+-    // Room for the flags and for the word below the bed. From the front the numbers are wider than the bed.
+-    const int side = is_from_front() ? width : flag_width() / 2;
+-    box_.left = std::max(box_.left - side, 0);
+-    box_.right = std::min(box_.right + side, width);
+-    box_.top = std::max(box_.top - flag_height, 0);
+-    box_.bottom = std::min(box_.bottom + font_.h + 4, height);
+ }
+ 
+-int BuzaBedView::flag_width() const {
+-    return font_.w * number_length + 4;
++BuzaBedView::Columns BuzaBedView::columns() const {
++    // From the front the numbers are wider than the bed
++    const int side = is_from_front() ? width_ : static_cast<int>(scale_ * from_side.side) + flag_overhang;
++    return { static_cast<int16_t>(std::max(width_ / 2 - side, 0)), static_cast<int16_t>(std::min<int>(width_ / 2 + side, width_)) };
+ }
+ 
+-void BuzaBedView::draw(const Box &box, int top, uint16_t *pixels) const {
+-    Canvas canvas(box, top, pixels, font_);
++void BuzaBedView::draw(Columns columns, int top, uint16_t *pixels) const {
++    Canvas canvas(columns, top, pixels);
+     draw_surface(canvas);
+-    draw_sides(canvas);
+-    draw_numbers(canvas);
++    if (font_) {
++        draw_numbers(canvas);
++    }
+     canvas.finish();
+ }
+ 
+ void BuzaBedView::draw_surface(Canvas &canvas) const {
+-    for (int far_j = 0; far_j < vertices - 1; ++far_j) {
+-        const int j = cosine_ > 0 ? vertices - 2 - far_j : far_j;
+-        for (int far_i = 0; far_i < vertices - 1; ++far_i) {
+-            const int i = sine_ > 0 ? vertices - 2 - far_i : far_i;
+-            if (canvas.misses(fields_[j][i].first, fields_[j][i].last)) {
++    static constexpr int last = vertices - 2; // field
++    for (int far_j = 0; far_j <= last; ++far_j) {
++        const int j = cosine_ > 0 ? last - far_j : far_j;
++        for (int far_i = 0; far_i <= last; ++far_i) {
++            const int i = sine_ > 0 ? last - far_i : far_i;
++            const Vertex &a = surface_[j * vertices + i], &b = (&a)[1], &d = (&a)[vertices], &c = (&d)[1];
++            const int ay = a.y, by = b.y, cy = c.y, dy = d.y;
++            if (canvas.misses(std::min(std::min(ay, by), std::min(cy, dy)), std::max(std::max(ay, by), std::max(cy, dy)))) {
+                 continue;
+             }
+-            const Vertex &a = surface_[j][i], &b = surface_[j][i + 1], &c = surface_[j + 1][i + 1], &d = surface_[j + 1][i];
+-            const auto kind = is_measured(i / 2, j / 2) ? Canvas::Kind::top : Canvas::Kind::unmeasured;
++
++            // There is a measured point inside of four fields, the ones around the edge are the sides
++            const auto point_at = [](int field) { return std::clamp((field - 1) / 2, 0, points - 1); };
++            const bool is_side = i == 0 || j == 0 || i == last || j == last;
++            const auto kind = !is_measured(point_at(i), point_at(j)) ? Canvas::Kind::unmeasured : is_side ? Canvas::Kind::side
++                                                                                                          : Canvas::Kind::top;
+             canvas.triangle(a, b, c, kind);
+             canvas.triangle(a, c, d, kind);
+-
+-            // The lines go through the middles, so there is a measured point with its number inside of each field
+-            if (j % 2 == 0) {
+-                canvas.line(a, b);
+-            } else {
+-                canvas.line(d, c);
+-            }
+-            if (i % 2 == 0) {
+-                canvas.line(a, d);
+-            } else {
+-                canvas.line(b, c);
++            if (!is_side) {
++                // Between the points, so the number of each is in the middle of its square
++                j % 2 ? canvas.line(a, b) : canvas.line(d, c);
++                i % 2 ? canvas.line(a, d) : canvas.line(b, c);
+             }
+         }
+     }
+ }
+ 
+-void BuzaBedView::draw_sides(Canvas &canvas) const {
+-    static constexpr int last = vertices - 1;
+-    struct Side {
+-        bool is_visible;
+-        uint8_t from, to; ///< corners on the ground
+-        uint8_t first, step; ///< vertices of the surface
+-    };
+-    const Side sides[] = {
+-        { cosine_ > 0, 0, 1, 0, 1 },
+-        { cosine_ < 0, 3, 2, last * vertices, 1 },
+-        { sine_ > 0, 0, 3, 0, vertices },
+-        { sine_ < 0, 1, 2, last, vertices },
+-    };
+-    for (const Side &side : sides) {
+-        const Place from = ground_[side.from], to = ground_[side.to];
+-        for (int i = 0; side.is_visible && i < last; ++i) {
+-            const int vertex = side.first + i * side.step;
+-            const Vertex &a = surface_[0][vertex], &b = surface_[0][vertex + side.step];
+-            if (canvas.misses(std::min(a.y, b.y), std::max(from.y, to.y))) {
+-                continue;
+-            }
+-            const auto below = [&](int along, uint8_t colour) {
+-                return Vertex { { static_cast<int16_t>(from.x + (to.x - from.x) * along / last), static_cast<int16_t>(from.y + (to.y - from.y) * along / last) }, colour };
+-            };
+-            const int x = vertex % vertices / 2, y = vertex / vertices / 2;
+-            const auto kind = is_measured(std::min(x, points - 1), std::min(y, points - 1)) ? Canvas::Kind::side : Canvas::Kind::unmeasured;
+-            const Vertex below_b = below(i + 1, b.colour);
+-            canvas.triangle(a, b, below_b, kind);
+-            canvas.triangle(a, below_b, below(i, a.colour), kind);
+-        }
+-    }
+-}
+-
+-/// "0.59"
+-static std::array<char, number_length> number_text(int hundredths) {
+-    const int value = std::min(hundredths, 999);
+-    return { static_cast<char>('0' + value / 100), '.', static_cast<char>('0' + value / 10 % 10), static_cast<char>('0' + value % 10) };
+-}
+-
+ void BuzaBedView::draw_numbers(Canvas &canvas) const {
++    const font_data::Font &font = *font_;
++    const int number_width = font.w * number_length;
+     if (cosine_ > 0.2f) {
+         // On the front side, or under it when that is seen at an angle
+-        const int text_width = font_.w * front_text.size();
+-        const int left = (ground_[0].x + ground_[1].x - text_width) / 2 + static_cast<int>(30 * sine_);
+-        const int bottom = (ground_[0].y + ground_[1].y) / 2 + (is_from_front() ? 0 : font_.h + 4);
+-        canvas.text(std::clamp(left, box_.left, box_.right - text_width), std::min(bottom, height) - font_.h, front_text, light);
++        const Vertex &ground = surface_[vertices / 2];
++        const int text_width = font.w * front_text.size();
++        const int bottom = is_from_front() ? ground.y : std::min(ground.y + font.h + 4, +height_);
++        canvas.text(ground.x - text_width / 2 + static_cast<int>(30 * sine_), bottom - font.h, front_text, light, font);
+     }
+     for (int i = 0; i < points * points; ++i) {
+-        if (!is_measured(i % points, i / points) || !(is_from_front() || i == lowest_point_ || i == highest_point_)) {
++        const int height = heights_.um[i];
++        if (height == BuzaBedHeights::unknown || !(is_from_front() || i == range_.lowest_point || i == range_.highest_point)) {
+             continue;
+         }
+-        const Vertex &vertex = surface_[2 * (i / points) + 1][2 * (i % points) + 1];
+-        const auto number = number_text((um_[i / points][i % points] - lowest_ + 5) / 10);
+-        const std::string_view text(number.data(), number.size());
+-        if (is_from_front()) {
+-            static constexpr int bright = 50; ///< white letters can't be read on this colour
+-            canvas.text(vertex.x - font_.w * number_length / 2, vertex.y - font_.h / 2, text, vertex.colour > bright ? black : white);
+-            continue;
++        const int value = std::clamp((height - range_.lowest + 5) / 10, 0, 999);
++        const char number[number_length] = { static_cast<char>('0' + value / 100), '.', static_cast<char>('0' + value / 10 % 10), static_cast<char>('0' + value % 10) };
++        const std::string_view text(number, number_length);
++
++        const Vertex &vertex = surface_[(2 * (i / points) + 2) * vertices + 2 * (i % points) + 2];
++        int left = vertex.x - number_width / 2;
++        int top = vertex.y - font.h / 2;
++        uint16_t ink = vertex.colour > 50 ? black : white; // white letters can't be read on bright orange
++        if (!is_from_front()) {
++            // A flag on a pole
++            left = std::clamp(left, 2, width_ - number_width - 2);
++            top = std::max(vertex.y - flag_height, 0);
++            ink = white;
++            canvas.fill(vertex.x, top, 1, vertex.y + 1 - top, white);
++            canvas.fill(left - 2, top, number_width + 4, font.h, black);
+         }
+-        // A flag on a pole
+-        const int left = std::clamp(vertex.x - flag_width() / 2, 0, width - flag_width());
+-        const int top = std::max(vertex.y - flag_height, 0);
+-        canvas.fill(vertex.x, top, 1, vertex.y + 1 - top, white);
+-        canvas.fill(left, top, flag_width(), font_.h, black);
+-        canvas.text(left + 2, top, text, white);
++        canvas.text(left, top, text, ink, font);
+     }
+ }
+diff --git a/src/gui/buza_bed_view.hpp b/src/gui/buza_bed_view.hpp
+index 9647cec..fa3edc6 100644
+--- a/src/gui/buza_bed_view.hpp
++++ b/src/gui/buza_bed_view.hpp
+@@ -1,5 +1,5 @@
+ /// @file
+-/// The bed in 3D with the heights the probe measured. Only the drawing, no windows here: screen_bed_mesh.hpp.
++/// The bed in 3D with the heights the probe measured. Only the drawing, no windows here: screen_bed_map.hpp.
+ ///
+ /// There is no RAM for the whole picture, so it is made a few rows at a time in the buffer of the display. Every part goes
+ /// through all triangles from the far ones to the near ones, a near one simply covers what is behind it.
+@@ -14,96 +14,70 @@
+ 
+ class BuzaBedView {
+ public:
+-    static constexpr int width = 308;
+-    static constexpr int height = 156;
+     static constexpr int rows = 3; ///< drawn at once
+ 
+-    /// Part of the picture, \p right and \p bottom are the first ones outside
+-    struct Box {
+-        int left, top, right, bottom;
+-
+-        Box united(const Box &other) const;
+-    };
+-    static constexpr Box whole { 0, 0, width, height };
+-
+-    /// \param font for the heights, 7x13
+-    BuzaBedView(float bed_width, float bed_depth, const font_data::Font &font);
++    /// \param heights are not copied, call update() when they change
++    /// \param font for the heights, 7x13; nullptr = only the bed
++    BuzaBedView(int16_t width, int16_t height, const BuzaBedHeights &heights, const font_data::Font *font);
+ 
+     /// Needed before anything else
+-    void set_heights(const BuzaBedHeights &heights);
++    void update();
+ 
+     /// Turns the bed, 36 steps are the full circle
+     void turn(int steps);
+ 
+-    /// Seen from the front all heights are written on it, else only the highest and the lowest one
+-    bool is_from_front() const { return angle_ == 0; }
+-
+-    int measured_points() const { return measured_points_; }
+-
+-    /// Between the highest and the lowest point [0.01 mm]
+-    int variance() const { return (highest_ - lowest_ + 5) / 10; }
++    const BuzaBedHeights::Range &range() const { return range_; }
+ 
++    /// Columns of the picture, \p right is the first one outside
++    struct Columns {
++        int16_t left, right;
++        int width() const { return right - left; }
++    };
+     /// Where the bed and its numbers are, the rest is black
+-    Box box() const { return box_; }
++    Columns columns() const;
+ 
+-    /// Draws \p rows rows of \p box from \p top on
+-    /// \param pixels in the format of the display, one row right behind the other
+-    void draw(const Box &box, int top, uint16_t *pixels) const;
++    /// Draws \p rows rows from \p top on
++    /// \param pixels in the format of the display, one row of \p columns right behind the other
++    void draw(Columns columns, int top, uint16_t *pixels) const;
+ 
+ private:
+     static constexpr int points = BuzaBedHeights::points;
+ 
+-    /// Vertices in each direction: the edge, a measured point, the middle between two of them, a point, ... , a point, the edge
+-    static constexpr int vertices = 2 * points + 1;
++    /// In each direction: the ground, the edge, a point, the middle between two of them, a point, ... , the edge, the ground
++    static constexpr int vertices = 2 * points + 3;
+ 
+-    struct Place {
+-        int16_t x, y;
+-    };
+-    struct Vertex : Place {
+-        uint8_t colour; ///< from \p Canvas::low to \p Canvas::high
+-    };
+-    /// Rows of the picture with a field of the surface
+-    struct Rows {
+-        uint8_t first, last;
++    struct Vertex {
++        int16_t x;
++        uint8_t y;
++        uint8_t colour;
+     };
+-    struct Camera;
+     class Canvas;
+ 
+-    bool is_measured(int x, int y) const { return measured_[y] & 1 << x; }
++    /// Seen from the front there is room for all heights, else only the highest and the lowest one are written on it
++    bool is_from_front() const { return angle_ == 0; }
+ 
+-    /// \returns the height above the lowest point [um]
+-    int height_of_vertex(int i, int j) const;
++    bool is_measured(int x, int y) const { return heights_.um[y * points + x] != BuzaBedHeights::unknown; }
+ 
+-    Camera camera() const;
+-    int flag_width() const;
++    /// \returns the height above the lowest point [um]
++    int height_of(int x, int y) const;
+ 
+     /// Puts everything to its place in the picture
+     void place();
+ 
+     void draw_surface(Canvas &canvas) const;
+-    void draw_sides(Canvas &canvas) const;
+     void draw_numbers(Canvas &canvas) const;
+ 
+-    const font_data::Font &font_;
++    const BuzaBedHeights &heights_;
++    const font_data::Font *const font_;
++    const int16_t width_;
++    const int16_t height_;
+ 
+-    // The radius of the bed is 1
+-    const float half_width_;
+-    const float half_depth_;
++    BuzaBedHeights::Range range_;
+ 
+-    int angle_ = 0; ///< [step]
++    uint8_t angle_ = 0; ///< [step]
+     float sine_ = 0;
+     float cosine_ = 1;
++    float scale_ = 0; ///< [px], of the radius of the bed
+ 
+-    std::array<std::array<int16_t, points>, points> um_; ///< the unknown ones are copied from the nearest known one
+-    std::array<uint8_t, points> measured_; ///< bit = x
+-    int measured_points_ = 0;
+-    int lowest_ = 0; ///< [um]
+-    int highest_ = 0;
+-    uint8_t lowest_point_ = 0; ///< y * points + x
+-    uint8_t highest_point_ = 0;
+-
+-    std::array<std::array<Vertex, vertices>, vertices> surface_; ///< [y][x]
+-    std::array<std::array<Rows, vertices - 1>, vertices - 1> fields_; ///< between them, most are skipped in each part of the picture
+-    std::array<Place, 4> ground_; ///< corners below the bed: front left, front right, rear right, rear left
+-    Box box_;
++    std::array<Vertex, vertices * vertices> surface_; ///< [y * vertices + x]
+ };
+diff --git a/src/gui/screen_bed_map.cpp b/src/gui/screen_bed_map.cpp
+index e656f85..1d00d05 100644
+--- a/src/gui/screen_bed_map.cpp
++++ b/src/gui/screen_bed_map.cpp
+@@ -1,12 +1,12 @@
+ /// @file
+-/// Control -> Bed map, see screen_bed_map.hpp.
++/// What the probe measured, in 3D, see screen_bed_map.hpp.
+ #include "screen_bed_map.hpp"
+ 
+ #include <algorithm>
+ #include <cstdio>
++#include <cstdlib>
+ 
+ #include <common/marlin_vars.hpp>
+-#include <config_store/store_c_api.h>
+ #include <display.hpp>
+ #include <fonts.hpp>
+ #include <gui/event/knob_event.hpp>
+@@ -20,29 +20,37 @@
+ #include "MItem_tools.hpp"
+ 
+ namespace {
+-constexpr point_i16_t bed_position((GuiDefaults::ScreenWidth - BuzaBedView::width) / 2, GuiDefaults::HeaderHeight + 3);
++constexpr Rect16 bed_rect(6, GuiDefaults::HeaderHeight + 3, 308, 156);
+ constexpr int all_points = BuzaBedHeights::points * BuzaBedHeights::points;
+ 
+-/// Two texts in one row below the bed
+-constexpr Rect16 text_rect(int16_t left, int16_t text_width) {
+-    return Rect16(bed_position.x + left, bed_position.y + BuzaBedView::height + 1, text_width, height(Font::small));
++void draw_bed(const BuzaBedView &view, Rect16 rect, BuzaBedView::Columns columns) {
++    static_assert(bed_rect.Width() * BuzaBedView::rows * sizeof(uint16_t) <= ST7789V_BUFFER_SIZE);
++
++    for (int top = 0; top < rect.Height(); top += BuzaBedView::rows) {
++        {
++            display::BorrowBuffer buffer;
++            view.draw(columns, top, reinterpret_cast<uint16_t *>(buffer.buffer));
++        }
++        display::draw_from_buffer(point_ui16(rect.Left() + columns.left, rect.Top() + top), columns.width(), std::min(BuzaBedView::rows, rect.Height() - top));
++    }
+ }
++
+ } // namespace
+ 
+-WindowBedMap::WindowBedMap(window_t *parent, point_i16_t top_left)
+-    : window_t(parent, Rect16(top_left, BuzaBedView::width, BuzaBedView::height))
+-    , view_(get_x_max_pos_mm(), get_y_max_pos_mm(), *resource_font(Font::small)) {
++WindowBedMap::WindowBedMap(window_t *parent, Rect16 rect)
++    : window_t(parent, rect)
++    , view_(rect.Width(), rect.Height(), buza_bed_heights, resource_font(Font::small))
++    , changes_(buza_bed_heights.changes) {
+     flags.paints_whole_rect = true;
+-    shown_ = buza_bed_heights;
+-    view_.set_heights(shown_);
++    view_.update();
+ }
+ 
+ bool WindowBedMap::update() {
+-    if (shown_ == buza_bed_heights) {
++    if (changes_ == buza_bed_heights.changes) {
+         return false;
+     }
+-    shown_ = buza_bed_heights;
+-    view_.set_heights(shown_);
++    changes_ = buza_bed_heights.changes;
++    view_.update();
+     redraw();
+     return true;
+ }
+@@ -52,54 +60,33 @@ void WindowBedMap::redraw() {
+     gui_invalidate();
+ }
+ 
+-void WindowBedMap::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+-    switch (event) {
+-
+-    case GUI_event_t::KNOB: {
+-        auto &ctx = *static_cast<GuiEventContext *>(param);
+-        view_.turn(-ctx.event.value<gui_event::KnobEvent>().diff); // like the knob when you look at it from above
+-        redraw();
+-        ctx.accept();
+-        sound::play(SoundType::encoder_move);
+-        return;
+-    }
+-
+-    case GUI_event_t::CLICK:
+-    case GUI_event_t::HOLD:
+-        GetParent()->WindowEvent(this, event, param);
+-        return;
+-
+-    default:
+-        window_t::windowEvent(sender, event, param);
+-    }
++void WindowBedMap::turn(int steps) {
++    view_.turn(steps);
++    redraw();
+ }
+ 
+ void WindowBedMap::unconditionalDraw() {
+-    static_assert(BuzaBedView::width * BuzaBedView::rows * sizeof(uint16_t) <= ST7789V_BUFFER_SIZE);
+-
+-    const auto box = flags.invalid_background ? BuzaBedView::whole : drawn_.united(view_.box());
+-    drawn_ = view_.box();
+-    for (int top = box.top; top < box.bottom; top += BuzaBedView::rows) {
+-        {
+-            display::BorrowBuffer buffer;
+-            view_.draw(box, top, reinterpret_cast<uint16_t *>(buffer.buffer));
+-        }
+-        display::draw_from_buffer(point_ui16(Left() + box.left, Top() + top), box.right - box.left, std::min(BuzaBedView::rows, box.bottom - top));
+-    }
++    const auto columns = view_.columns();
++    const bool whole = flags.invalid_background || drawn_.width() > columns.width();
++    draw_bed(view_, GetRect(), whole ? BuzaBedView::Columns { 0, static_cast<int16_t>(Width()) } : columns);
++    drawn_ = columns;
+ }
+ 
+ ScreenBedMap::ScreenBedMap()
+-    : BuzaBackScreen(&img::buza_bed_map_16x16, is_closed_on_timeout_t::no) // turning the screws takes a while
+-    , bed_(this, bed_position)
+-    , lowest_(this, text_rect(0, 80), is_multiline::no, is_closed_on_click_t::no, _("0 = lowest"))
+-    , state_(this, text_rect(80, BuzaBedView::width - 80), is_multiline::no) {
+-    header.buza_set_text_raw(_("Bed map  Hold knob to measure"));
+-    lowest_.set_font(Font::small);
+-    lowest_.SetTextColor(COLOR_GRAY);
+-    state_.set_font(Font::small);
+-    state_.SetAlignment(Align_t::RightTop());
+-    update_texts();
+-    CaptureNormalWindow(bed_);
++    : screen_t(nullptr, win_type_t::normal, is_closed_on_timeout_t::no) // turning the screws takes a while
++    , header_(this, _("BED LEVEL MAP"))
++    , bed_(this, bed_rect)
++    , text_(this, Rect16(bed_rect.Left(), bed_rect.Top() + bed_rect.Height() + 1, bed_rect.Width(), height(Font::small)), is_multiline::no)
++    , buttons_(this, GuiDefaults::GetButtonRect(GuiDefaults::RectScreen)) {
++    header_.SetIcon(&img::buza_bed_map_16x16);
++    text_.set_font(Font::small);
++    text_.SetAlignment(Align_t::CenterTop());
++    EnableLongHoldScreenAction();
++    update_text();
++    rotate(false);
++    if (bed_.view().range().measured_points == 0) {
++        buttons_.SetBtn(Response::Measure);
++    }
+ }
+ 
+ void ScreenBedMap::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+@@ -109,44 +96,112 @@ void ScreenBedMap::windowEvent(window_t *sender, GUI_event_t event, void *param)
+         const bool is_measuring = marlin_vars().gcode_command.get() == marlin_server::Cmd::G29;
+         if (bed_.update() || is_measuring != is_measuring_) {
+             is_measuring_ = is_measuring;
+-            update_texts();
+-        }
+-        if (offers_measuring_ && !GetFirstDialog()) {
+-            offers_measuring_ = false;
+-            if (bed_.view().measured_points() == 0 && marlin_vars().gqueue == 0) {
+-                measure();
+-            }
++            update_text();
+         }
+         break;
+     }
+ 
+-    case GUI_event_t::HOLD:
+-        static_cast<GuiEventContext *>(param)->accept();
+-        measure();
++    case GUI_event_t::KNOB:
++        if (is_rotating_) {
++            auto &ctx = *static_cast<GuiEventContext *>(param);
++            bed_.turn(-ctx.event.value<gui_event::KnobEvent>().diff); // like the knob when you look at it from above
++            sound::play(SoundType::encoder_move);
++            ctx.accept();
++            return;
++        }
++        break;
++
++    case GUI_event_t::CHILD_CLICK:
++        switch (event_conversion_union { .pvoid = param }.response) {
++        case Response::Rotate:
++            rotate(true);
++            break;
++        case Response::Measure:
++            measure();
++            break;
++        default:
++            if (is_rotating_) {
++                rotate(false);
++            } else {
++                close_screen();
++            }
++        }
+         return;
+ 
+     default:
+         break;
+     }
+-    BuzaBackScreen::windowEvent(sender, event, param);
++    screen_t::windowEvent(sender, event, param);
++}
++
++void ScreenBedMap::rotate(bool set) {
++    is_rotating_ = set;
++    buttons_.Change(set ? PhaseResponses { Response::Back } : PhaseResponses { Response::Back, Response::Rotate, Response::Measure });
++    buttons_.SetBtnIndex(set ? 0 : 1);
+ }
+ 
+ void ScreenBedMap::measure() {
+-    if (MsgBoxQuestion(_("Measure the bed?\nIt has to be empty and the nozzle clean."), { Response::Back, Response::Yes }, 1) == Response::Yes) {
++    const MsgBoxBuilder question {
++        .type = MsgBoxType::question,
++        .text = _("It has to be empty and the nozzle clean."),
++        .title = _("Measure bed level?"),
++        .responses = { Response::Back, Response::Yes },
++        .default_button = MsgBoxDefaultButton::b1,
++    };
++    if (question.exec() == Response::Yes) {
+         start_mesh_bed_leveling();
+     }
++    buttons_.SetBtn(Response::Measure); // the question took the focus
++}
++
++void ScreenBedMap::update_text() {
++    const auto &range = bed_.view().range();
++    const int variance = range.variance();
++    if (is_measuring_ && range.measured_points < all_points) {
++        snprintf(text_buffer_.data(), text_buffer_.size(), "Measuring %d of %d", range.measured_points, all_points);
++    } else if (range.measured_points == 0) {
++        strlcpy(text_buffer_.data(), "Not measured", text_buffer_.size());
++    } else {
++        snprintf(text_buffer_.data(), text_buffer_.size(), "0 = lowest   Variance %d.%02dmm   %s", variance / 100, variance % 100, range.landscape());
++    }
++    text_.SetText(string_view_utf8::MakeRAM(text_buffer_.data()));
++    text_.Invalidate(); // another text at the same address
++}
++
++#if BUZA_BED_MAP_PRINTING()
++BuzaPrintPicture::BuzaPrintPicture(window_t *parent, Rect16 rect)
++    : BuzaThumbSlot(parent, rect)
++    , view_(rect.Width(), rect.Height(), buza_bed_heights, nullptr)
++    , changes_(buza_bed_heights.changes) { // from an older print
++    view_.turn(4);
++}
++
++void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *param) {
++    if (event == GUI_event_t::LOOP) {
++        static constexpr float extruding = 0.5f; // [mm]
++        const float extruder = marlin_vars().logical_pos[MARLIN_VAR_INDEX_E];
++        const bool has_new_heights = changes_ != buza_bed_heights.changes;
++        if (has_new_heights) {
++            changes_ = buza_bed_heights.changes;
++            view_.update();
++        }
++        if (has_new_heights || extruder == 0) { // G92 E0 comes right after the measuring
++            extruder_ = extruder;
++        }
++        const bool shows_bed = has_new_heights ? view_.range().measured_points > 0 : shows_bed_ && std::abs(extruder - extruder_) < extruding;
++        if (shows_bed != shows_bed_ || (shows_bed && has_new_heights)) {
++            shows_bed_ = shows_bed;
++            Invalidate();
++        }
++    }
++    BuzaThumbSlot::windowEvent(sender, event, param);
+ }
+ 
+-void ScreenBedMap::update_texts() {
+-    const int points = bed_.view().measured_points();
+-    if (is_measuring_ && points < all_points) {
+-        snprintf(state_text_.data(), state_text_.size(), "Measuring %d of %d", points, all_points);
+-    } else if (points == 0) {
+-        strlcpy(state_text_.data(), "Not measured", state_text_.size());
++void BuzaPrintPicture::unconditionalDraw() {
++    if (shows_bed_) {
++        draw_bed(view_, GetRect(), { 0, static_cast<int16_t>(Width()) });
+     } else {
+-        const int variance = std::min(bed_.view().variance(), 999);
+-        snprintf(state_text_.data(), state_text_.size(), "Variance %d.%02d mm", variance / 100, variance % 100);
++        BuzaThumbSlot::unconditionalDraw();
+     }
+-    state_.SetText(string_view_utf8::MakeRAM(state_text_.data()));
+-    state_.Invalidate(); // another text at the same address
+ }
++#endif
+diff --git a/src/gui/screen_bed_map.hpp b/src/gui/screen_bed_map.hpp
+index e9ca69b..7e350de 100644
+--- a/src/gui/screen_bed_map.hpp
++++ b/src/gui/screen_bed_map.hpp
+@@ -1,37 +1,44 @@
+ /// @file
+-/// Control -> Bed map: what the probe measured, so the bed can be levelled by hand. The drawing is in buza_bed_view.hpp.
+-/// The points come up one by one while the printer measures.
++/// What the probe measured, in 3D, the points come up one by one. The drawing is in buza_bed_view.hpp.
++/// - Control -> Bed level map, so the bed can be levelled by hand. -DBUZA_BED_MAP=OFF leaves everything out.
++/// - The printing screen, in the place of the picture, while the printer measures before a print. BUZA_BED_MAP_PRINTING
+ #pragma once
+ 
+ #include <array>
++#include <option/buza_bed_map_printing.h>
+ 
+ #include "buza_bed_view.hpp"
+-#include "buza_titled_screen.hpp"
++#include "buza_printing_widgets.hpp"
++#include <radio_button.hpp>
++#include <screen.hpp>
++#include <window_header.hpp>
++#include <window_text.hpp>
+ 
+-/// The knob turns the bed, a click and a hold are passed to the parent
+ class WindowBedMap final : public window_t {
+ public:
+-    WindowBedMap(window_t *parent, point_i16_t top_left);
++    WindowBedMap(window_t *parent, Rect16 rect);
+ 
+     const BuzaBedView &view() const { return view_; }
+ 
+-    /// Takes the heights from the probe. \returns false if nothing has changed
++    /// Takes new heights from the probe. \returns false if nothing has changed
+     bool update();
+ 
++    void turn(int steps);
++
+ protected:
+     void unconditionalDraw() final;
+-    void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
+-    /// Draws only the part with the bed
++    /// Draws only the columns with the bed
+     void redraw();
+ 
+     BuzaBedView view_;
+-    BuzaBedHeights shown_;
+-    BuzaBedView::Box drawn_ = BuzaBedView::whole; ///< the rest is black on the display
++    uint8_t changes_;
++    BuzaBedView::Columns drawn_; ///< the rest is black on the display
+ };
+ 
+-class ScreenBedMap final : public BuzaBackScreen {
++/// Back, Rotate, Measure. After Rotate the knob turns the bed and there is only Back, to the three buttons.
++class ScreenBedMap final : public screen_t {
+ public:
+     ScreenBedMap();
+ 
+@@ -39,13 +46,34 @@ protected:
+     void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
+ 
+ private:
++    void rotate(bool set);
+     void measure();
+-    void update_texts();
++    void update_text();
+ 
++    window_header_t header_;
+     WindowBedMap bed_;
+-    window_text_t lowest_;
+-    window_text_t state_;
+-    std::array<char, sizeof("Measuring 49 of 49")> state_text_;
++    window_text_t text_;
++    IRadioButton buttons_;
++    std::array<char, sizeof("0 = lowest   Variance 0.00mm   Hilly")> text_buffer_;
++    bool is_rotating_ = false;
+     bool is_measuring_ = false;
+-    bool offers_measuring_ = true; ///< once, if there is nothing to look at
+ };
++
++#if BUZA_BED_MAP_PRINTING()
++/// Picture of the printed G-code. While the bed is measured before the print, the bed stands there, and stays until the
++/// printer begins to extrude. Marlin writes the variance to the status line, see probe_major_points().
++class BuzaPrintPicture final : public BuzaThumbSlot {
++public:
++    BuzaPrintPicture(window_t *parent, Rect16 rect);
++
++protected:
++    void unconditionalDraw() final;
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final;
++
++private:
++    BuzaBedView view_;
++    uint8_t changes_;
++    bool shows_bed_ = false;
++    float extruder_ = 0; ///< [mm], where it stands since the last point was measured
++};
++#endif
+diff --git a/src/gui/screen_printing.hpp b/src/gui/screen_printing.hpp
+index 3c0eb95..ba50e6d 100644
+--- a/src/gui/screen_printing.hpp
++++ b/src/gui/screen_printing.hpp
+@@ -12,6 +12,7 @@
+ #include <guiconfig/guiconfig.h>
+ #include <buddy/filename_defs.hpp>
+ #include <option/developer_mode.h>
++#include <option/buza_bed_map_printing.h>
+ #include <array>
+ #include <window_progress.hpp>
+ #include "screen_printing_end_result.hpp"
+@@ -19,6 +20,9 @@
+ #if BUZA_ROT90
+     #include "buza_printing_widgets.hpp"
+ #endif
++#if BUZA_BED_MAP_PRINTING()
++    #include "screen_bed_map.hpp"
++#endif
+ 
+ enum class printing_state_t : uint8_t {
+     INITIAL,
+@@ -70,7 +74,11 @@ class screen_printing_data_t : public ScreenPrintingModel {
+     WindowProgressCircles rotating_circles;
+ #elif BUZA_ROT90
+     PrintProgress print_progress; // BUZA_ROT90: progress thumbnail screen, opens only by itself (screensaver)
+-    BuzaThumbSlot w_thumb; // BUZA_ROT90 GUI v2: G-code thumbnail slot left of the info column
++    #if BUZA_BED_MAP_PRINTING()
++    BuzaPrintPicture w_thumb; // BUZA_ROT90 GUI v2: G-code thumbnail slot left of the info column, or the bed while it is measured
++    #else
++    BuzaThumbSlot w_thumb;
++    #endif
+     const char *buza_state_txt = nullptr; // status line text derived from the state (Paused, Print finished...)
+ #endif
+ 
+-- 
+2.56.1.windows.1
+

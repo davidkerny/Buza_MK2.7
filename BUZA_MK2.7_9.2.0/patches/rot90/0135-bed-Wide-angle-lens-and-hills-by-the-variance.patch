@@ -1,0 +1,125 @@
+From 8438ba7500d0b8ac86abf5c21b37ebd9f519c6e2 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Thu, 31 Dec 2026 23:04:25 +0100
+Subject: [PATCH] bed: Wide-angle lens and hills by the variance
+
+The turned bed is seen from 2.2 of its radius, not from 4.9. The view
+from the front with all the numbers stays, they would not fit.
+
+A bed with 0.4 mm looked like one with 4 mm. Now the hills grow with the
+variance, from 4 mm up they are the highest.
+
+The fields are drawn towards the place of the eye. The hidden side on
+the right was drawn over the edge of the bed, with this lens it would be
+much more of it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/buza_bed_view.cpp | 34 +++++++++++++++++++++-------------
+ src/gui/buza_bed_view.hpp |  2 ++
+ 2 files changed, 23 insertions(+), 13 deletions(-)
+
+diff --git a/src/gui/buza_bed_view.cpp b/src/gui/buza_bed_view.cpp
+index d76dcd1..0d487c5 100644
+--- a/src/gui/buza_bed_view.cpp
++++ b/src/gui/buza_bed_view.cpp
+@@ -14,22 +14,23 @@ constexpr int steps_around = 360 / BuzaBedView::step;
+ 
+ /// A flatter bed does not get all the colours nor the full height, else its noise would look like the Alps
+ constexpr int full_range = 300; // [um]
++constexpr int hilly_range = 4000;
+ 
+ // Lengths in the 3D space, the radius of the bed is 1
+ constexpr float half_width = 0.76f; // 248 x 212 mm. A printer of another size gets the same picture.
+ constexpr float half_depth = 0.65f;
++constexpr float vertex_distance = 0.15f; // parts of the half
+ constexpr float thickness = 0.08f; // the word Front is written on it
+-constexpr float eye_distance = 4.9f;
+ constexpr float tilt_sine = 0.6018f; // 37 degrees
+ constexpr float tilt_cosine = 0.7986f;
+ 
+-/// How far the picture reaches from the middle of the bed, for the scale
+ struct Look {
+-    float lift; ///< of the highest point
+-    float side, top, bottom;
++    float eye_distance; ///< a short one is a wide-angle lens
++    float flat_lift, hilly_lift; ///< how high the highest point is drawn, it grows with the variance up to \p hilly_range
++    float side, top, bottom; ///< how far the picture reaches from the middle of the bed, for the scale
+ };
+-constexpr Look from_front { .lift = 0.092f, .side = 0.910f, .top = 0.441f, .bottom = 0.529f }; // low, so the hills don't hide the numbers
+-constexpr Look from_side { .lift = 0.26f, .side = 1.103f, .top = 0.738f, .bottom = 0.830f }; // whatever the angle is
++constexpr Look from_front { .eye_distance = 4.9f, .flat_lift = 0.092f, .hilly_lift = 0.092f, .side = 0.910f, .top = 0.441f, .bottom = 0.529f }; // low, so the hills don't hide the numbers
++constexpr Look from_side { .eye_distance = 2.2f, .flat_lift = 0.18f, .hilly_lift = 0.42f, .side = 1.315f, .top = 0.764f, .bottom = 1.086f }; // whatever the angle is
+ 
+ constexpr int margin = 3; ///< around the bed [px]
+ constexpr int flag_height = 26;
+@@ -214,10 +215,15 @@ int BuzaBedView::height_of(int x, int y) const {
+ 
+ void BuzaBedView::place() {
+     const Look &look = is_from_front() ? from_front : from_side;
++    // Where on the floor the eye is, as an index of a vertex
++    const float eye = -look.eye_distance * tilt_cosine / vertex_distance;
++    eye_x_ = vertices / 2 + lroundf(eye * sine_ / half_width);
++    eye_y_ = vertices / 2 + lroundf(eye * cosine_ / half_depth);
+     scale_ = std::min((width_ / 2 - margin) / look.side, (height_ - 2 * margin) / (look.top + look.bottom));
+     const float middle = height_ / 2 + scale_ * (look.top - look.bottom) / 2;
+     const int difference = range_.highest - range_.lowest;
+     const int range = std::max(difference, full_range);
++    const float lift = look.flat_lift + (look.hilly_lift - look.flat_lift) * std::min(range, hilly_range) / hilly_range;
+ 
+     for (int i = 0; i < vertices * vertices; ++i) {
+         // The ground is right below the edge. A vertex between two points has the height of both.
+@@ -228,17 +234,17 @@ void BuzaBedView::place() {
+         };
+         const auto along = [](int vertex) -> Along {
+             const int step = std::clamp(vertex, 1, vertices - 2) - 1;
+-            return { step != vertex - 1, (step - points) * 0.15f, std::max(step - 1, 0) / 2, std::min(step / 2, points - 1) };
++            return { step != vertex - 1, (step - points) * vertex_distance, std::max(step - 1, 0) / 2, std::min(step / 2, points - 1) };
+         };
+         const Along x = along(i % vertices), y = along(i / vertices);
+ 
+         const int height = (height_of(x.before, y.before) + height_of(x.behind, y.before) + height_of(x.before, y.behind) + height_of(x.behind, y.behind)) / 4;
+         const float right = x.place * half_width, back = y.place * half_depth;
+-        const float up = x.is_ground || y.is_ground ? -thickness : look.lift * height / range;
++        const float up = x.is_ground || y.is_ground ? -thickness : lift * height / range;
+ 
+         const float turned_right = right * cosine_ - back * sine_;
+         const float turned_back = right * sine_ + back * cosine_;
+-        const float zoom = scale_ * eye_distance / (eye_distance + turned_back * tilt_cosine - up * tilt_sine);
++        const float zoom = scale_ * look.eye_distance / (look.eye_distance + turned_back * tilt_cosine - up * tilt_sine);
+         surface_[i] = {
+             .x = static_cast<int16_t>(width_ / 2 + lroundf(zoom * turned_right)),
+             .y = static_cast<uint8_t>(lroundf(middle - zoom * (turned_back * tilt_sine + up * tilt_cosine))),
+@@ -264,10 +270,12 @@ void BuzaBedView::draw(Columns columns, int top, uint16_t *pixels) const {
+ 
+ void BuzaBedView::draw_surface(Canvas &canvas) const {
+     static constexpr int last = vertices - 2; // field
+-    for (int far_j = 0; far_j <= last; ++far_j) {
+-        const int j = cosine_ > 0 ? last - far_j : far_j;
+-        for (int far_i = 0; far_i <= last; ++far_i) {
+-            const int i = sine_ > 0 ? last - far_i : far_i;
++    // From both ends towards the eye, so what is nearer covers what is behind it
++    const auto farther = [](int &low, int &high, int eye) { return eye - low > high - eye ? low++ : high--; };
++    for (int low_j = 0, high_j = last; low_j <= high_j;) {
++        const int j = farther(low_j, high_j, eye_y_);
++        for (int low_i = 0, high_i = last; low_i <= high_i;) {
++            const int i = farther(low_i, high_i, eye_x_);
+             const Vertex &a = surface_[j * vertices + i], &b = (&a)[1], &d = (&a)[vertices], &c = (&d)[1];
+             const int ay = a.y, by = b.y, cy = c.y, dy = d.y;
+             if (canvas.misses(std::min(std::min(ay, by), std::min(cy, dy)), std::max(std::max(ay, by), std::max(cy, dy)))) {
+diff --git a/src/gui/buza_bed_view.hpp b/src/gui/buza_bed_view.hpp
+index 7b5a760..50c31de 100644
+--- a/src/gui/buza_bed_view.hpp
++++ b/src/gui/buza_bed_view.hpp
+@@ -80,6 +80,8 @@ private:
+     float sine_ = 0;
+     float cosine_ = 1;
+     float scale_ = 0; ///< [px], of the radius of the bed
++    int16_t eye_x_ = 0; ///< [vertex], it can be far away from the bed
++    int16_t eye_y_ = 0;
+ 
+     std::array<Vertex, vertices * vertices> surface_; ///< [y * vertices + x]
+ };
+-- 
+2.56.1.windows.1
+
