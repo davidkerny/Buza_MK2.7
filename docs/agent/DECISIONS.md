@@ -49,6 +49,7 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-31 · next build · Preheat: "Show all" becomes "Other".
 - 2026-12-31 · next build · A text rolls only when it does not fit. In Properties a long name takes two lines rather than roll.
 - 2026-12-31 · next build · Cursor in a text: hold the knob on the keyboard = the knob moves the cursor, a click = back to the keys. In the text editor a hold in the cursor mode opens the menu (New line, moving over lines…). The editor itself comes after the small fixes.
+- 2026-12-31 · next build · Moving a file: the menu in the target folder starts on "Move here", "Back" stays the first item. Who clicks there wants to move the file.
 - 2026-12-31 · buzaR4b10 · Preview tile stays the default home screen (it is since b8).
 
 ## Bootloader (2.6.50 and landscape 2.6.51 run on a real printer since 2026-12-29)

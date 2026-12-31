@@ -1,7 +1,7 @@
 # CONTEXT – current state, where things are, how to build and simulate
 
 ## State (2026-12-31)
-- **Beta out: `fw-9.2.0-buzaR4b10-beta1`** = buzaR4b10-200 + bootloader 2.6.51 (sixth build), on the owner's order. No `-400`. Everything from the owner for the next build is in TASKS (T50-T57).
+- **Beta out: `fw-9.2.0-buzaR4b10-beta1`** = buzaR4b10-200 + bootloader 2.6.51 (sixth build), on the owner's order. No `-400`. Everything from the owner for the next build is in TASKS (T50-T59).
 - Base **Prusa 9.2.0+17496**. Released: 9.2.0 buza3/buzaR3 (`fw-9.2.0-buza3`, buzaR3-200 printer-tested).
 - Test builds **buzaR4b1**, **buzaR4b2** (landscape GUI v2, flash 95.50 %). buzaR4b2-200 runs on a real printer since 2026-12-29,
   -400 simulator only. **buzaR4b3** (patches 0069-0072: background file-list thumbnails, Filament menu focus, scroll bar, four characters on the keyboard keys; flash 95.63 %):
@@ -12,7 +12,7 @@
   **buzaR4b7** (patches 0085-0089: fast start, fast pre-print, no overdraw, two-colour names, new texts, bootloader 2.6.51 packed in; flash 95.99 %): tested on the board in a build with the buzzer off, the bbf itself waits for the owner (T40, T17).
   **buzaR4b8** (patches 0090-0092: modern home screen, big picture in the external flash, file menu, one look of dialogs; flash 96.77 %) and **buzaR4b9** (patch 0093: the same bubble in Preheat; flash 96.89 %) crash at the first Rename, **do not use them**.
   **buzaR4b10** (patch 0094: the crash fixed, menu while the knob is held, lower keyboard; flash 97.01 %, bbf `5ad1a5de…a9a3`) runs on the board since 2026-12-30, loud, bootloader 2.6.51 (T23, T48).
-  Next: T50-T57, a real print, then release **buzaR4** with bootloader 2.6.51.
+  Next: T50-T59, a real print, then release **buzaR4** with bootloader 2.6.51.
 - **The test "printer" is a bare Buddy board with the display** (owner, 2026-12-29): no heaters, motors, sensors or filament. So "runs on the
   printer" in these docs means GUI, USB stick, network and bootloader; no buzaR4 build has printed anything yet, as far as we know. A loaded filament can be faked
   over the ST-Link: one byte in RAM, 0x200006E0 = 2 (PETG) in buzaR4b4, b5 and b6 (b6: done 2026-12-29; `firmware.bin` sits at 0x08020200 in the flash, not 0x08020000), gone after a restart; check the address again in other builds (`config_store_journal()::instance` + 0x168).
