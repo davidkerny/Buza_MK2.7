@@ -11,7 +11,7 @@
 | 5 Landscape bootloader 2.6.51 (ST-Link) | ✅ works, error screens too |
 | `-400` firmware | ❔ simulator only |
 
-Newer: the beta [`fw-9.2.0-buzaR4b10-beta1`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1). Backup and recovery (steps 1 and 6) are the same for it. ⚠ If your board already has 2.6.51, skip steps 3 and 4: the 2.6.52 file would replace it.
+Newer: the beta [`fw-9.2.0-buzaR4b14-beta2`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2). Backup and recovery (steps 1 and 6) are the same for it. ⚠ If your board already has 2.6.51, skip steps 3 and 4: the 2.6.52 file would replace it.
 
 ## Files
 

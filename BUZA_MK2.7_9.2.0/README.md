@@ -7,7 +7,7 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 | File | For whom | Tested |
 |---|---|---|
 | **`BUZA_MK27_9.2.0_buzaR3-200.bbf`** / `-400.bbf` | **everybody: the current release**, landscape | `-200` on a real printer |
-| **BETA** [`buzaR4b10-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1) | who wants the new GUI, landscape | on a bare board with the display, no whole print yet |
+| **BETA** [`buzaR4b14-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2) | who wants the new GUI, landscape | on a bare board with the display, no whole print yet |
 | `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait display, the last one | compiled only |
 
 `-200` = X/Y motors 1.8°, `-400` = 0.9°. Do not use the old `_TEST` files.
@@ -24,13 +24,24 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 
 ## buzaR4 (beta)
 
-| <img src="../images/buzaR4b10/home_preview_tile.png" width="260" alt="Home"> | <img src="../images/buzaR4b10/file_menu.png" width="260" alt="File menu"> | <img src="../images/buzaR4b10/preprint.png" width="260" alt="Before the print"> |
+| <img src="../images/buzaR4b14/home.png" width="260" alt="Home"> | <img src="../images/buzaR4b14/file_menu.png" width="260" alt="File menu"> | <img src="../images/buzaR4b14/editor_menu.png" width="260" alt="G-code editor"> |
 |---|---|---|
 
-New landscape GUI, file manager, faster everything, bootloader 2.6.51. What is new, known bugs, download: [release](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1).
+[Download](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2). Everything new in 9.2.0:
+- **GUI:** completely new, landscape · two home screens · thumbnails everywhere · one look of all dialogs · hold the knob = menu, or the Z axis · scroll bars · no QR codes
+- **Super Speedy®:** start 13.5 → 5 s · G-code with its thumbnail 1.3 → 0.3 s · file list in 0.2 s
+- **Files:** Properties · Rename · Move · Copy · Delete · folders · sorting
+- **G-code editor:** new file · ready-made commands · find · Go to · Undo
+- **Preheat:** move, hide, edit a filament · **Experimental:** MK3S filament sensor, StallGuard sensitivity (untested)
+- **Printer:** X/Y length 100–600 mm in the menu · BŮŽA logo · **bootloader 2.6.51** in landscape
+- **From Prusa:** Printer Functions menu · faster Connect · safer Wi-Fi and USB · a pause near the top of Z no longer resumes lower
+
 Playing with the bootloader needs an [ST-Link backup](TESTING_buzaR4b2_alpha.md) first.
 
 ## What is different from Prusa
+
+<details>
+<summary>Size, speeds, menus</summary>
 
 - Size 248 × 212 × 210 mm, steps, directions, currents and PINDA for the MK3 mechanics, speeds of the MK3.5. Every value: [`HODNOTY_VERZI.md`](../docs/research/HODNOTY_VERZI.md).
 - `-400` has lower limits for all moves (X/Y 150 mm/s, acceleration 1000).
@@ -40,10 +51,11 @@ Playing with the bootloader needs an [ST-Link backup](TESTING_buzaR4b2_alpha.md)
 - G-codes for the MK3.5 print without a question. Prusa Connect still sees a MINI.
 - Boards without a serial number work. No QR codes.
 
+</details>
+
 ⚠ **Safety:** the checks are Prusa's code and the selftest is not bypassed. The limits are ours since 5.1.2: nozzle 305 °C and bed 125 °C (Prusa 295 and 110), and
 thermal protection waits longer (nozzle 60 s instead of 20, bed 60 s instead of 45).
 
-From Prusa 9.2.0: Printer Functions menu, faster Connect, safer Wi-Fi and USB, a pause near the top of Z no longer resumes lower.
 The Wi-Fi module updates itself on the first start, give it a minute.
 
 **Since 9.2.0 the firmware code is vibecoded (written by AI)**, 4.3.1 to 6.6.0 are written by hand. Look for AI mistakes from here on.
@@ -56,7 +68,8 @@ The length is the **largest coordinate**, not the travel. A length that is too b
 2. Set the length 2–3 mm less and leave with **Yes** (No throws it away).
 3. In the end G-code of the slicer replace `G1 X241 Y201` with `G27 W0`. The printer then parks 10 mm before the end you set.
 
-## Build it
+<details>
+<summary><b>Build it</b></summary>
 
 ```
 git clone --depth 1 --branch v9.2.0 https://github.com/prusa3d/Prusa-Firmware-Buddy.git && cd Prusa-Firmware-Buddy
@@ -66,8 +79,10 @@ python utils/build.py --preset mini --build-type release --bootloader yes \
   -DBUZA_XY_MOTOR_STEPS:STRING=200 -DDEVELOPMENT_ITEMS_ENABLED:BOOL=NO     # or 400
 ```
 
-[`patches/portrait/`](patches/portrait/) (13) is the base, [`patches/rot90/`](patches/rot90/) (94) the landscape GUI on top. `tools/init.sh` does the first two steps for you.
+[`patches/portrait/`](patches/portrait/) (13) is the base, [`patches/rot90/`](patches/rot90/) (120) the landscape GUI on top. `tools/init.sh` does the first two steps for you.
 Never change `9.2.0+17496` in the version, Prusa Connect reads it.
+
+</details>
 
 Warranty: if it breaks, you keep both pieces. Pepík Cajzl kept three.
 
