@@ -140,7 +140,7 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
   The edited line is grey with a cursor, orange when the knob moves it. Over the keyboard (y 132) it is at most the fourth row, so the lines around stay visible.
 - Keyboard: Enter in place of cancel splits the line, backspace at its start joins it with the one above, OK = back to the lines.
 - Bubble: "Line 12 of 38" above, New line, Insert command, Delete, Undo (after a change of one line), Go to, Save (only after a change). An arrow on the right = the item opens another list.
-- The scroll bar counts bytes, nobody knows the number of lines of a big file.
+- The scroll bar counts bytes. Lines are counted while nothing happens (`BuzaGcodeText::count_ahead()`, 8 kB per loop), so the bubble soon says "Line 134 of 742" in a big file, too.
 - `BuzaGcodeText` holds the changes only and reads the rest from the stick. Save: copy next to the original, rename the original away, rename the copy in, delete the original; an error rolls back.
 - After Insert command the focus stands on the last inserted line, so the next one follows it.
 
@@ -148,7 +148,19 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
 - `BuzaTitledScreen` (`buza_titled_screen.hpp`): header, title, line and Back at y 200. Move Z axis, Live adjust Z, Version info and Firmware update; the knob belongs to the content, a click anywhere = Back. The drawing of Live adjust Z (x 86..233) is centred as a whole.
 - `BuzaSavingDialog`: hourglass and percent on its right, centred together between the line and the button **Abort**. A crash dump has no percent and no button.
 - Message history: 28×9 characters above Back; empty = "No messages yet" in grey in the middle.
-- Holding the knob: `RegisterLongPressScreenAction` in `guimain.cpp`, on in `ScreenMenuBase_`, so in all menus. The file list and Preheat keep their bubble.
+- Holding the knob (from b15 in one place, `EventClick()`): `HOLD` goes to the window with the focus, who has something for it accepts the event (file list, Preheat, editor, keyboard). If nobody does, the default action of the screen runs at once: `RegisterLongPressScreenAction` in `guimain.cpp`, on in `ScreenMenuBase_`, so in all menus. The release does nothing.
+- `BuzaBackScreen` = only the header and Back, for content that needs the room.
+
+### Bed level map – `screen_bed_map.*`, `buza_bed_view.*` (from buzaR4b15)
+- Picture 308×156 at (6, 27), below it `Variance 0.59mm   Flat` (or `Measuring 12 of 49`, `Not measured`), then the buttons Back · Rotate · Measure. Rotating: only Back. The focus starts on Rotate, on Measure when nothing is measured. The question has its text in the title: `Measure bed level?`
+- Words for the difference: Flat up to 1 mm, Wavy up to 2, Hilly up to 4, Alps above.
+- From the front: 49 heights in mm, Font::small, black on bright orange. Turned: only the highest and the lowest point have a flag. A point that is not measured is #2A2A2A without a number.
+- Colours #1F5FA8 – #5A5A5A – #F8651B around the middle of the range, all of them from 0.30 mm up. Sides half as bright. The highest point is drawn 0.18 of the radius of the bed high and 0.06 more for every mm of the variance, up to 4 mm; from the front always 0.092. The eye is 2.2 radii far (wide angle), from the front 4.9, tilt 37°.
+- Printing screen: the same bed in the place of the picture (136×124), no numbers. While it is measured, its front looks to the right (40°), then it turns once to the left, 80° in 4 s. The variance is in the orange status line.
+- Icons of 16 px (chart, spool): `utils/buza_make_menu_icons.py`.
+
+### Dialogs with the face – `MsgBoxIconPepaCentered`
+- First start, selftests, Happy printing: face 42 px at x 16, text (Font::normal, 21 characters a line) at x 70, left, both centred between the header and the buttons.
 
 ### Waiting screen – `standard_frame/frame_wait.cpp`
 - One line of text (Font::normal) and the hourglass, 12 px apart, centred together in the frame; more lines grow upwards.
