@@ -13,12 +13,12 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 ⚠ Firmware older than 4.4 in the board: flash [Prusa's 4.4](https://help.prusa3d.com/downloads/mini-2?versions=all) first (it brings bootloader 2.0), only then ours.
 
-## 🆕 New
+## 🆕 New: BETA [`buzaR4b14`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)
 
-- **BETA [`buzaR4b10`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b10-beta1):** new landscape GUI, file manager, fast thumbnails, new bootloader. ⚠ No whole print yet, only for 1.8° motors.
-- All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
+New landscape GUI · Super Speedy® · file manager · **G-code editor on the printer** · thumbnails everywhere · bootloader 2.6.51 · [everything](BUZA_MK2.7_9.2.0/README.md#buzar4-beta)
+⚠ No whole print yet, only for 1.8° motors. All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
 
-| <img src="images/buzaR4b10/home_preview_tile.png" width="260" alt="Home"> | <img src="images/buzaR4b10/file_menu.png" width="260" alt="File menu"> | <img src="images/buzaR4b10/preprint.png" width="260" alt="Before the print"> |
+| <img src="images/buzaR4b14/home.png" width="260" alt="Home"> | <img src="images/buzaR4b14/file_menu.png" width="260" alt="File menu"> | <img src="images/buzaR4b14/editor_menu.png" width="260" alt="G-code editor"> |
 |---|---|---|
 
 ## 🔧 Settings after flashing
@@ -27,13 +27,17 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 - X/Y axis length of your printer: [how](BUZA_MK2.7_9.2.0/README.md#axis-length).
 - Input shaper, **not verified yet**: X `MZV 50Hz`, Y `MZV 39Hz` (works on AER machines), or X `MZV 60Hz`, Y `MZV 48Hz`, damping `0.1`.
 
-## ⚙️ Slicer
+<details>
+<summary>⚙️ <b>Slicer</b>: profiles, thumbnails</summary>
 
 - The standard **MK3.5** profiles work too, G-codes for the MK4 and MINI as well.
 - Thumbnails: add `16x16, 220x124, 240x240` (QOI) to the printer profile.
 - Bed levelling is a part of `G28` (the MK3S used G80).
 
-## 🔌 Hardware
+</details>
+
+<details>
+<summary>🔌 <b>Hardware</b>: what you need, what to rewire (⚠ fuse of the bed)</summary>
 
 You need: MK3 or MK2 frame, **24 V** supply, **MK52** heated bed, MINI Buddy board, MINI LCD (mounted landscape).
 
@@ -48,7 +52,10 @@ You need: MK3 or MK2 frame, **24 V** supply, **MK52** heated bed, MINI Buddy boa
 
 Some of it is needed only to stay compatible with the MK2.7 printers already built.
 
-## 📜 Older firmware
+</details>
+
+<details>
+<summary>📜 <b>Older firmware</b>: 8.0.3 to 4.3.1</summary>
 
 | Version | Folder |
 |---|---|
@@ -57,6 +64,8 @@ Some of it is needed only to stay compatible with the MK2.7 printers already bui
 | 6.4.2, 5.1.2, 4.3.1 | `BUZA_MK2.7_<version>/` |
 
 Every firmware since 6.6.0 is for 200-step (default) and 400-step motors.
+
+</details>
 
 **Since 9.2.0 the firmware is vibecoded (written by AI)**, 4.3.1 to 6.6.0 are written by hand.
 Values tuned in the old versions: [`HODNOTY_VERZI.md`](docs/research/HODNOTY_VERZI.md). All documents: [`docs/README.md`](docs/README.md).
