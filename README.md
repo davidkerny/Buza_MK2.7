@@ -13,12 +13,12 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 ⚠ Firmware older than 4.4 in the board: flash [Prusa's 4.4](https://help.prusa3d.com/downloads/mini-2?versions=all) first (it brings bootloader 2.0), only then ours.
 
-## 🆕 New: R5 BETA 1 [`buzaR5b1`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR5b1-beta1), `-200` and `-400`
+## 🆕 New: R6 [`buzaR6`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR6), `-200` and `-400`
 
-**Bůža Sans** font · Filament drying · Bed level map · 7–8 menu rows · MK2.7 settings built in · new landscape GUI · Super Speedy® · file manager · **G-code editor on the printer** · bootloader 2.6.51
-⚠ Runs on a bare board with the display, no whole print yet, `-400` only compiled. All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md). Older: [BETA 14](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2), [BETA 16](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16).
+**Hotend fan speed** · **PID of the nozzle and bed** · **Bůža Sans** font · Filament drying · Bed level map · 7–8 menu rows · MK2.7 settings built in · new landscape GUI · Super Speedy® · file manager · **G-code editor on the printer** · bootloader 2.6.51
+⚠ Runs on a bare board with the display, drying tried on a printer, no whole print yet, `-400` only compiled. All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
 
-| <img src="images/buzaR5b1/home.png" width="260" alt="Home"> | <img src="images/buzaR5b1/control.png" width="260" alt="Control"> | <img src="images/buzaR5b1/drying.png" width="260" alt="Filament drying"> |
+| <img src="images/buzaR5b1/home.png" width="260" alt="Home"> | <img src="images/buzaR6/hardware.png" width="260" alt="Hotend fan and PID"> | <img src="images/buzaR5b1/drying.png" width="260" alt="Filament drying"> |
 |---|---|---|
 
 ## 🔧 Settings after flashing
