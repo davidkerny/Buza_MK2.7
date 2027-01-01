@@ -6,7 +6,7 @@ Source of truth: fw tree `fw_9.2.0_rot90`, branch `rot90` (`c394ac8e`); patches 
 [`BUZA_MK2.7_9.2.0/patches/rot90/`](../../BUZA_MK2.7_9.2.0/patches/rot90/) 0035–0089 (0068 = bootloader build option). Change log: [`../ZMENY.md`](../ZMENY.md) (Czech).
 
 Landscape is the only MK2.7 UI from buzaR4 on, because every MK2.7 has its display mounted landscape. So new GUI code
-needs no portrait fallback (the old `#if BUZA_ROT90` guards may stay).
+needs no portrait fallback (the old `#if BUZA_ROT90` guards may stay). Adding something new: [`GUI_GUIDELINES.md`](GUI_GUIDELINES.md).
 
 ## Principles
 - **Visuals only.** Rects, colours, fonts, wording. Motion, temperatures, safety checks, state machines and what a button
@@ -39,20 +39,24 @@ needs no portrait fallback (the old `#if BUZA_ROT90` guards may stay).
 - `Color::mix` is exact at alpha 0/255 (`+255 >> 8`); before that every transparent glyph had a darker square on orange.
 
 ## Type
-- Two bitmap fonts only: **11×18** (`Font::normal`) and **7×13** (`Font::small`; `Font::special` maps to it).
-  9×16 is gone (−12 kB flash).
+- One font in two sizes, **Buza Sans**, proportional (from b16): `Font::normal` 18 px high, `Font::small` 13 px (`Font::special` maps to it). Big letters are Helvetica fitted to whole pixels, the small ones are our own, drawn with a pen.
+  Until b15 monospaced 11×18 and 7×13. 171 letters (ASCII, signs, accents of cs, de, es, fr, it, pl), 2 bits per pixel, 2.9 + 5.4 kB instead of 24.6. On a line fits 18 % (small) and 23 % (big) more text.
+- Generator: `src/module/gui/font_data/buza_sans/generate.py` → `letters.gen` (`fit.py` + `spacing.py` = big letters, `pen.py` + `signs.py` = small ones). The build doesn't run it, it needs Helvetica.ttf in Windows and the file never goes to git.
+  How it works and how to do it elsewhere: [`../../skills/pixel-typography/`](../../skills/pixel-typography/SKILL.md).
+- **Texts are measured, never counted:** `measure_text(text, font, characters)`, lines break in `RectTextLayout`. `width(Font::…)` = a digit (10 and 7 px, all of them equally wide), for places reserved before the text is known. No kerning table.
 - **Sentence case** for headers (`window_header_t::SetText`), buttons and menu labels (`buza_title_to_sentence()` at draw
   time). Only strings in MCU flash are recased; acronyms (PLA, PETG, MMU, USB, PID), words with digits and brand names stay.
   File names and user-typed names live in RAM and are never touched, only the ending of a print file is not shown
   (`print_file_title()`, everywhere).
-- Button label rule: 16 px glyph + 5 px gap + 11 px × chars must fit the button, hence **Again** (not Reprint) and
-  **Ready** (not Set Ready). Too wide → the button falls back to Font::small.
+- Button label rule: 16 px glyph + 5 px gap + the measured text must fit the button. Too wide → the button falls back to Font::small. **Again** (not Reprint) and
+  **Ready** (not Set Ready) are from the time of the wide letters and stay.
 - Artwork outside the FW fonts (bootloader logo, mockup lettering): Helvetica Neue only (licensed, never in git), never
   Arial or its clones (Liberation Sans, Arimo), proportions never squeezed or stretched.
 
 ## Frame
 Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home: `BUZA MK2.7`, `Preheating...` or `Ready`; version in Info → Version info).
 **Footer** one line at y 216..239 (24 px, padding {4,6,4,2}, Font::small, 16 px icons). Body y 24..215.
+**Rows** of menus and of the file list 27 px (`MenuPaddingItems` {6,5,6,4}, from b16): 7 above the footer, 8 without it.
 
 ## Screens (geometry from the code)
 
@@ -80,7 +84,7 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
 - Info column x 152..312:
   - file name y 30, Font::normal white, without `.gcode/.bgcode/.g/.gco`; holds 4 s, rolls, short stop, jumps back
     (`set_roll_wait_before(40)`; menus keep Prusa's 300 ms); the knob past the last / before the first button scrolls it
-    2 characters a step, stops at both ends, 2 s later it is back at the start (`txtroll_t::scroll()`);
+    16 px a step, stops at both ends, 2 s later it is back at the start (`txtroll_t::scroll()`);
     the slicer's data behind the name are grey (`buza_title_data_start()`), here, in the list and in the pre-print header;
   - status y 50 h 26, Font::small orange, up to 2 lines (Paused, Waiting for hotend + temps, Print finished…), empty otherwise;
   - percent y 76, Font::normal white, right-aligned – the only big number;
@@ -89,7 +93,7 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
     time format shows the end time). Prusa's time format. Stopped print shows `-`.
 - Buttons **96×40** at x 8 / 112 / 216, y 168 (`BuzaTextButton`): printing Tune / Pause / Stop; paused Tune / Resume / Stop;
   pausing/resuming middle button grey text without glyph; finished Ready (only with Connect) / Again / Home;
-  stopped Tune (disabled) / Again / Home; serial print Tune / Pause / Stop with the disconnect glyph.
+  stopped Tune (disabled) / Again / Home; serial print Tune / Pause / Stop with the same square (the plug until b15).
 - Headers: Printing…, Paused, Stopped, Finished.
 - Prusa's progress-thumbnail screen (240×240 thumbnail left, %, bar, remaining time; only if the G-code has a 240×240 or
   200×240 thumbnail) is a screensaver: it opens only by itself, 180 s after the last touch of the knob, and
@@ -159,8 +163,12 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
 - Printing screen: the same bed in the place of the picture (136×124), no numbers. While it is measured, its front looks to the right (40°), then it turns once to the left, 80° in 4 s. The variance is in the orange status line.
 - Icons of 16 px (chart, spool): `utils/buza_make_menu_icons.py`.
 
+### Filament drying – `FrameDrying` in `screen_preheat.cpp` (from buzaR4b16)
+- Looks like a dialog: orange title, grey line, the spool 48×48 on the left, 16 px right of it `7 h 05 min left` and below it the progress bar, 6 px high. Buttons **Tune | Stop**, in the footer the bed and the print fan.
+- Tune opens Temperature & fans, the changes hold for this run only. Seen in the emulator, it has never heated.
+
 ### Dialogs with the face – `MsgBoxIconPepaCentered`
-- First start, selftests, Happy printing: face 42 px at x 16, text (Font::normal, 21 characters a line) at x 70, left, both centred between the header and the buttons.
+- First start, selftests, Happy printing: face 42 px at x 16, text (Font::normal, lines up to 234 px) at x 70, left, both centred between the header and the buttons.
 
 ### Waiting screen – `standard_frame/frame_wait.cpp`
 - One line of text (Font::normal) and the hourglass, 12 px apart, centred together in the frame; more lines grow upwards.
@@ -182,7 +190,7 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
   Title and text take the big font if they fit, else the small one. No title = text from y 40. Warnings have the link on one line above the button, no QR.
 - Text input: prompt with the grey line, text in the big font, else small, else more rows (`window_edited_text.*`). Hold = the knob moves the cursor, click = back to the keys. Only the keys take the focus. Keys of forbidden characters are missing.
 - A closed dialog no longer paints its place black first (`window_frame_t::draw` fills only around the children).
-- Keyboard: keys #3A3A3A, special keys #5B5B5B, focus orange; landscape 6×3 layout, keys 48×30 px (as the buttons of dialogs, 42 px high until b9), icons `*_24x18.png`, white with alpha, so four 11 px characters fit (`pqrs`); a label too wide for the space
+- Keyboard: keys #3A3A3A, special keys #5B5B5B, focus orange; landscape 6×3 layout, keys 48×30 px (as the buttons of dialogs, 42 px high until b9), icons `*_24x18.png`, white with alpha, so four big letters fit (`pqrs`); a label too wide for the space
   between the rounded corners goes into the full-width band between them (`window_text.cpp`). Footer menu: Nozzle and Bed are there in grey, they are fixed.
 
 ## Components
@@ -193,7 +201,7 @@ Screen 320×240. **Header** 24 px (y 0..23, padding {4,1,4,7}), title only (home
 | `BuzaThumbSlot` | `buza_printing_widgets.*` | best QOI: the smallest that covers the slot (centred, cropped), else the largest smaller one (centred, black around); 1:1, the FW can't scale. Reader on the stack, file open only while drawing. Rule in `buza_thumb_fit.hpp`, host check `utils/buza_thumb_fit_check.cpp` |
 | placeholders | `buza_printing_widgets.*`, res PNGs | no thumbnail → sphere, box or letter **B** (136×124, black bg, lit orange object, stochastic dither), picked by `buza_nothumb_pick()` = FNV-1a of the long file name % 3; same object in the file list (16×16 mini), pre-print and printing; never re-picked on redraw |
 | `BuzaThinProgressBar` | `buza_printing_widgets.*` | orange bar on a 2 px #808080 track |
-| footer 1×4 | `footer/footer_singleline.cpp` | slots 1–2 nozzle + bed fixed, slots 3–4 user (default filament, speed; Settings → Footer offers only these two); the whole line is re-split when a value width changes (`20°C` … `290/290°C`) |
+| footer 1×5 | `footer/footer_singleline.cpp` | slots 1–2 nozzle + bed fixed, slots 3–5 user (default filament, speed, **nothing**; Settings → User interface → Footer changes only these), five from b16. Four items go from edge to edge; the whole line is re-split when a value width changes (`20°C` … `290/290°C`), five fit at 280/110 °C |
 
 Thumbnails work with the sizes MK2.7/MINI profiles already emit: `16x16, 220x124, 240x240` QOI (old profiles 200×240).
 No slicer change is required.
@@ -249,7 +257,7 @@ The owner on the printer (R4b3, 2026-12-29): all the pictures show and drawing f
 - TEST option `-DBUZA_DRAW_TIMING:BOOL=ON` shows last/max draw ms in the header corner on the printer. Never ship it.
 
 ## Mockups (drawings, not sim shots)
-In [`mockups/`](mockups/), drawn with the real FW bitmap fonts and RGB565 quantisation (`render_mockups.py` is the library;
+In [`mockups/`](mockups/), drawn with the FW bitmap fonts of that time (monospaced, until b15) and RGB565 quantisation (`render_mockups.py` is the library;
 run with the fw tree's `.venv` python from a terminal):
 - `v5_states.png` – printing-screen states + home (`render_mockups_v2.py`). Since then the file name became Font::normal white.
 - `v8_sheet.png` – pre-print + printing for 220×124 / 240×240 / 200×240 thumbnails, file list (`render_v8.py`, uses `render_v7.py`).
