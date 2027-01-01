@@ -2,15 +2,27 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Beta: buzaR5b1** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR5b1-beta1)), `-200` i `-400`. Starší bety: [b16](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16), [b14](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2).
+- **Vydané: 9.2.0 buzaR3. Nejnovější: R6** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR6)), `-200` i `-400`, na tiskárně celý tisk ještě ne.
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
-`R` = displej na šířku, `b14` = testovací verze, `-200`/`-400` = motory X/Y 1,8°/0,9°.
+`R` = displej na šířku, od R6 jen R6, R7… (dřív `b14` = testovací verze), `-200`/`-400` = motory X/Y 1,8°/0,9°.
 
 ---
 
 ## 9.2.0 (Prusa v9.2.0+17496)
+
+### R6 (buzaR6), 1. 1. 2027
+Běží na testovací desce s displejem, sušení vyzkoušené na tiskárně, **celý tisk ještě ne**. `-200` i `-400`, verze `-400` je jen zkompilovaná. Volných 14,1 kB flash (R4 beta 14: 10,8 kB). [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR6)
+
+<img src="../images/buzaR6/hardware.png" width="260"> <img src="../images/buzaR6/pid.png" width="260">
+
+- **Malá tečka a dvojtečka jako v DejaVu:** pravý sloupec tečky tmavě šedý, čísla jako 4.3.2 se líp čtou · šířka stejná · totéž v bootloaderu 2.6.53
+- **Sušení filamentu vyzkoušené na tiskárně:** majitel ho pustil doopravdy, funguje
+- **PID trysky a podložky v menu:** Settings → Hardware → PID · P, I, D trysky i podložky · co nastavíš, se hned uloží a po restartu zůstane · „Reset to defaults“ vrátí výchozí MK2.7 (14 / 1 / 100, podložka 126,13 / 4,30 / 924,76) · M500 uloží i hodnoty z M301/M304 · autotune není · zatím jen v emulátoru a na desce bez topení, restart s uloženou hodnotou na desce nezkoušený
+- **Větrák hotendu rychleji:** Settings → Hardware → Hotend fan · výchozí 100 % (Noctua na Prusových 30 % stěží točí), dá se dát 30 % až 90 % · uloží se, vydrží restart · pořád se sám zapíná a vypíná podle teploty trysky · kdo má větrák natvrdo na 5 V, může ho zase dát na desku · nápad z Llama-Mini-Firmware · na opravdovém větráku ještě nezkoušeno
+
+*Cajzl si nastavil PID podle jízdního řádu šaliny a tryska teď topí s desetiminutovým zpožděním.*
 
 ### buzaR5b1 – R5 beta 1, 1. 1. 2027
 Běží na testovací desce s displejem, **celý tisk ještě ne**. `-200` i `-400`, verze `-400` je jen zkompilovaná. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR5b1-beta1)
@@ -37,7 +49,7 @@ Jen emulátor, **na desce ani na tiskárně ještě neběžela**. Jen `-200`. [S
 <img src="../images/buzaR4b16/preheat.png" width="260"> <img src="../images/buzaR4b16/drying.png" width="260">
 
 - **Nové písmo Bůža Sans:** úplně nově navržené, to nejlepší z Prusova DejaVu a z Helveticy · na řádek se vejde asi o 20 % víc textu · o 16 kB menší · na opravdovém displeji ho ještě nikdo nečetl
-- **Filament drying** (Preheat): vyhřátá podložka + větrák + odpočet 1 až 24 hodin, výchozí 65 °C, 8 h a větrák 25 % · za běhu Tune a Stop · nastavuje a skrývá se jako filament (podržet knob) · hlavu nad cívku zvedni předem, nic nehomuje · Connect a PrusaLink vidí tiskárnu jako zaneprázdněnou (Busy), po síti se mezitím tisk nespustí · doopravdy ještě nehřálo
+- **Filament drying** (Preheat): vyhřátá podložka + větrák + odpočet 1 až 24 hodin, výchozí 65 °C, 8 h a větrák 25 % · za běhu Tune a Stop · nastavuje a skrývá se jako filament (podržet knob) · hlavu nad cívku zvedni předem, nic nehomuje · Connect a PrusaLink vidí tiskárnu jako zaneprázdněnou (Busy), po síti se mezitím tisk nespustí · majitel ho vyzkoušel na tiskárně, funguje
 - **Nastavení z README je rovnou ve firmwaru:** hostname buza-mk27 · kontroly G-kódu vypnuté (kromě typu filamentu, ten vypnout nejde) · input shaper X 50 Hz, Y 39 Hz · kdo je nikdy neměnil, dostane je i s aktualizací
 - **Víc řádků v menu:** 7 s patičkou, 8 bez (řádky 27 px místo 30) · i v seznamu souborů
 - **Kratší Preheat:** vidět je PLA, PETG, ASA, PC, ABS, FLEX a Filament drying · ostatní a Custom pod Other · i Custom jde skrýt a ukázat jako filament (podržet knob)
