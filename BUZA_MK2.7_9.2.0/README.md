@@ -7,7 +7,7 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 | File | For whom | Tested |
 |---|---|---|
 | **`BUZA_MK27_9.2.0_buzaR3-200.bbf`** / `-400.bbf` | **everybody: the current release**, landscape | `-200` on a real printer |
-| **R6** [`buzaR6-200` / `-400`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR6) | who wants the newest: hotend fan speed, PID, Bůža Sans font, Filament drying, Bed level map, new GUI | `-200` on a bare board with the display, drying on a printer, `-400` compiled only, no whole print yet |
+| **R7** [`buzaR7-200` / `-400`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7) | who wants the newest: hotend fan speed, PID, Bůža Sans font, Filament drying, Bed level map, new GUI | `-200` on a bare board with the display, drying on a printer, `-400` compiled only, no whole print yet |
 | BETA [`buzaR4b14-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2) | the older beta of the new GUI | on a bare board with the display, no whole print yet |
 | BETA 16 [`buzaR4b16-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16) | replaced by R5 BETA 1 | emulator only, never on a board |
 | `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait display, the last one | compiled only |
