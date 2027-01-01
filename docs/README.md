@@ -18,6 +18,8 @@
 | [`agent/DECISIONS.md`](agent/DECISIONS.md) | decisions in force |
 | [`agent/HISTORY.md`](agent/HISTORY.md) | the detailed change log and the long README of 9.2.0, as they were before they got short |
 | [`design/GUI_v2.md`](design/GUI_v2.md), [`design/mockups/`](design/mockups/) | GUI v2: every screen, colours, fonts, speed |
+| [`design/GUI_GUIDELINES.md`](design/GUI_GUIDELINES.md) | how to add a screen, a row or a dialog: what to reuse, names of sizes and colours, price in flash |
+| [`../skills/pixel-typography/`](../skills/pixel-typography/SKILL.md) | skill for Claude: fonts for small displays, with the scripts that made ours |
 | [`research/bootloader/`](research/bootloader/README.md) | bootloader: how it works, splash 2.6.50, landscape 2.6.51 |
 | [`style/HANTEC.md`](style/HANTEC.md) | how we write |
 | [`../tools/sim/README.md`](../tools/sim/README.md) | simulator |

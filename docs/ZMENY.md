@@ -2,7 +2,7 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b14** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)). Na zkoušku: **buzaR4b15** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b15-beta3)).
+- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b14** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)). Na zkoušku: **buzaR4b16** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16)).
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
@@ -11,6 +11,24 @@ Nejnovější nahoře.
 ---
 
 ## 9.2.0 (Prusa v9.2.0+17496)
+
+### buzaR4b16 – beta 16 na zkoušku, 1. 1. 2027
+Jen emulátor, **na desce ani na tiskárně ještě neběžela**. Jen `-200`. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16)
+
+<img src="../images/buzaR4b16/preheat.png" width="260"> <img src="../images/buzaR4b16/drying.png" width="260">
+
+- **Nové písmo:** velké jako Helvetica, malé vlastní · na řádek se vejde asi o 20 % víc textu · o 16 kB menší · na opravdovém displeji ho ještě nikdo nečetl
+- **Filament drying** (Preheat): vyhřátá podložka + větrák + odpočet 1 až 24 hodin, výchozí 65 °C, 8 h a větrák 25 % · za běhu Tune a Stop · nastavuje a skrývá se jako filament (podržet knob) · hlavu nad cívku zvedni předem, nic nehomuje · Connect a PrusaLink vidí tiskárnu jako zaneprázdněnou (Busy), po síti se mezitím tisk nespustí · doopravdy ještě nehřálo
+- **Nastavení z README je rovnou ve firmwaru:** hostname buza-mk27 · kontroly G-kódu vypnuté (kromě typu filamentu, ten vypnout nejde) · input shaper X 50 Hz, Y 39 Hz · kdo je nikdy neměnil, dostane je i s aktualizací
+- **Víc řádků v menu:** 7 s patičkou, 8 bez (řádky 27 px místo 30) · i v seznamu souborů
+- **Kratší Preheat:** vidět je PLA, PETG, ASA, PC, ABS, FLEX a Filament drying · ostatní a Custom pod Other · i Custom jde skrýt a ukázat jako filament (podržet knob)
+- **Pět položek v patičce**, pátou si vyber: Settings → User interface → Footer
+- **Align Z axis** (Control): srovnání osy Z o horní doraz jako u MK3 · nejdřív homing, při zaseknutí cestou nahoru nesrovnává
+- **Prusa Connect → Printer type:** MINI nebo MK3.5 · se serverem nezkoušeno
+- **Opravená chyba od Prusy:** Message history při mazání přepisovala 7 bajtů za koncem své paměti, v originálním firmwaru MINI taky · zatím nic nerozbila jen náhodou, díky pořadí v kódu · teď píše novým písmem jako zbytek GUI a nic neuřízne
+- **Drobnosti:** procenta přenosu ze sítě v hlavičce · otáčky větráků a teplota desky v Sensor info (jestli ji deska opravdu čte, se teprve uvidí) · čtvereček na Stop i u tisku po kabelu · kulatější rohy bubliny s menu (8 px) a nad oranžovým řádkem už nemají černé zuby · tlačítko No USB už nemá vykousané rohy · screenshot podržením knobu jen na přání při buildu
+
+*Cajzl si chtěl vysušit ponožky. Tiskárna hlásila neznámý materiál.*
 
 ### buzaR4b15 – na zkoušku, 31. 12. 2026
 Jen emulátor, **na desce ani na tiskárně ještě neběželo**. Jen `-200`. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b15-beta3)
