@@ -1,0 +1,25 @@
+Temperature & fans
+Live adjust Z
+Filament sensor
+Calibrations & tests
+Bed level correction
+Input shaper
+Preheat
+Settings
+Network status
+Message history
+Firmware update
+Load filament
+Unload filament
+Change filament
+Print statistics
+Restore defaults
+User interface
+Language & time
+Printer functions
+Hardware
+System
+Factory reset
+The printer is not connected to a network.
+Insert it, restart the printer and confirm.
+Experimental settings
