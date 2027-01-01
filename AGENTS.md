@@ -16,6 +16,7 @@ knob, no touch) in a Prusa MK3 frame. Prusa-Firmware-Buddy + our `git am` patch 
 - **Safety stays Prusa's.** Thermal protection, motion limits, selftest logic untouched. GUI work = visuals only.
 - **Landscape only from buzaR4** (every MK2.7 has the display landscape): build/release only the rot90 tree (`buzaR<N>-200`, `-400`). Portrait ended with buza3; `patches/portrait` is only the base layer under `patches/rot90`. New GUI code needs no portrait fallback.
 - **GUI v2 is specified in `docs/design/GUI_v2.md`** (palette, fonts, geometry, Back left / forward right, sentence case). Follow it; change it only with the owners.
+- **Anything new in the GUI follows `docs/design/GUI_GUIDELINES.md`**: reuse before you invent, sizes and colours only by name, texts are measured and never counted.
 - **Flash is ~95.5 % full.** Check the `FLASH:` line of every build; measure with `arm-none-eabi-nm -S --size-sort` before promising features. Releases build with `-DDEVELOPMENT_ITEMS_ENABLED:BOOL=NO`.
 - **Version string** `<Prusa ver>+<official MINI build no>.buzaR<N>[b<M>]-<200|400>` (`b` = test build, file name `_TEST`). Never a `-prerelease` suffix: Prusa Connect breaks.
 - **Git: commit to `main`, never create branches** (the owners browse only main). **No push / release / PR merge without an explicit order from a human owner** (MichalBuzek, davidkerny = Kerny).

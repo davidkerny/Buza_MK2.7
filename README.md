@@ -17,6 +17,7 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 New landscape GUI · Super Speedy® · file manager · **G-code editor on the printer** · thumbnails everywhere · bootloader 2.6.51 · [everything](BUZA_MK2.7_9.2.0/README.md#buzar4-beta)
 ⚠ No whole print yet, only for 1.8° motors. All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md).
+🧪 To try, never on a printer yet: **BETA 16** [`buzaR4b16`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16): new font · Filament drying · Bed level map · 7–8 menu rows · MK2.7 settings built in
 
 | <img src="images/buzaR4b14/home.png" width="260" alt="Home"> | <img src="images/buzaR4b14/file_menu.png" width="260" alt="File menu"> | <img src="images/buzaR4b14/editor_menu.png" width="260" alt="G-code editor"> |
 |---|---|---|
