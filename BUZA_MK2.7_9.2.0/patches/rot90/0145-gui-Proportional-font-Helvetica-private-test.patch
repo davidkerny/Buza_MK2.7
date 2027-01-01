@@ -1,0 +1,3115 @@
+From 498a36a475cd77b4deb623023847fc769634112e Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 02:05:53 +0100
+Subject: [PATCH 145/156] gui: Proportional font, Helvetica (private test)
+
+Texts are measured by their real width. The small letters are drawn by hand, the big ones are Helvetica fitted to the pixels. 15.8 kB of flash less than the monospaced fonts. Helvetica is not free, so this may not be published as it is.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/str_utils.cpp                      |  63 +-
+ src/common/str_utils.hpp                      |  21 +-
+ src/feature/factory_reset/factory_reset.cpp   |   7 +-
+ src/gui/buza_bed_view.cpp                     |  22 +-
+ src/gui/buza_busy_dialog.hpp                  |   2 +-
+ src/gui/buza_info_screens.cpp                 |   2 +-
+ src/gui/buza_text_button.cpp                  |  20 +-
+ src/gui/dialogs/buza_item_dialog.cpp          |  12 +-
+ src/gui/dialogs/dialog_numeric_input.cpp      |   3 +-
+ src/gui/dialogs/dialog_text_input.cpp         |   6 +-
+ src/gui/dialogs/dialog_text_input.hpp         |   2 +-
+ src/gui/dialogs/i_radio_button.cpp            |   5 +-
+ src/gui/dialogs/window_edited_text.cpp        |  49 +-
+ src/gui/fonts.cpp                             |  32 +-
+ src/gui/fonts.hpp                             |  54 +-
+ src/gui/gcode_description.cpp                 |   3 +-
+ src/gui/gui_utils.cpp                         |   5 +-
+ src/gui/menu_item/menu_item_select_menu.cpp   |   3 +-
+ src/gui/screen/screen_filament_change.cpp     |   3 +-
+ src/gui/screen/screen_preheat.cpp             |   4 +-
+ src/gui/screen/screen_print_preview.cpp       |   5 +-
+ src/gui/screen_gcode_editor.cpp               |  16 +-
+ src/gui/screen_network_setup.cpp              |   2 +-
+ src/gui/standard_frame/frame_qr_prompt.cpp    |   3 +-
+ src/gui/window_filebrowser.cpp                |   4 +-
+ src/gui/window_header.cpp                     |   2 +-
+ src/gui/wizard/selftest_view_item_text.cpp    |   4 +-
+ src/guiapi/include/display.hpp                |  10 +-
+ src/guiapi/include/display_helper.h           |   4 +
+ src/guiapi/include/glyph_store.hpp            |  59 +-
+ src/guiapi/include/text_roll.hpp              |  26 +-
+ src/guiapi/src/WindowMenuInfo.cpp             |   2 +-
+ src/guiapi/src/WindowMenuSpin.cpp             |  12 +-
+ src/guiapi/src/display_ex.cpp                 |  42 +-
+ src/guiapi/src/display_helper.cpp             |  79 ++-
+ src/guiapi/src/text_roll.cpp                  |  62 +-
+ src/guiapi/src/window_text.cpp                |   2 +-
+ src/module/gui/font_data/CMakeLists.txt       |  17 +-
+ src/module/gui/font_data/font_data.cpp        |  61 +-
+ .../gui/font_data/helvetica/generate.py       |  49 ++
+ .../gui/font_data/helvetica/helvetica.gen     | 640 ++++++++++++++++++
+ src/module/gui/font_data/helvetica/mezery.py  | 129 ++++
+ src/module/gui/font_data/helvetica/raster.py  | 223 ++++++
+ src/module/gui/font_data/helvetica/rucne.py   | 190 ++++++
+ src/module/gui/font_data/helvetica/zkouska.py |  74 ++
+ .../font_data/include/font_data/font_data.hpp |  85 +--
+ 46 files changed, 1649 insertions(+), 471 deletions(-)
+ create mode 100644 src/module/gui/font_data/helvetica/generate.py
+ create mode 100644 src/module/gui/font_data/helvetica/helvetica.gen
+ create mode 100644 src/module/gui/font_data/helvetica/mezery.py
+ create mode 100644 src/module/gui/font_data/helvetica/raster.py
+ create mode 100644 src/module/gui/font_data/helvetica/rucne.py
+ create mode 100644 src/module/gui/font_data/helvetica/zkouska.py
+
+diff --git a/src/common/str_utils.cpp b/src/common/str_utils.cpp
+index 30a5a62..9fa95a9 100644
+--- a/src/common/str_utils.cpp
++++ b/src/common/str_utils.cpp
+@@ -5,9 +5,10 @@
+ #include <math.h>
+ #include <string_view_utf8.hpp>
+ #include <bsod/bsod.h>
++#include <font_data/font_data.hpp>
+ 
+-RectTextLayout::RectTextLayout(StringReaderUtf8 &reader, uint16_t max_cols, uint16_t max_rows, is_multiline multiline) {
+-    if (max_cols == 0 || max_rows == 0) {
++RectTextLayout::RectTextLayout(StringReaderUtf8 &reader, const font_data::Font &font, uint16_t max_width, uint16_t max_rows, is_multiline multiline) {
++    if (max_width == 0 || max_rows == 0) {
+         overflow = (reader.getUtf8Char() != 0);
+         return;
+     }
+@@ -16,22 +17,27 @@ RectTextLayout::RectTextLayout(StringReaderUtf8 &reader, uint16_t max_cols, uint
+         max_rows = 1;
+     }
+ 
+-    std::optional<int> split_index = std::nullopt;
++    struct Part {
++        int characters = 0;
++        int width = 0;
++    };
++    Part line;
++    std::optional<Part> split; ///< where the line can break, behind the last space
++    int space_width = 0; ///< of that space
+     unichar c = 0;
+-    int chars_this_line = 0;
+ 
+     while ((c = reader.getUtf8Char()) != 0) {
++        const int advance = font.glyph(c).advance();
++
+         switch (c) {
+         case '\n': // new line
+-
+-            set_current_line_characters(chars_this_line);
++            set_current_line(line.characters, line.width);
+             skip_char[current_line] = true;
+             if (!new_line(max_rows)) {
+                 return;
+             }
+-
+-            chars_this_line = 0;
+-            split_index = std::nullopt;
++            line = {};
++            split = std::nullopt;
+             break;
+ 
+         case 0x3002: // Japanese dot
+@@ -42,28 +48,30 @@ RectTextLayout::RectTextLayout(StringReaderUtf8 &reader, uint16_t max_cols, uint
+             // Whenever we enter new line (except the first one), we always skip 1 char ('\n' || ' ') from the stream
+             // If there are more whitespace characters, its clearly a choice
+ 
+-            split_index = chars_this_line + 1;
++            split = Part { line.characters + 1, line.width + advance };
+             skip_char[current_line] = (c == ' ');
++            space_width = c == ' ' ? advance : 0;
+             [[fallthrough]];
+ 
+         default:
+-            chars_this_line++;
++            line.characters++;
++            line.width += advance;
+ 
+-            if (chars_this_line > max_cols) {
+-                if (!split_index || current_line == max_rows - 1) { // Do not wrap singleline texts
+-                    split_index = max_cols;
++            if (line.width > max_width) {
++                if (!split || current_line == max_rows - 1) { // Do not wrap singleline texts
++                    split = Part { line.characters - 1, line.width - advance };
+                     overflow = true;
+                     skip_char[current_line] = false;
++                    space_width = 0;
+                 }
+ 
+                 // It does not count newline char and space before wrapped word
+                 // Wrapping cuts overflown word and put it on the next line
+-                // If word is too long for a line, it will split the word on max_cols
+-
+-                // count chars in next line
+-                chars_this_line -= *split_index;
+-                set_current_line_characters(*split_index - (skip_char[current_line] ? 1 : 0));
+-                split_index = std::nullopt;
++                // If word is too long for a line, it will split the word where the line ends
++                set_current_line(split->characters - (skip_char[current_line] ? 1 : 0), split->width - space_width);
++                line.characters -= split->characters;
++                line.width -= split->width;
++                split = std::nullopt;
+ 
+                 if (!new_line(max_rows)) {
+                     return;
+@@ -73,13 +81,16 @@ RectTextLayout::RectTextLayout(StringReaderUtf8 &reader, uint16_t max_cols, uint
+     }
+ 
+     skip_char[current_line] = false;
+-    set_current_line_characters(chars_this_line);
+-    return;
++    set_current_line(line.characters, line.width);
+ }
+ 
+-void RectTextLayout::set_current_line_characters(uint8_t char_cnt) {
++void RectTextLayout::set_current_line(uint8_t char_cnt, uint16_t width) {
+     data[current_line] = char_cnt;
+-    longest_char_cnt = std::max(longest_char_cnt, char_cnt);
++    widths[current_line] = width;
++}
++
++uint16_t RectTextLayout::get_width() const {
++    return *std::ranges::max_element(widths);
+ }
+ 
+ uint8_t RectTextLayout::get_current_line_characters() const {
+@@ -209,9 +220,9 @@ from_chars_light_result from_chars_light(const char *first, const char *last, fl
+     return { out_end, std::errc {} };
+ }
+ 
+-uint16_t RectTextLayout::compute_line_count(const string_view_utf8 &text, uint16_t max_cols) {
++uint16_t RectTextLayout::compute_line_count(const string_view_utf8 &text, const font_data::Font &font, uint16_t max_width) {
+     StringReaderUtf8 reader { text };
+-    const RectTextLayout layout { reader, max_cols, MaxLines, is_multiline::yes };
++    const RectTextLayout layout { reader, font, max_width, MaxLines, is_multiline::yes };
+     debug_assert(!layout.has_text_overflown());
+     return layout.get_line_count();
+ }
+diff --git a/src/common/str_utils.hpp b/src/common/str_utils.hpp
+index aea4ccd..5a3505b 100644
+--- a/src/common/str_utils.hpp
++++ b/src/common/str_utils.hpp
+@@ -70,22 +70,27 @@ struct TemplateString {
+ template <typename T, T... chars>
+ constexpr TemplateString<chars...> operator""_tstr() { return {}; }
+ 
++namespace font_data {
++struct Font;
++}
++
+ ////////////////////////////////////////////////////////////////////////////////
+ ///
+-/// numbers of characters in lines
++/// How a text breaks into lines
+ class RectTextLayout {
+ 
+ public:
+-    /// Given the column width of @p max_cols characters,
++    /// Given the width of the column,
+     /// computes how many lines the provided text wraps into
+-    static uint16_t compute_line_count(const string_view_utf8 &text, uint16_t max_cols);
++    static uint16_t compute_line_count(const string_view_utf8 &text, const font_data::Font &font, uint16_t max_width);
+ 
+ public:
+-    RectTextLayout(StringReaderUtf8 &reader, uint16_t max_cols, uint16_t max_rows, is_multiline multiline);
++    RectTextLayout(StringReaderUtf8 &reader, const font_data::Font &font, uint16_t max_width, uint16_t max_rows, is_multiline multiline);
+ 
+-    uint8_t get_width_in_chars() const { return longest_char_cnt; }
++    /// Of the longest line [pixels]
++    uint16_t get_width() const;
+ 
+-    uint8_t get_height_in_chars() const { return get_line_count(); }
++    uint16_t get_line_width(uint8_t line) const { return widths[line]; }
+ 
+     bool has_text_overflown() const { return overflow; }
+ 
+@@ -103,10 +108,10 @@ private:
+ 
+     Data_t data = {};
+     uint8_t current_line = 0;
+-    uint8_t longest_char_cnt = 0;
++    std::array<uint16_t, MaxLines> widths = {};
+     bool overflow = false;
+ 
+-    void set_current_line_characters(uint8_t char_cnt);
++    void set_current_line(uint8_t char_cnt, uint16_t width);
+ 
+     uint8_t get_current_line_characters() const;
+ 
+diff --git a/src/feature/factory_reset/factory_reset.cpp b/src/feature/factory_reset/factory_reset.cpp
+index 933ec3d..9215381 100644
+--- a/src/feature/factory_reset/factory_reset.cpp
++++ b/src/feature/factory_reset/factory_reset.cpp
+@@ -96,7 +96,7 @@ static FactoryReset::ItemBitset decode_items_to_keep(uint16_t encoded_params) {
+             auto rect = Rect16::fromLTRB(l, y, r, y);
+             const auto text = _("Performing factory reset.\nDo not turn off the printer.");
+ 
+-            rect = Rect16::Height_t(RectTextLayout::compute_line_count(text, rect.Width() / resource_font_size(font).w) * resource_font_size(font).h);
++            rect = Rect16::Height_t(RectTextLayout::compute_line_count(text, *resource_font(font), rect.Width()) * resource_font_size(font).h);
+             b += rect.Height();
+ 
+             render_text_align(rect, text, font, COLOR_BLACK, COLOR_WHITE, {}, text_flags { Align_t::Center(), is_multiline::yes });
+@@ -127,17 +127,16 @@ static FactoryReset::ItemBitset decode_items_to_keep(uint16_t encoded_params) {
+         } else {
+             constexpr Font font = Font::small;
+             constexpr int line_h = resource_font_size(font).h;
+-            constexpr int char_w = resource_font_size(font).w;
+ 
+             const auto keep_text = _("Keep");
+             const auto reset_text = _("Reset");
+ 
+-            const auto state_column_width = std::max(keep_text.computeNumUtf8Chars(), reset_text.computeNumUtf8Chars()) * char_w;
++            const auto state_column_width = std::max(measure_text(keep_text, font), measure_text(reset_text, font));
+ 
+             for (int i = 0; i < std::to_underlying(Item::_cnt); i++) {
+                 const auto title = _(items_config[i].title);
+                 auto title_rect = Rect16::fromLTRB(l + state_column_width + 8, y, r, y);
+-                title_rect = Rect16::Height_t(RectTextLayout::compute_line_count(title, title_rect.Width() / char_w) * line_h);
++                title_rect = Rect16::Height_t(RectTextLayout::compute_line_count(title, *resource_font(font), title_rect.Width()) * line_h);
+ 
+                 b += title_rect.Height();
+                 const bool keep = items_to_keep.test(i);
+diff --git a/src/gui/buza_bed_view.cpp b/src/gui/buza_bed_view.cpp
+index 0d487c5..1a0efca 100644
+--- a/src/gui/buza_bed_view.cpp
++++ b/src/gui/buza_bed_view.cpp
+@@ -149,17 +149,14 @@ public:
+             return;
+         }
+         for (const char c : text) {
+-            const uint8_t *bitmap = font.character_bitmap(c);
+-            for (int y = std::max(top, top_); y < std::min(top + font.h, bottom_); ++y) {
+-                for (int column = 0; column < font.w; ++column) {
+-                    const int i = (y - top) * font.w + column;
+-                    const uint32_t coverage = i % 2 ? bitmap[i / 2] & 15 : bitmap[i / 2] >> 4;
+-                    if (uint16_t *pixel = find(left + column, y)) {
+-                        *pixel = mix(*pixel, colour, coverage * 32 / 15);
+-                    }
++            const auto &glyph = font.glyph(c);
++            const uint8_t *bitmap = font.bitmap + glyph.offset;
++            for (int i = 0; i < int(glyph.width * glyph.height); ++i) {
++                if (uint16_t *pixel = find(left + glyph.left + i % glyph.width, top + glyph.top + i / glyph.width)) {
++                    *pixel = mix(*pixel, colour, font_data::Font::coverage(bitmap, i) * 32 / 3);
+                 }
+             }
+-            left += font.w;
++            left += glyph.advance();
+         }
+     }
+ 
+@@ -300,11 +297,14 @@ void BuzaBedView::draw_surface(Canvas &canvas) const {
+ 
+ void BuzaBedView::draw_numbers(Canvas &canvas) const {
+     const font_data::Font &font = *font_;
+-    const int number_width = font.w * number_length;
++    const int number_width = font.w * (number_length - 1) + font.glyph('.').advance();
+     if (cosine_ > 0.2f) {
+         // On the front side, or under it when that is seen at an angle
+         const Vertex &ground = surface_[vertices / 2];
+-        const int text_width = font.w * front_text.size();
++        int text_width = 0;
++        for (const char c : front_text) {
++            text_width += font.glyph(c).advance();
++        }
+         const int bottom = is_from_front() ? ground.y : std::min(ground.y + font.h + 4, +height_);
+         canvas.text(ground.x - text_width / 2 + static_cast<int>(30 * sine_), bottom - font.h, front_text, light, font);
+     }
+diff --git a/src/gui/buza_busy_dialog.hpp b/src/gui/buza_busy_dialog.hpp
+index b187916..2e683b1 100644
+--- a/src/gui/buza_busy_dialog.hpp
++++ b/src/gui/buza_busy_dialog.hpp
+@@ -20,7 +20,7 @@ public:
+         : MsgBoxTitled(GuiDefaults::DialogFrameRect, progress == Progress::shown ? PhaseResponses { Response::Abort } : Responses_NONE, 0,
+             string_view_utf8::MakeNULLSTR(), is_multiline::no, title, nullptr)
+         , hourglass(this, point_i16_t(progress == Progress::shown ? content_left : (GuiDefaults::ScreenWidth - hourglass_width) / 2, content_middle - hourglass_height / 2))
+-        , percent(this, Rect16(content_left + hourglass_width + gap, content_middle - height(Font::normal) / 2, 5 * width(Font::normal), height(Font::normal)), 0, "%.0f %%", Font::normal) {
++        , percent(this, Rect16(content_left + hourglass_width + gap, content_middle - height(Font::normal) / 2, 6 * width(Font::normal), height(Font::normal)), 0, "%.0f %%", Font::normal) {
+         text.set_visible(false);
+         percent.set_visible(progress == Progress::shown);
+         Show();
+diff --git a/src/gui/buza_info_screens.cpp b/src/gui/buza_info_screens.cpp
+index f9575d0..20839f1 100644
+--- a/src/gui/buza_info_screens.cpp
++++ b/src/gui/buza_info_screens.cpp
+@@ -34,7 +34,7 @@ ScreenMenuVersionInfo::ScreenMenuVersionInfo()
+     serial_nr_t serial;
+     otp_get_serial_nr(serial);
+ 
+-    snprintf(content.data(), content.size(), "FW     %.*s\n       %.*s\nBoot   %d.%d.%d\nBoard  %d\nSerial %s",
++    snprintf(content.data(), content.size(), "FW: %.*s\n%.*s\nBoot: %d.%d.%d\nBoard: %d\nSerial: %s",
+         static_cast<int>(number.size()), number.data(), static_cast<int>(name.size()), name.data(),
+         bootloader.major, bootloader.minor, bootloader.patch, otp_get_board_revision().value_or(0), serial.data());
+     text.SetText(string_view_utf8::MakeRAM(content.data()));
+diff --git a/src/gui/buza_text_button.cpp b/src/gui/buza_text_button.cpp
+index 667bcc5..7e70506 100644
+--- a/src/gui/buza_text_button.cpp
++++ b/src/gui/buza_text_button.cpp
+@@ -2,6 +2,7 @@
+ /// BUZA_ROT90 landscape GUI v2 text button, see buza_text_button.hpp.
+ #include "buza_text_button.hpp"
+ #include "display.hpp"
++#include "display_helper.h"
+ #include "fonts.hpp"
+ #include "guitypes.hpp"
+ #include <guiconfig/GuiDefaults.hpp>
+@@ -58,26 +59,25 @@ void BuzaTextButton::unconditionalDraw() {
+ }
+ 
+ void BuzaTextButton::draw_glyph_and_text(Rect16 rc, const img::Resource *icon, Color fill, Color fg) const {
+-    // Width of glyph + gap + label; Font::normal unless it does not fit (owners' rule: 22 + 11 px x chars <= 88)
+-    const int chars = text.computeNumUtf8Chars();
++    // Width of glyph + gap + label; Font::normal unless it does not fit (owners' rule)
+     const int icon_part = icon ? icon->w + icon_gap : 0;
+     Font font = Font::normal;
+-    int char_w = width(Font::normal);
++    int text_w = measure_text(text, font);
+     int font_h = height(Font::normal);
+-    if (icon_part + chars * char_w > rc.Width() - 8) {
++    if (icon_part + text_w > rc.Width() - 8) {
+         font = Font::small;
+-        char_w = width(Font::small);
++        text_w = measure_text(text, font);
+         font_h = height(Font::small);
+     }
+-    const int total = icon_part + chars * char_w;
++    const int total = icon_part + text_w;
+     const int x0 = rc.Left() + (rc.Width() - total) / 2;
+ 
+     if (icon) {
+         // The capitals of the label sit 1 px above the middle of their line, so the glyph does too
+         display::draw_img(point_ui16(x0, rc.Top() + (rc.Height() - icon->h) / 2 - 1), *icon, fill, ropfn {});
+     }
+-    if (chars > 0) {
+-        const Rect16 txt_rc(x0 + icon_part, rc.Top() + (rc.Height() - font_h) / 2, chars * char_w, font_h);
++    if (text_w > 0) {
++        const Rect16 txt_rc(x0 + icon_part, rc.Top() + (rc.Height() - font_h) / 2, text_w, font_h);
+         display::draw_text(txt_rc, text, font, fill, fg);
+     }
+ }
+@@ -124,7 +124,7 @@ void BuzaHomeTile::unconditionalDraw() {
+     const int icon_y = rc.Top() + (look == Look::classic ? 8 : (rc.Height() - icon.h) / 2);
+     display::draw_img(point_ui16(rc.Left() + (rc.Width() - icon.w) / 2, icon_y), icon, fill, ropfn {});
+     if (look == Look::classic) {
+-        const int label_w = std::min<int>(text.computeNumUtf8Chars() * width(Font::small), rc.Width());
++        const int label_w = std::min<int>(measure_text(text, Font::small), rc.Width());
+         const Rect16 label_rc(rc.Left() + (rc.Width() - label_w) / 2, rc.Top() + 60, label_w, height(Font::small));
+         display::draw_text(label_rc, text, Font::small, fill, label_color());
+     } // else the header says its name when it is focused
+@@ -136,7 +136,7 @@ void BuzaHomeTile::draw_line(Rect16 rc, int16_t label_middle) const {
+     const img::Resource &icon = glyph();
+     display::draw_img(point_ui16(rc.Left() + glyph_left, rc.Top() + (rc.Height() - icon.h) / 2), icon, fill, ropfn {});
+ 
+-    const int label_w = text.computeNumUtf8Chars() * width(Font::normal);
++    const int label_w = measure_text(text, Font::normal);
+     const Rect16 label_rc(rc.Left() + label_middle - label_w / 2, rc.Top() + (rc.Height() - height(Font::normal)) / 2, label_w, height(Font::normal));
+     display::draw_text(label_rc, text, Font::normal, fill, label_color());
+ }
+diff --git a/src/gui/dialogs/buza_item_dialog.cpp b/src/gui/dialogs/buza_item_dialog.cpp
+index 5b4b1fd..c3bb9bb 100644
+--- a/src/gui/dialogs/buza_item_dialog.cpp
++++ b/src/gui/dialogs/buza_item_dialog.cpp
+@@ -7,9 +7,11 @@
+ 
+ #include <ScreenHandler.hpp>
+ #include <buddy/filename_defs.hpp>
++#include <display_helper.h>
+ #include <filename_type.hpp>
+ #include <guiconfig/GuiDefaults.hpp>
+ #include <img_resources.hpp>
++#include <str_utils.hpp>
+ #include <window_icon.hpp>
+ #include <window_msgbox.hpp>
+ #include <window_roll_text.hpp>
+@@ -89,7 +91,6 @@ private:
+     static constexpr int16_t picture_size = 16;
+     static constexpr int16_t name_left = GuiDefaults::DialogMargin + picture_size + 6;
+     static constexpr uint16_t name_width = GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - name_left;
+-    static size_t columns(Font font) { return name_width / resource_font(font)->w; }
+ 
+     /// Both lines start right of the picture, so they read as one name
+     static constexpr Rect16 name_rect(int line) {
+@@ -103,8 +104,11 @@ private:
+ 
+     /// Breaks a name that is too long, after a separator if possible
+     static size_t second_line_start(std::string_view name) {
+-        const size_t length = string_view_utf8::MakeRAM(name).computeNumUtf8Chars();
+-        const std::string_view head = name.substr(0, byte_offset(name, columns(length <= 2 * columns(Font::normal) ? Font::normal : Font::small)));
++        const auto text = string_view_utf8::MakeRAM(name);
++        const Font font = measure_text(text, Font::normal) <= 2 * name_width ? Font::normal : Font::small;
++        StringReaderUtf8 reader(text);
++        const RectTextLayout line(reader, *resource_font(font), name_width, 1, is_multiline::no);
++        const std::string_view head = name.substr(0, byte_offset(name, line.get_line_characters(0)));
+         if (head.size() == name.size()) {
+             return name.size();
+         }
+@@ -113,7 +117,7 @@ private:
+     }
+ 
+     static Font biggest_font(const char *text) {
+-        return string_view_utf8::MakeRAM(text).computeNumUtf8Chars() <= columns(Font::normal) ? Font::normal : Font::small;
++        return measure_text(string_view_utf8::MakeRAM(text), Font::normal) <= name_width ? Font::normal : Font::small;
+     }
+ 
+     /// Rolls only if it does not fit even in the small font
+diff --git a/src/gui/dialogs/dialog_numeric_input.cpp b/src/gui/dialogs/dialog_numeric_input.cpp
+index 05fa9e8..7007bc2 100644
+--- a/src/gui/dialogs/dialog_numeric_input.cpp
++++ b/src/gui/dialogs/dialog_numeric_input.cpp
+@@ -1,5 +1,6 @@
+ #include "dialog_numeric_input.hpp"
+ 
++#include <display_helper.h>
+ #include <sound.hpp>
+ #include <ScreenHandler.hpp>
+ #include <raii/scope_guard.hpp>
+@@ -207,7 +208,7 @@ DialogNumericInput::DialogNumericInput(const string_view_utf8 &prompt, float ini
+             int16_t y = 55;
+ 
+             constexpr int16_t result_h = 56;
+-            const int16_t unit_w = resource_font(Font::big)->w * strlen(units_str[config_.unit]);
++            const int16_t unit_w = measure_text(string_view_utf8::MakeCPUFLASH(units_str[config_.unit]), Font::big);
+             const int16_t result_w = frame_w - (unit_w ? unit_w + 8 : 0);
+ 
+             // Set up prompt text
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index 172f3e3..56fd5f6 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -1,6 +1,7 @@
+ #include "dialog_text_input.hpp"
+ #include "dialog_text_input_layout.in.cpp"
+ 
++#include <display_helper.h>
+ #include <ScreenHandler.hpp>
+ #include <sound.hpp>
+ #include <img_resources.hpp>
+@@ -73,7 +74,6 @@ constexpr Rect16 text_rect = Rect16::fromLTRB(GuiDefaults::DialogMargin, GuiDefa
+ constexpr Rect16 prompt_rect = Rect16(buttons_rect.Left() + button_padding, GuiDefaults::HeaderHeight, buttons_rect.Width() - 2 * button_padding, 24);
+ constexpr Rect16 text_rect = Rect16::fromLTRB(prompt_rect.Left(), GuiDefaults::HeaderHeight + 28, prompt_rect.Right(), buttons_top);
+ #endif
+-constexpr uint16_t max_prompt_length = prompt_rect.Width() / resource_font_size(Font::small).w;
+ 
+ constexpr size_ui16_t button_grid_item_size = { buttons_rect.Width() / button_cols, buttons_rect.Height() / button_rows };
+ constexpr size_ui16_t button_size = { button_grid_item_size.w - button_padding * 2, button_grid_item_size.h - button_padding * 2 };
+@@ -138,8 +138,8 @@ DialogTextInput::DialogTextInput(Rect16 rect, EditedText &text, std::string_view
+     buttons_[focused_key].SetFocus();
+ }
+ 
+-uint16_t DialogTextInput::get_max_prompt_length() {
+-    return max_prompt_length;
++bool DialogTextInput::fits_as_prompt(const string_view_utf8 &prompt) {
++    return measure_text(prompt, Font::small) <= prompt_rect.Width();
+ };
+ 
+ bool DialogTextInput::exec(const string_view_utf8 &prompt, std::span<char> buffer, std::string_view forbidden, Keys keys) {
+diff --git a/src/gui/dialogs/dialog_text_input.hpp b/src/gui/dialogs/dialog_text_input.hpp
+index aa1c80d..282a64a 100644
+--- a/src/gui/dialogs/dialog_text_input.hpp
++++ b/src/gui/dialogs/dialog_text_input.hpp
+@@ -26,7 +26,7 @@ public:
+     /**
+      * \returns the maximum number of character that will fit into a prompt
+      */
+-    static uint16_t get_max_prompt_length();
++    static bool fits_as_prompt(const string_view_utf8 &prompt);
+ 
+     /// The first page of keys and the one behind "123"
+     enum class Keys : uint8_t {
+diff --git a/src/gui/dialogs/i_radio_button.cpp b/src/gui/dialogs/i_radio_button.cpp
+index bb77757..095e2ab 100644
+--- a/src/gui/dialogs/i_radio_button.cpp
++++ b/src/gui/dialogs/i_radio_button.cpp
+@@ -5,6 +5,7 @@
+ #include "gui.hpp"
+ #include "display.hpp"
+ #include "buza_text_button.hpp"
++#include <display_helper.h>
+ #include <gui/event/knob_event.hpp>
+ #include <client_response_texts.hpp>
+ #include <marlin_client.hpp>
+@@ -275,7 +276,7 @@ IRadioButton::Layout IRadioButton::getNormalBtnRects(size_t btn_count) const {
+ 
+     for (size_t index = 0; index < btn_count; index++) {
+         string_view_utf8 txt = _(get_response_text(responseFromIndex(index)));
+-        ret.text_widths[index] = width(ButtonFont) * static_cast<uint8_t>(txt.computeNumUtf8Chars());
++        ret.text_widths[index] = std::min<uint16_t>(measure_text(txt, ButtonFont), UINT8_MAX);
+     }
+ #if BUZA_ROT90
+     // v2: equal buttons with an 8 px gap (pre-print: 148 + 8 + 148), labels are short anyway
+@@ -342,7 +343,7 @@ static void button_draw(Rect16 rc_btn, Color back_color, Color parent_color, con
+             break;
+         }
+     }
+-    const int text_w = shown.computeNumUtf8Chars() * width(ButtonFont);
++    const int text_w = measure_text(shown, ButtonFont);
+     if (glyph && glyph_part + text_w <= rc_btn.Width()) {
+         const int x0 = rc_btn.Left() + (rc_btn.Width() - (glyph_part + text_w)) / 2;
+         display::draw_img(point_ui16(x0, rc_btn.Top() + (rc_btn.Height() - 16) / 2), *glyph, button_cl, ropfn {});
+diff --git a/src/gui/dialogs/window_edited_text.cpp b/src/gui/dialogs/window_edited_text.cpp
+index b4899e1..66a091c 100644
+--- a/src/gui/dialogs/window_edited_text.cpp
++++ b/src/gui/dialogs/window_edited_text.cpp
+@@ -8,6 +8,28 @@
+ 
+ namespace {
+ constexpr int cursor_width = 2;
++
++struct Place {
++    int row, left;
++};
++
++/// Where a character is when the lines break anywhere, the one behind the last too
++Place place_of(const string_view_utf8 &text, Font font, int width, int character) {
++    const font_t *pf = resource_font(font);
++    StringReaderUtf8 reader(text);
++    Place place { 0, 0 };
++    for (;; --character) {
++        const unichar c = reader.getUtf8Char();
++        const int advance = c ? pf->glyph(c).advance() : 0;
++        if (place.left + advance > width) {
++            place = { place.row + 1, 0 };
++        }
++        if (character == 0 || !c) {
++            return place;
++        }
++        place.left += advance;
++    }
++}
+ }
+ 
+ WindowEditedText::WindowEditedText(window_t *parent, Rect16 rect, const EditedText &text)
+@@ -22,34 +44,35 @@ void WindowEditedText::unconditionalDraw() {
+ 
+     // The cursor needs a place behind the last character too. One row is enough for the big font, it would break words.
+     const int text_width = Width() - cursor_width;
+-    const auto columns_of = [&](Font font) { return text_width / resource_font(font)->w; };
++    const auto text = string_view_utf8::MakeRAM(text_.data());
+     const auto rows_of = [&](Font font) { return font == Font::big ? 1 : Height() / resource_font(font)->h; };
+-    const auto fits = [&](Font font) { return length < columns_of(font) * rows_of(font); };
++    const auto fits = [&](Font font) { return place_of(text, font, text_width, length).row < rows_of(font); };
+     const Font font = fits(Font::big) ? Font::big : fits(Font::normal) ? Font::normal
+                                                                       : Font::small;
+-    const int columns = columns_of(font);
+     const int rows = rows_of(font);
+-    const int column_width = resource_font(font)->w;
+     const int row_height = resource_font(font)->h;
+-    const int first_row = std::max(cursor / columns - rows + 1, 0);
++    const Place cursor_place = place_of(text, font, text_width, cursor);
++    const int first_row = std::max(cursor_place.row - rows + 1, 0);
+ 
+     const int left = Left() + cursor_width / 2;
+-    const auto cell = [&](int character, int cell_width) {
+-        return Rect16(left + character % columns * column_width, Top() + (character / columns - first_row) * row_height, cell_width, row_height);
++    const auto cell = [&](Place place, int cell_width) {
++        return Rect16(left + place.left, Top() + (place.row - first_row) * row_height, cell_width, row_height);
+     };
+ 
+-    const auto text = string_view_utf8::MakeRAM(text_.data());
+-    for (int row = 0; row < rows; ++row) {
+-        const int start = (first_row + row) * columns;
+-        render_text_align(cell(start, Width() - cursor_width / 2), StringReaderUtf8(text).skip(std::min(start, length)), font,
++    for (int row = 0, start = 0; row < rows; ++row) {
++        while (start < length && place_of(text, font, text_width, start).row < first_row + row) {
++            ++start;
++        }
++        render_text_align(cell({ first_row + row, 0 }, text_width), StringReaderUtf8(text).skip(start), font,
+             GetBackColor(), COLOR_WHITE, {}, text_flags(Align_t::LeftTop(), is_multiline::no, check_overflow::no));
+     }
+     render_rect(Rect16(Left(), Top(), cursor_width / 2, Height()), GetBackColor());
++    render_rect(Rect16(left + text_width, Top(), cursor_width / 2, Height()), GetBackColor());
+     render_rect(Rect16(Left(), Top() + rows * row_height, Width(), Height() - rows * row_height), GetBackColor());
+ 
+     if (const char last[] = { text_.unfinished(), '\0' }; last[0]) {
+-        render_text_align(cell(cursor - 1, column_width), string_view_utf8::MakeRAM(last), font, GetBackColor(), COLOR_ORANGE);
++        render_text_align(cell(place_of(text, font, text_width, cursor - 1), measure_text(string_view_utf8::MakeRAM(last), font)), string_view_utf8::MakeRAM(last), font, GetBackColor(), COLOR_ORANGE);
+     }
+-    const Rect16 place = cell(cursor, cursor_width);
++    const Rect16 place = cell(cursor_place, cursor_width);
+     render_rect(Rect16(place.Left() - cursor_width / 2, place.Top(), cursor_width, row_height), text_.is_cursor_highlighted ? COLOR_ORANGE : COLOR_GRAY);
+ }
+diff --git a/src/gui/fonts.cpp b/src/gui/fonts.cpp
+index 095bc36..83c22d0 100644
+--- a/src/gui/fonts.cpp
++++ b/src/gui/fonts.cpp
+@@ -1,36 +1,6 @@
+ /// @file
+ #include <gui/fonts.hpp>
+ 
+-#include <bsod/bsod.h>
+-#include <printers.h>
+-
+ const font_t *resource_font(Font font) {
+-    switch (font) {
+-#if PRINTER_IS_PRUSA_MINI()
+-    case Font::small:
+-        return &font_regular_7x13;
+-    case Font::normal:
+-        return &font_regular_11x18;
+-    case Font::big:
+-        return &font_regular_11x18;
+-    case Font::special:
+-    #if BUZA_ROT90
+-        return &font_regular_7x13; // BUZA_ROT90 concept: 2 type sizes only, the 9x16 font (12 kB) is not linked
+-    #else
+-        return &font_regular_9x16;
+-    #endif
+-#else
+-    case Font::small:
+-        return &font_regular_9x16;
+-    case Font::normal:
+-        return &font_bold_11x19;
+-    case Font::big:
+-        return &font_bold_13x22;
+-    case Font::special:
+-        return &font_regular_9x16;
+-    case Font::large:
+-        return &font_bold_30x53;
+-#endif
+-    }
+-    bsod_unreachable();
++    return font == Font::small || font == Font::special ? &font_data::helvetica_small : &font_data::helvetica_normal;
+ }
+diff --git a/src/gui/fonts.hpp b/src/gui/fonts.hpp
+index 1804918..8ea8268 100644
+--- a/src/gui/fonts.hpp
++++ b/src/gui/fonts.hpp
+@@ -29,27 +29,6 @@ enum class Font : uint8_t {
+ using font_t = font_data::Font;
+ using font_size_t = font_data::FontSize;
+ 
+-#if PRINTER_IS_PRUSA_MINI()
+-    #if ENABLE_TRANSLATION_JA()
+-inline constexpr const font_t &font_regular_7x13 = font_data::regular_7x13_latin_and_katakana;
+-inline constexpr const font_t &font_regular_9x16 = font_data::regular_9x16_latin_and_katakana;
+-inline constexpr const font_t &font_regular_11x18 = font_data::regular_11x18_latin_and_katakana;
+-    #elif ENABLE_TRANSLATION_UK()
+-inline constexpr const font_t &font_regular_7x13 = font_data::regular_7x13_latin_and_cyrillic;
+-inline constexpr const font_t &font_regular_9x16 = font_data::regular_9x16_latin_and_cyrillic;
+-inline constexpr const font_t &font_regular_11x18 = font_data::regular_11x18_latin_and_cyrillic;
+-    #else
+-inline constexpr const font_t &font_regular_7x13 = font_data::regular_7x13_latin_and_accents;
+-inline constexpr const font_t &font_regular_9x16 = font_data::regular_9x16_latin_and_accents;
+-inline constexpr const font_t &font_regular_11x18 = font_data::regular_11x18_latin_and_accents;
+-    #endif
+-#else
+-inline constexpr const font_t &font_regular_9x16 = font_data::regular_9x16_full;
+-inline constexpr const font_t &font_bold_11x19 = font_data::bold_11x19_full;
+-inline constexpr const font_t &font_bold_13x22 = font_data::bold_13x22_full;
+-inline constexpr const font_t &font_bold_30x53 = font_data::bold_30x53_digits;
+-#endif
+-
+ const font_t *resource_font(Font id);
+ 
+ /**
+@@ -57,39 +36,10 @@ const font_t *resource_font(Font id);
+  * This can be used in constant expresisons.
+  */
+ consteval font_size_t resource_font_size(Font id) {
+-    switch (id) {
+-#if PRINTER_IS_PRUSA_MINI()
+-    case Font::small:
+-        return font_regular_7x13.size();
+-    case Font::normal:
+-    case Font::big: // Big font removed to save flash
+-        return font_regular_11x18.size();
+-    case Font::special:
+-    #if BUZA_ROT90
+-        return font_regular_7x13.size();
+-    #else
+-        return font_regular_9x16.size();
+-    #endif
+-#endif
+-
+-#if not PRINTER_IS_PRUSA_MINI()
+-    case Font::small:
+-        return font_regular_9x16.size();
+-    case Font::normal:
+-        return font_bold_11x19.size();
+-    case Font::big:
+-        return font_bold_13x22.size();
+-    case Font::special:
+-        return font_regular_9x16.size();
+-    case Font::large:
+-        return font_bold_30x53.size();
+-#endif
+-
+-    default:
+-        return { 0, 0 };
+-    }
++    return id == Font::small || id == Font::special ? font_data::helvetica_small.size() : font_data::helvetica_normal.size();
+ }
+ 
++/// Of a digit
+ inline consteval auto width(Font font) {
+     return resource_font_size(font).w;
+ }
+diff --git a/src/gui/gcode_description.cpp b/src/gui/gcode_description.cpp
+index ea3325b..a5aa86f 100644
+--- a/src/gui/gcode_description.cpp
++++ b/src/gui/gcode_description.cpp
+@@ -1,11 +1,12 @@
+ #include "gcode_description.hpp"
++#include <display_helper.h>
+ #include <cstdarg>
+ #include <guiconfig/guiconfig.h>
+ #include <span>
+ #include <bsod/bsod.h>
+ 
+ size_t description_line_t::title_width(const string_view_utf8 &title_str) {
+-    return title_str.computeNumUtf8Chars() * width(Font::small);
++    return measure_text(title_str, Font::small);
+ }
+ 
+ size_t description_line_t::value_width(const string_view_utf8 &title_str) {
+diff --git a/src/gui/gui_utils.cpp b/src/gui/gui_utils.cpp
+index 90ac468..02fd813 100644
+--- a/src/gui/gui_utils.cpp
++++ b/src/gui/gui_utils.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <str_utils.hpp>
+ #include <display.hpp>
++#include <display_helper.h>
+ #include <guiconfig/GuiDefaults.hpp>
+ #include <WindowMenuInfo.hpp>
+ #include <img_resources.hpp>
+@@ -31,7 +32,7 @@ std::optional<Font> auto_select_font(const AutoSelectFontArgs &args) {
+     while (true) {
+         StringReaderUtf8 reader(args.text);
+         const auto *res = resource_font(*fnt);
+-        const RectTextLayout layout(reader, args.rect.Width() / res->w, args.rect.Height() / res->h, args.multiline ? is_multiline::yes : is_multiline::no);
++        const RectTextLayout layout(reader, *res, args.rect.Width(), args.rect.Height() / res->h, args.multiline ? is_multiline::yes : is_multiline::no);
+ 
+         if (!layout.has_text_overflown()) {
+             return *fnt;
+@@ -79,7 +80,7 @@ uint16_t MenuItemColorSwatchExtension::compute_width() const {
+     if (color.has_value() || show_null_color) {
+         result += color_swatch_section_w;
+     }
+-    result += resource_font(font)->w * text.computeNumUtf8Chars();
++    result += measure_text(text, font);
+ 
+     return std::min(result, IWiInfo::max_extension_width());
+ }
+diff --git a/src/gui/menu_item/menu_item_select_menu.cpp b/src/gui/menu_item/menu_item_select_menu.cpp
+index 5ae2f1a..9b4b54b 100644
+--- a/src/gui/menu_item/menu_item_select_menu.cpp
++++ b/src/gui/menu_item/menu_item_select_menu.cpp
+@@ -1,5 +1,6 @@
+ #include "menu_item_select_menu.hpp"
+ 
++#include <display_helper.h>
+ #include <gui/dialogs/dialog_menu_virtual.hpp>
+ #include <MItem_tools.hpp>
+ 
+@@ -43,7 +44,7 @@ void MenuItemSelectMenu::force_set_current_item(int set) {
+ 
+     current_item_ = set;
+     value_ = build_item_text(set, value_params_);
+-    extension_width = resource_font(value_font)->w * (value_.computeNumUtf8Chars() + (GuiDefaults::MenuSwitchHasBrackets ? 2 : 0));
++    extension_width = measure_text(value_, value_font) + (GuiDefaults::MenuSwitchHasBrackets ? 2 * resource_font(value_font)->w : 0);
+ 
+     // When we do only InValidateExtension(), we only 'delete' text with new extension_width
+     // when new width is shorter, we leave part of the old text on screen, so that is why Invalidate()
+diff --git a/src/gui/screen/screen_filament_change.cpp b/src/gui/screen/screen_filament_change.cpp
+index fd65727..8a966e6 100644
+--- a/src/gui/screen/screen_filament_change.cpp
++++ b/src/gui/screen/screen_filament_change.cpp
+@@ -12,6 +12,7 @@
+ #include "text_error_url.hpp"
+ #include "window_colored_rect.hpp"
+ #include "screen_fsm.hpp"
++#include <display_helper.h>
+ #include <gui/standard_frame/frame_prompt.hpp>
+ 
+ #include <option/has_mmu2.h>
+@@ -311,7 +312,7 @@ private:
+         filament_color_icon.set_visible(has_color_to_load);
+ 
+         if (has_color_to_load) {
+-            const int16_t left_pos = (GuiDefaults::ScreenWidth - (width(Font::normal) + 1) * (filament_type_parameters.name.size() + 1 + 1) - color_size) / 2; // make the pos to be on the left of the text (+ one added space to the left of the text, + additional one for some reason makes it work )
++            const int16_t left_pos = (GuiDefaults::ScreenWidth - measure_text(filament_type_text.GetText(), Font::normal)) / 2 - color_size - width(Font::normal); // on the left of the text
+             const auto rect = filament_color_icon_rect + Rect16::X_t { static_cast<int16_t>(left_pos) };
+ 
+             filament_color_icon.SetBackColor(*filament_type_parameters.color);
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index 3381e2a..ef56d77 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -184,7 +184,7 @@ MI_FILAMENT::MI_FILAMENT(FilamentType filament_type, PreheatToolIndex tool, Preh
+     FilamentTypeGUI::setup_menu_item(filament_type, filament_name, *this, compat_report.compatibility_level());
+ 
+     ArrayStringBuilder<GetInfoLen()> sb;
+-    sb.append_printf("%3u/%-3u", filament_params.nozzle_temperature, filament_params.heatbed_temperature);
++    sb.append_printf("%u/%u", filament_params.nozzle_temperature, filament_params.heatbed_temperature);
+     ChangeInformation(sb.str());
+ }
+ 
+@@ -198,7 +198,7 @@ MI_DRY_FILAMENT::MI_DRY_FILAMENT()
+     : WiInfo(_("Dry filament")) {
+     const DryingSettings settings = config_store().buza_drying.get();
+     ArrayStringBuilder<GetInfoLen()> sb;
+-    sb.append_printf("%u/%uh ", settings.bed_temperature, settings.hours);
++    sb.append_printf("%u/%uh", settings.bed_temperature, settings.hours);
+     ChangeInformation(sb.str());
+ }
+ 
+diff --git a/src/gui/screen/screen_print_preview.cpp b/src/gui/screen/screen_print_preview.cpp
+index 8ac506e..c033fb5 100644
+--- a/src/gui/screen/screen_print_preview.cpp
++++ b/src/gui/screen/screen_print_preview.cpp
+@@ -1,4 +1,5 @@
+ #include "screen_print_preview.hpp"
++#include <display_helper.h>
+ #include <filename_type.hpp>
+ #include <buddy/filename_defs.hpp>
+ #include <standard_frame/frame_wait.hpp>
+@@ -167,12 +168,12 @@ private:
+         // print time "1h 23m 45s": Font::normal if it fits the column, else drop the seconds, else Font::small
+         const char *t = gcode.get_printing_time()[0] ? gcode.get_printing_time().data() : "-";
+         strlcpy(time_buf, t, sizeof(time_buf));
+-        if (strlen(time_buf) * width(Font::normal) > col_w) {
++        if (measure_text(string_view_utf8::MakeRAM(time_buf), Font::normal) > col_w) {
+             if (char *last = strrchr(time_buf, ' '); last && strchr(time_buf, 'h')) {
+                 *last = 0;
+             }
+         }
+-        val_time.set_font(strlen(time_buf) * width(Font::normal) > col_w ? Font::small : Font::normal);
++        val_time.set_font(measure_text(string_view_utf8::MakeRAM(time_buf), Font::normal) > col_w ? Font::small : Font::normal);
+ 
+         // material and weight of the first used extruder (the MINI has one)
+         strlcpy(material_buf, "-", sizeof(material_buf));
+diff --git a/src/gui/screen_gcode_editor.cpp b/src/gui/screen_gcode_editor.cpp
+index 60cbd60..2ec03ef 100644
+--- a/src/gui/screen_gcode_editor.cpp
++++ b/src/gui/screen_gcode_editor.cpp
+@@ -38,7 +38,7 @@ constexpr Font font = Font::small;
+ constexpr int16_t row_height = 18;
+ constexpr int16_t row_ends = 6; ///< left and right of the text, round when focused
+ constexpr int16_t text_width = GuiDefaults::ScreenWidth - GuiDefaults::MenuScrollbarWidth - 2 * row_ends;
+-constexpr int columns = text_width / width(font);
++constexpr int columns = text_width / 3; ///< the most that fit, if they are narrow
+ constexpr padding_ui8_t text_padding(0, 3, 0, 2);
+ 
+ constexpr Color edited_color = GuiDefaults::ColorButtonBack;
+@@ -305,12 +305,18 @@ void BuzaEditedLine::windowEvent(window_t *sender, GUI_event_t event, void *para
+ void BuzaEditedLine::unconditionalDraw() {
+     const Rect16 rect = draw_row_ends(GetRect(), GetBackColor(), edited_color);
+     const int cursor = text_.cursor_column();
+-    const int skipped = cursor < columns ? 0 : ((cursor - columns) / side_step + 1) * side_step;
+-    render_text_with_tail(rect, string_view_utf8::MakeRAM(text_.data()), skipped, UINT16_MAX, font, edited_color, COLOR_WHITE, COLOR_WHITE, text_padding, Align_t::LeftTop());
++    const auto text = string_view_utf8::MakeRAM(text_.data());
++    const auto width_to_cursor = [&](int from) { return measure_text(StringReaderUtf8(text).skip(from), font, cursor - from); };
++    int skipped = 0;
++    while (width_to_cursor(skipped) >= text_width) {
++        skipped += side_step;
++    }
++    render_text_with_tail(rect, text, skipped, UINT16_MAX, font, edited_color, COLOR_WHITE, COLOR_WHITE, text_padding, Align_t::LeftTop());
+ 
+-    const int16_t cursor_left = rect.Left() + (cursor - skipped) * width(font);
++    const int16_t cursor_left = rect.Left() + width_to_cursor(skipped);
+     if (const char last[] = { text_.unfinished(), '\0' }; last[0] && cursor > skipped) {
+-        render_text_align(Rect16(cursor_left - width(font), rect.Top() + text_padding.top, width(font), height(font)),
++        const int16_t last_width = measure_text(string_view_utf8::MakeRAM(last), font);
++        render_text_align(Rect16(cursor_left - last_width, rect.Top() + text_padding.top, last_width, height(font)),
+             string_view_utf8::MakeRAM(last), font, edited_color, COLOR_ORANGE);
+     }
+     render_rect(Rect16(cursor_left - 1, rect.Top() + 1, 2, row_height - 2), text_.is_cursor_highlighted ? COLOR_ORANGE : COLOR_WHITE);
+diff --git a/src/gui/screen_network_setup.cpp b/src/gui/screen_network_setup.cpp
+index a67c895..28f92a8 100644
+--- a/src/gui/screen_network_setup.cpp
++++ b/src/gui/screen_network_setup.cpp
+@@ -36,7 +36,7 @@ bool display_password_input(std::span<const char> ssid, std::span<char> password
+     auto prompt = _(text_password).formatted(params, ssid.data());
+ 
+     // if SSID is too long, use default
+-    if (prompt.computeNumUtf8Chars() > DialogTextInput::get_max_prompt_length()) {
++    if (!DialogTextInput::fits_as_prompt(prompt)) {
+         _(text_password).formatted(params, "Wi-fi");
+     }
+ 
+diff --git a/src/gui/standard_frame/frame_qr_prompt.cpp b/src/gui/standard_frame/frame_qr_prompt.cpp
+index 086e7af..92df6e2 100644
+--- a/src/gui/standard_frame/frame_qr_prompt.cpp
++++ b/src/gui/standard_frame/frame_qr_prompt.cpp
+@@ -1,5 +1,6 @@
+ #include "frame_qr_prompt.hpp"
+ 
++#include <display_helper.h>
+ #include <img_resources.hpp>
+ #include <guiconfig/wizard_config.hpp>
+ #include <find_error.hpp>
+@@ -114,7 +115,7 @@ void FrameQRPrompt::layout_contents() {
+     title_line.set_visible(has_title);
+     const int16_t text_top = has_title ? GuiDefaults::DialogTextTop : GuiDefaults::DialogTextTopNoTitle;
+     const int16_t link_top = f.Top() + f.Height() - 8 - row;
+-    const int16_t link_left = GuiDefaults::DialogMargin + sizeof(txt_details_en) * width(Font::small); // the terminator is the space
++    const int16_t link_left = GuiDefaults::DialogMargin + measure_text(details.GetText(), Font::small) + 4;
+     details.SetRect(Rect16(GuiDefaults::DialogMargin, link_top, link_left - GuiDefaults::DialogMargin, row));
+     link.SetRect(Rect16(link_left, link_top, GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - link_left, row));
+     info.SetRect(Rect16(GuiDefaults::DialogMargin, text_top, GuiDefaults::DialogWidth, link_top - text_top));
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index 9bf5a6d..ab1517d 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -354,7 +354,7 @@ void WindowFileBrowser::show_properties(const char *path) {
+         const bool is_big = st.st_size >= 1'000'000;
+         const unsigned tenth = is_big ? 100'000 : 100;
+         const unsigned tenths = (st.st_size + tenth - 1) / tenth;
+-        details.append_printf("\nType     %s\nSize     %u.%u %s", filename_is_bgcode(name) ? "Binary G-code" : "G-code",
++        details.append_printf("\nType: %s\nSize: %u.%u %s", filename_is_bgcode(name) ? "Binary G-code" : "G-code",
+             tenths / 10, tenths % 10, is_big ? "MB" : "kB");
+     } else {
+         unsigned files = 0;
+@@ -365,7 +365,7 @@ void WindowFileBrowser::show_properties(const char *path) {
+             }
+             closedir(dir);
+         }
+-        details.append_printf("\nFolders  %u\nFiles    %u", folders, files);
++        details.append_printf("\nFolders: %u\nFiles: %u", folders, files);
+     }
+     details.append_printf("\nChanged  %d.%d.%d %02d:%02d", changed.tm_mday, changed.tm_mon + 1, changed.tm_year + 1900, changed.tm_hour, changed.tm_min);
+ 
+diff --git a/src/gui/window_header.cpp b/src/gui/window_header.cpp
+index 747dad4..0f0f149 100644
+--- a/src/gui/window_header.cpp
++++ b/src/gui/window_header.cpp
+@@ -36,7 +36,7 @@ constexpr Rect16::Width_t base_w { 16 };
+ static_assert(height(GuiDefaults::HeaderTextFont) <= GuiDefaults::HeaderItemHeight, "Text wouldn't fit into header");
+ static_assert(GuiDefaults::HeaderTextExtraPaddingTop <= GuiDefaults::HeaderPadding.bottom, "Text wouldn't fit into header");
+ 
+-constexpr Rect16::Width_t transfer_val_w { width(GuiDefaults::HeaderTextFont) * 4 };
++constexpr Rect16::Width_t transfer_val_w { width(GuiDefaults::HeaderTextFont) * 5 };
+ constexpr Rect16::Width_t time_24h_w { width(GuiDefaults::HeaderTextFont) * 5 };
+ constexpr Rect16::Width_t time_12h_w { width(GuiDefaults::HeaderTextFont) * 8 };
+ 
+diff --git a/src/gui/wizard/selftest_view_item_text.cpp b/src/gui/wizard/selftest_view_item_text.cpp
+index d63315a..5838ccb 100644
+--- a/src/gui/wizard/selftest_view_item_text.cpp
++++ b/src/gui/wizard/selftest_view_item_text.cpp
+@@ -36,8 +36,8 @@ static constexpr Font font = GuiDefaults::DefaultFont;
+ 
+ Rect16::Height_t SelfTestViewText::CalculateHeight(const string_view_utf8 &txt, is_multiline multiln, Rect16::Width_t width) {
+     StringReaderUtf8 reader(txt);
+-    const auto layout = RectTextLayout(reader, width / ::width(font), 255, multiln);
+-    return layout.get_height_in_chars() * ::height(font);
++    const auto layout = RectTextLayout(reader, *resource_font(font), width, 255, multiln);
++    return layout.get_line_count() * ::height(font);
+ }
+ 
+ void SelfTestViewText::render(Rect16 rc) const {
+diff --git a/src/guiapi/include/display.hpp b/src/guiapi/include/display.hpp
+index b7a1ed2..83173cc 100644
+--- a/src/guiapi/include/display.hpp
++++ b/src/guiapi/include/display.hpp
+@@ -52,18 +52,16 @@ struct BorrowBuffer {
+     operator uint8_t *() { return buffer; }
+ };
+ 
+-/// Native colours of the 16 coverage levels of a glyph pixel, from background to foreground.
+-///
+-/// Blending is costly, so build one per run of text in the same colours rather than one per
+-/// glyph.
++/// Native colours from the background to the ink
+ struct GlyphPalette {
+     GlyphPalette(Color clr_bg, Color clr_fg);
+ 
+-    std::array<uint32_t, 16> native;
++    std::array<uint32_t, font_data::Font::levels> native;
+ };
+ 
+ uint32_t buffer_pixel_size();
+-void store_char_in_buffer(uint16_t char_cnt, uint16_t curr_char_idx, unichar c, const font_t *pf, const GlyphPalette &palette);
++/// \param left column of a strip that is \p strip_width wide
++void store_glyph_in_buffer(int left, int strip_width, const font_t &font, const font_data::Glyph &glyph, const GlyphPalette &palette);
+ void draw_from_buffer(point_ui16_t pt, uint16_t w, uint16_t h);
+ 
+ } // namespace display
+diff --git a/src/guiapi/include/display_helper.h b/src/guiapi/include/display_helper.h
+index 5617e1e..1c7cad1 100644
+--- a/src/guiapi/include/display_helper.h
++++ b/src/guiapi/include/display_helper.h
+@@ -21,6 +21,10 @@
+  */
+ size_ui16_t calculate_text_size(const string_view_utf8 &str, const Font font, is_multiline multiline);
+ 
++/// Width of a text on one line, or only of its first \p characters
++uint16_t measure_text(const string_view_utf8 &text, Font font, size_t characters = SIZE_MAX);
++uint16_t measure_text(const StringReaderUtf8 &text, Font font, size_t characters = SIZE_MAX);
++
+ /**
+  * @brief Renders multiline / singleline text on the display
+  * @param rc                Specified rectangle
+diff --git a/src/guiapi/include/glyph_store.hpp b/src/guiapi/include/glyph_store.hpp
+index e38e1d6..6d43724 100644
+--- a/src/guiapi/include/glyph_store.hpp
++++ b/src/guiapi/include/glyph_store.hpp
+@@ -6,6 +6,8 @@
+ #include <cstring>
+ #include <span>
+ 
++#include <font_data/font_data.hpp>
++
+ namespace display {
+ 
+ /// Store one pixel of PIXEL_SIZE bytes from the low bytes of a native colour.
+@@ -24,51 +26,22 @@ void store_pixel(uint8_t *dst, uint32_t native_clr) {
+     }
+ }
+ 
+-/// Store two adjacent pixels in as few stores as the pixel size allows: one word for 2-byte
+-/// pixels, a word and a halfword for 3-byte ones, two words for the 4-byte unit-test mock.
+-///
+-/// The colours are or-ed together, so neither may use bits above PIXEL_SIZE bytes.
+-template <size_t PIXEL_SIZE>
+-void store_pixel_pair(uint8_t *dst, uint32_t first, uint32_t second) {
+-    static_assert(PIXEL_SIZE >= 2 && PIXEL_SIZE <= 4, "2 (RGB565), 3 (RGB666) or 4 (unit-test mock) bytes per pixel");
+-    if constexpr (PIXEL_SIZE == 4) {
+-        memcpy(dst, &first, sizeof(first));
+-        memcpy(dst + sizeof(first), &second, sizeof(second));
+-    } else {
+-        const uint32_t head = first | (second << (8 * PIXEL_SIZE));
+-        memcpy(dst, &head, sizeof(head));
+-        if constexpr (PIXEL_SIZE == 3) {
+-            const uint16_t tail = second >> 8;
+-            memcpy(dst + sizeof(head), &tail, sizeof(tail));
+-        }
+-    }
+-}
+-
+-/// Colour a glyph into a strip of a display buffer.
+-///
+-/// The glyph bitmap holds 4 bits of coverage per pixel, first pixel in the high nibble, rows
+-/// packed without padding - a row of an odd-width glyph starts in the middle of a byte.
+-/// @param row_stride bytes between vertically adjacent pixels; a strip holding several glyphs
+-///        side by side is wider than one glyph
+-/// @param native native colour of each coverage level, using no bits above PIXEL_SIZE bytes
++/// Colour a letter with the empty columns around it
++/// @param row_stride bytes between two rows
++/// @param native colours from the background to the ink
+ template <size_t PIXEL_SIZE>
+-void store_glyph(uint8_t *top_left, size_t row_stride, const uint8_t *bitmap, int w, int h, std::span<const uint32_t, 16> native) {
+-    bool low_nibble_next = false;
+-    for (int y = 0; y < h; ++y) {
++void store_glyph(uint8_t *top_left, size_t row_stride, const font_data::Font &font, const font_data::Glyph &glyph, std::span<const uint32_t, font_data::Font::levels> native) {
++    const uint8_t *bitmap = font.bitmap + glyph.offset;
++    unsigned pixel = 0;
++    for (unsigned y = 0; y < font.h; ++y) {
+         uint8_t *dst = top_left + y * row_stride;
+-        int left = w;
+-        if (low_nibble_next) {
+-            store_pixel<PIXEL_SIZE>(dst, native[*bitmap++ & 0x0f]);
+-            dst += PIXEL_SIZE;
+-            --left;
+-        }
+-        for (; left >= 2; left -= 2, dst += 2 * PIXEL_SIZE) {
+-            const uint8_t byte = *bitmap++;
+-            store_pixel_pair<PIXEL_SIZE>(dst, native[byte >> 4], native[byte & 0x0f]);
+-        }
+-        low_nibble_next = left;
+-        if (low_nibble_next) {
+-            store_pixel<PIXEL_SIZE>(dst, native[*bitmap >> 4]);
++        const bool has_ink = y - glyph.top < glyph.height;
++        for (unsigned x = 0; x < unsigned(glyph.advance()); ++x, dst += PIXEL_SIZE) {
++            unsigned coverage = 0;
++            if (has_ink && x - glyph.left < glyph.width) {
++                coverage = font_data::Font::coverage(bitmap, pixel++);
++            }
++            store_pixel<PIXEL_SIZE>(dst, native[coverage]);
+         }
+     }
+ }
+diff --git a/src/guiapi/include/text_roll.hpp b/src/guiapi/include/text_roll.hpp
+index 109fb73..a67274a 100644
+--- a/src/guiapi/include/text_roll.hpp
++++ b/src/guiapi/include/text_roll.hpp
+@@ -15,7 +15,7 @@ private:
+     static constexpr uint32_t wait_after_roll_ms = 1000;
+ #if BUZA_ROT90
+     static constexpr uint32_t wait_after_hand_ms = 2000;
+-    static constexpr int chars_per_hand_step = 2;
++    static constexpr int px_per_hand_step = 16;
+ #endif
+ 
+     enum class phase_t : uint8_t {
+@@ -29,32 +29,30 @@ private:
+     };
+ 
+     uint16_t phase_progress;
+-    uint16_t draw_progress;
+-    uint16_t hidden_char_cnt;
+-    uint16_t count;
++    uint16_t draw_progress; ///< by how much the text has moved [pixels]
++    uint16_t hidden_px; ///< by how much it can
+     phase_t phase;
+-    uint8_t px_cd;
+-    uint8_t font_w;
+ #if BUZA_ROT90
+-    /// BUZA_ROT90: hold at the start of the text in 100 ms units (default = Prusa's 300 ms). Sits in the padding
+-    /// byte after font_w, so sizeof stays 12 and the menu items' roll costs nothing.
++    /// BUZA_ROT90: hold at the start of the text in 100 ms units (default = Prusa's 300 ms)
+     uint8_t wait_before_100ms = wait_before_roll_ms / 100;
+ #endif
+ 
+     static size_t instance_counter;
+ 
+-    static uint16_t meas(Rect16 rc, const string_view_utf8 &text, Font font, padding_ui8_t padding);
++    /// Only whole characters are drawn, the rest of a half of one is empty
++    struct Start {
++        uint16_t characters; ///< not visible any more
++        uint16_t gap; ///< [pixels]
++    };
++    Start start(const string_view_utf8 &text, Font font) const;
+ 
+ public:
+     txtroll_t()
+         // rect has default ctor
+         : phase_progress(0)
+         , draw_progress(0)
+-        , hidden_char_cnt(0)
+-        , count(0)
+-        , phase(phase_t::uninitialized)
+-        , px_cd(0)
+-        , font_w(0) { ++instance_counter; }
++        , hidden_px(0)
++        , phase(phase_t::uninitialized) { ++instance_counter; }
+ 
+     ~txtroll_t() { --instance_counter; }
+ 
+diff --git a/src/guiapi/src/WindowMenuInfo.cpp b/src/guiapi/src/WindowMenuInfo.cpp
+index dbfad6f..5413b5a 100644
+--- a/src/guiapi/src/WindowMenuInfo.cpp
++++ b/src/guiapi/src/WindowMenuInfo.cpp
+@@ -17,7 +17,7 @@ uint16_t IWiInfo::max_extension_width() {
+ }
+ 
+ void IWiInfo::update_extension_width() {
+-    uint16_t new_width = value_.computeNumUtf8Chars() * width(font);
++    uint16_t new_width = measure_text(value_, font) + GuiDefaults::MenuPaddingSpecial.left + GuiDefaults::MenuPaddingSpecial.right;
+ 
+     if (!GetLabel().isNULLSTR()) {
+         // Make sure there is enough space for at least a few characters of the label
+diff --git a/src/guiapi/src/WindowMenuSpin.cpp b/src/guiapi/src/WindowMenuSpin.cpp
+index 70cc1b8..87fe220 100644
+--- a/src/guiapi/src/WindowMenuSpin.cpp
++++ b/src/guiapi/src/WindowMenuSpin.cpp
+@@ -16,6 +16,8 @@
+     #include <gui/event/touch_event.hpp>
+ #endif
+ 
++static constexpr Font TheFont = GuiDefaults::MenuSpinHasUnits ? GuiDefaults::FontMenuSpecial : GuiDefaults::FontMenuItems;
++
+ WiSpin::WiSpin(float value, const NumericInputConfig &config, const string_view_utf8 &label, const img::Resource *id_icon, is_enabled_t enabled, is_hidden_t hidden)
+     : IWindowMenuItem(label, calculateExtensionWidth(config), id_icon, enabled, hidden)
+     , config_(config)
+@@ -79,7 +81,7 @@ Rect16 WiSpin::getUnitRect(Rect16 extension_rect) const {
+         const auto unit = config_.unit_str();
+         const unichar uchar = unit.getFirstUtf8Char();
+         size_t half_space_padding = (uchar == 0 || uchar == 0xB0) ? 0 : unit__half_space_padding;
+-        Rect16::Width_t unit_width = unit.computeNumUtf8Chars() * width(GuiDefaults::FontMenuSpecial) + Rect16::Width_t(half_space_padding);
++        Rect16::Width_t unit_width = measure_text(unit, TheFont) + Rect16::Width_t(half_space_padding);
+         unit_width = unit_width + GuiDefaults::MenuPaddingSpecial.left + GuiDefaults::MenuPaddingSpecial.right;
+         ret = unit_width;
+     } else {
+@@ -89,8 +91,6 @@ Rect16 WiSpin::getUnitRect(Rect16 extension_rect) const {
+     return ret;
+ }
+ 
+-static constexpr Font TheFont = GuiDefaults::MenuSpinHasUnits ? GuiDefaults::FontMenuSpecial : GuiDefaults::FontMenuItems;
+-
+ void WiSpin::printExtension(Rect16 extension_rect, Color color_text, Color color_back, [[maybe_unused]] ropfn raster_op) const {
+ 
+     const string_view_utf8 spin_txt = string_view_utf8::MakeRAM(text_buffer_.data());
+@@ -112,7 +112,7 @@ void WiSpin::printExtension(Rect16 extension_rect, Color color_text, Color color
+     unichar ch = spin_txt.getFirstUtf8Char();
+     if (ch > 57 || (ch < 48 && ch != '-' && ch != '+')) { // first character is not a number (or +-). This is necessary because "Off" is translated
+         uint16_t curr_width = extension_rect.Width();
+-        uint16_t off_opt_width = width(TheFont) * spin_txt.computeNumUtf8Chars() + extension_padding.left + extension_padding.right;
++        uint16_t off_opt_width = measure_text(spin_txt, TheFont) + extension_padding.left + extension_padding.right;
+         if (curr_width < off_opt_width) {
+             extension_rect -= Rect16::Left_t(off_opt_width - curr_width);
+             extension_rect = Rect16::Width_t(off_opt_width);
+@@ -144,14 +144,14 @@ Rect16::Width_t WiSpin::calculateExtensionWidth(const NumericInputConfig &config
+         if (GuiDefaults::MenuUseFixedUnitWidth) {
+             return GuiDefaults::MenuUseFixedUnitWidth;
+         }
+-        ret += unit_len * width(GuiDefaults::FontMenuSpecial);
++        ret += measure_text(unit, TheFont);
+         ret += GuiDefaults::MenuPaddingSpecial.left + GuiDefaults::MenuPaddingSpecial.right;
+         const unichar uchar = unit.getFirstUtf8Char();
+         half_space = uchar == '\xB0' ? 0 : unit__half_space_padding;
+     }
+ 
+     if (config.special_value.has_value()) {
+-        ret = std::max<size_t>(ret, _(config.special_value_str).computeNumUtf8Chars() * width(TheFont));
++        ret = std::max<size_t>(ret, measure_text(_(config.special_value_str), TheFont));
+     }
+ 
+     ret += Padding.left + Padding.right + half_space;
+diff --git a/src/guiapi/src/display_ex.cpp b/src/guiapi/src/display_ex.cpp
+index 615fa2c..b7035e5 100644
+--- a/src/guiapi/src/display_ex.cpp
++++ b/src/guiapi/src/display_ex.cpp
+@@ -181,36 +181,11 @@ static inline void store_to_buffer(uint8_t *buffer, Rect16 rect, uint16_t artefa
+ 
+ LOG_COMPONENT_REF(GUI);
+ 
+-#if 0
+-    // #error dead code found by automatic analyses (see BFW-5461)
+-struct StoreCharInBufferMeasure {
+-    const font_t *font;
+-    const uint32_t cyccnt;
+-    explicit StoreCharInBufferMeasure(const font_t *font_)
+-        : font { font_ }
+-        , cyccnt { DWT->CYCCNT } {}
+-    ~StoreCharInBufferMeasure() {
+-        const auto w = font->w;
+-        const auto h = font->h;
+-        log_info(GUI, "store_char_in_buffer %dx%d -> %lu", w, h, DWT->CYCCNT - cyccnt);
+-    }
+-};
+-#else
+-struct StoreCharInBufferMeasure {
+-    StoreCharInBufferMeasure(...) {}
+-};
+-#endif
+-
+ namespace display {
+ 
+ GlyphPalette::GlyphPalette(Color clr_bg, Color clr_fg) {
+-    const size_t levels = native.size() - 1;
+-    for (size_t i = 0; i < native.size(); i++) {
+-        native[i] = color_to_native(Color::from_raw(color_alpha(clr_bg.raw, clr_fg.raw, 255 * i / levels)));
+-        // Pixel pairs are or-ed into one word, so a colour must not spill past its pixel size
+-        if constexpr (BuffNATIVE_PIXEL_SIZE < 4) {
+-            native[i] &= (1u << 8 * BuffNATIVE_PIXEL_SIZE) - 1;
+-        }
++    for (size_t i = 0; i < native.size(); ++i) {
++        native[i] = color_to_native(Color::from_raw(color_alpha(clr_bg.raw, clr_fg.raw, 255 * i / (native.size() - 1))));
+     }
+ }
+ 
+@@ -218,17 +193,14 @@ GlyphPalette::GlyphPalette(Color clr_bg, Color clr_fg) {
+ /// \param clr_bg background color
+ /// \param clr_fg font/foreground color
+ void draw_char(point_ui16_t pt, unichar c, const font_t *pf, Color clr_bg, Color clr_fg) {
+-    store_char_in_buffer(1, 0, c, pf, GlyphPalette(clr_bg, clr_fg));
+-    draw_from_buffer(pt, pf->w, pf->h);
++    const auto &glyph = pf->glyph(c);
++    store_glyph_in_buffer(0, glyph.advance(), *pf, glyph, GlyphPalette(clr_bg, clr_fg));
++    draw_from_buffer(pt, glyph.advance(), pf->h);
+ }
+ 
+-void store_char_in_buffer(uint16_t char_cnt, uint16_t curr_char_idx, unichar c, const font_t *pf, const GlyphPalette &palette) {
+-    [[maybe_unused]] StoreCharInBufferMeasure measure { pf };
+-
++void store_glyph_in_buffer(int left, int strip_width, const font_t &font, const font_data::Glyph &glyph, const GlyphPalette &palette) {
+     BorrowBuffer buffer;
+-    const size_t glyph_row_size = pf->w * BuffNATIVE_PIXEL_SIZE;
+-    store_glyph<BuffNATIVE_PIXEL_SIZE>(buffer.buffer + curr_char_idx * glyph_row_size, char_cnt * glyph_row_size,
+-        pf->character_bitmap(c), pf->w, pf->h, palette.native);
++    store_glyph<BuffNATIVE_PIXEL_SIZE>(buffer.buffer + left * BuffNATIVE_PIXEL_SIZE, strip_width * BuffNATIVE_PIXEL_SIZE, font, glyph, palette.native);
+ }
+ 
+ /// Draws a rectangle boundary of defined color
+diff --git a/src/guiapi/src/display_helper.cpp b/src/guiapi/src/display_helper.cpp
+index 9c31eb1..4505454 100644
+--- a/src/guiapi/src/display_helper.cpp
++++ b/src/guiapi/src/display_helper.cpp
+@@ -45,32 +45,56 @@ void fill_between_rectangles(const Rect16 *r_out, const Rect16 *r_in, Color colo
+ size_ui16_t calculate_text_size(const string_view_utf8 &str, const Font font, is_multiline multiline) {
+     const auto *pf = resource_font(font);
+     StringReaderUtf8 reader(str);
+-    const auto layout = RectTextLayout(reader, 255, 255, multiline);
++    const auto layout = RectTextLayout(reader, *pf, UINT16_MAX, UINT8_MAX, multiline);
+     debug_assert(!layout.has_text_overflown());
+-    return size_ui16_t(layout.get_width_in_chars() * pf->w, layout.get_height_in_chars() * pf->h);
++    return size_ui16_t(layout.get_width(), layout.get_line_count() * pf->h);
++}
++
++uint16_t measure_text(const string_view_utf8 &text, Font font, size_t characters) {
++    return measure_text(StringReaderUtf8(text), font, characters);
++}
++
++uint16_t measure_text(const StringReaderUtf8 &text, Font font, size_t characters) {
++    const auto *pf = resource_font(font);
++    auto reader = text.copy();
++    uint16_t width = 0;
++    unichar c;
++    while (characters-- > 0 && (c = reader.getUtf8Char())) {
++        width += pf->glyph(c).advance();
++    }
++    return width;
+ }
+ 
+ void render_line(StringReaderUtf8 &reader, uint8_t chars_to_print, Rect16 rc, const font_t *pf, const display::GlyphPalette &palette) {
+-    const uint16_t buff_char_capacity = display::buffer_pixel_size() / (pf->w * pf->h);
+-    debug_assert(buff_char_capacity > 0 && "Buffer needs to take at least one character");
+-    point_ui16_t pt = point_ui16(rc.Left(), rc.Top());
+-
+-    uint8_t chars_left = chars_to_print;
+-    while (chars_left > 0) {
+-        const uint8_t char_cnt = std::min(static_cast<uint16_t>(chars_left), buff_char_capacity);
+-        // Storing text in the display buffer
+-        // It has to know how many chars will be stored to correctly compute display buffer offsets
+-        for (uint8_t j = 0; j < char_cnt; j++) {
+-            const unichar c = reader.getUtf8Char();
+-            if (c == '\n' || c == '\0') {
+-                bsod("Bad RectTextLayout");
++    // Strips as wide as the display buffer allows, a letter is never cut
++    const int max_width = display::buffer_pixel_size() / pf->h;
++    std::array<const font_data::Glyph *, 32> glyphs;
++    const font_data::Glyph *next = nullptr;
++    int left = rc.Left();
++    while (chars_to_print > 0 || next) {
++        size_t count = 0;
++        int width = 0;
++        while (next || chars_to_print > 0) {
++            if (!next) {
++                const unichar c = reader.getUtf8Char();
++                if (c == '\n' || c == '\0') {
++                    bsod("Bad RectTextLayout");
++                }
++                --chars_to_print;
++                next = &pf->glyph(c);
+             }
+-            display::store_char_in_buffer(char_cnt, j, c, pf, palette);
++            if (count == glyphs.size() || width + next->advance() > max_width) {
++                break;
++            }
++            glyphs[count++] = next;
++            width += next->advance();
++            next = nullptr;
++        }
++        for (size_t i = 0, x = 0; i < count; x += glyphs[i++]->advance()) {
++            display::store_glyph_in_buffer(x, width, *pf, *glyphs[i], palette);
+         }
+-        // Drawing from the buffer
+-        chars_left -= char_cnt;
+-        display::draw_from_buffer(pt, char_cnt * pf->w, pf->h);
+-        pt.x += char_cnt * pf->w;
++        display::draw_from_buffer(point_ui16(left, rc.Top()), width, pf->h);
++        left += width;
+     }
+ }
+ 
+@@ -85,26 +109,26 @@ void render_text_align(Rect16 rc, StringReaderUtf8 &reader, const Font f, Color
+     rc_pad.CutPadding(padding);
+ 
+     auto reader_copy = reader.copy();
+-    const RectTextLayout layout = RectTextLayout(reader_copy, rc_pad.Width() / font->w, rc_pad.Height() / font->h, flags.multiline);
++    const RectTextLayout layout = RectTextLayout(reader_copy, *font, rc_pad.Width(), rc_pad.Height() / font->h, flags.multiline);
+ 
+     debug_assert(flags.overflow == check_overflow::no || !layout.has_text_overflown());
+ 
+-    if (layout.get_width_in_chars() == 0 || layout.get_height_in_chars() == 0) {
++    if (layout.get_width() == 0) {
+         if (fill_rect) {
+             display::fill_rect(rc, clr_bg);
+         }
+         return;
+     }
+ 
+-    Rect16 rc_txt = Rect16(0, 0, layout.get_width_in_chars() * font->w, layout.get_height_in_chars() * font->h);
++    Rect16 rc_txt = Rect16(0, 0, layout.get_width(), layout.get_line_count() * font->h);
+     rc_txt.Align(rc_pad, flags.align);
+     rc_pad = rc_txt.Intersection(rc_pad); ///  set padding rect to new value, crop the rectangle if the text is too long
+     const display::GlyphPalette palette(clr_bg, clr_fg);
+ 
+-    for (size_t i = 0; i < layout.get_height_in_chars(); ++i) {
++    for (size_t i = 0; i < layout.get_line_count(); ++i) {
+         Rect16 rect_to_align(rc_pad.Left(), rc_pad.Top() + i * font->h, rc_pad.Width(), font->h);
+         const size_t line_char_cnt = layout.get_line_characters(i);
+-        Rect16 line_rect(0, 0, font->w * line_char_cnt, font->h);
++        Rect16 line_rect(0, 0, layout.get_line_width(i), font->h);
+         line_rect.Align(rect_to_align, flags.align);
+ 
+         // in front of line
+@@ -134,13 +158,12 @@ void render_text_align(Rect16 rc, StringReaderUtf8 &reader, const Font f, Color
+ 
+ void render_text_with_tail(Rect16 rc, const string_view_utf8 &text, uint16_t skip, uint16_t tail_from, Font font, Color clr_bg, Color clr_fg, Color clr_tail, padding_ui8_t padding, Align_t align) {
+     const text_flags flags(align, is_multiline::no, check_overflow::no);
+-    const int char_w = resource_font(font)->w;
+     const int head_chars = std::max(tail_from - skip, 0);
+-    const int head_w = padding.left + head_chars * char_w;
+     StringReaderUtf8 reader(text);
+     reader.skip(skip);
++    const int head_w = padding.left + measure_text(reader, font, head_chars);
+ 
+-    if (head_chars > 0 && head_w + padding.right + char_w <= rc.Width()) {
++    if (head_chars > 0 && head_w + padding.right + resource_font(font)->w <= rc.Width()) {
+         // both parts are visible
+         const Rect16 head(rc.Left(), rc.Top(), head_w, rc.Height());
+         render_text_align(head, reader, font, clr_bg, clr_fg, padding_ui8_t(padding.left, padding.top, 0, padding.bottom), flags);
+diff --git a/src/guiapi/src/text_roll.cpp b/src/guiapi/src/text_roll.cpp
+index 9e33920..ccb1d60 100644
+--- a/src/guiapi/src/text_roll.cpp
++++ b/src/guiapi/src/text_roll.cpp
+@@ -35,9 +35,7 @@ invalidate_t txtroll_t::Tick() {
+         break;
+     case phase_t::init_roll:
+         draw_progress = 0;
+-        px_cd = 0;
+-        count = hidden_char_cnt;
+-        phase = hidden_char_cnt == 0 ? phase_t::idle : phase_t::wait_before_roll;
++        phase = hidden_px == 0 ? phase_t::idle : phase_t::wait_before_roll;
+         ret = invalidate_t::yes;
+ #if BUZA_ROT90
+         phase_progress = (wait_before_100ms * 100 + base_tick_ms - 1) / base_tick_ms;
+@@ -53,15 +51,9 @@ invalidate_t txtroll_t::Tick() {
+         }
+         break;
+     case phase_t::go:
+-        if (count > 0 || px_cd > 0) {
+-            if (px_cd == 0) {
+-                px_cd = font_w;
+-                count--;
+-                draw_progress++;
+-            }
+-            px_cd--;
++        if (draw_progress < hidden_px) {
++            draw_progress++;
+         } else {
+-            px_cd = 0;
+             phase = phase_t::wait_after_roll;
+             phase_progress = (wait_after_roll_ms + base_tick_ms - 1) / base_tick_ms;
+         }
+@@ -80,11 +72,10 @@ invalidate_t txtroll_t::Tick() {
+ 
+ #if BUZA_ROT90
+ bool txtroll_t::scroll(int steps) {
+-    if (phase == phase_t::uninitialized || hidden_char_cnt == 0) {
++    if (phase == phase_t::uninitialized || hidden_px == 0) {
+         return false;
+     }
+-    draw_progress = std::clamp<int>(draw_progress + steps * chars_per_hand_step, 0, hidden_char_cnt);
+-    px_cd = 0;
++    draw_progress = std::clamp<int>(draw_progress + steps * px_per_hand_step, 0, hidden_px);
+     phase = phase_t::wait_after_roll;
+     phase_progress = wait_after_hand_ms / base_tick_ms;
+     return true;
+@@ -92,31 +83,38 @@ bool txtroll_t::scroll(int steps) {
+ #endif
+ 
+ void txtroll_t::Init(const Rect16 &rect, const string_view_utf8 &text, Font font, padding_ui8_t padding) {
+-    hidden_char_cnt = meas(rect, text, font, padding);
+-    font_w = resource_font(font)->w;
++    hidden_px = std::max(measure_text(text, font) + padding.left + padding.right - rect.Width(), 0);
+     phase = phase_t::init_roll;
+ }
+ 
++txtroll_t::Start txtroll_t::start(const string_view_utf8 &text, Font font) const {
++    const font_t *pf = resource_font(font);
++    StringReaderUtf8 reader(text);
++    uint16_t characters = 0;
++    int width = 0;
++    while (width < draw_progress) {
++        const unichar c = reader.getUtf8Char();
++        if (!c) {
++            break;
++        }
++        width += pf->glyph(c).advance();
++        ++characters;
++    }
++    return { characters, uint16_t(std::max(width - draw_progress, 0)) };
++}
++
+ void txtroll_t::render_text(const Rect16 &rect, const string_view_utf8 &text, Font font, Color clr_back, Color clr_text, padding_ui8_t padding, Align_t alignment) const {
+-    const Rect16 text_rect = Rect16(rect.Left() + px_cd, rect.Top(), rect.Width() - px_cd, rect.Height());
+-    render_text_align(text_rect, StringReaderUtf8(text).skip(draw_progress), font, clr_back, clr_text, padding, text_flags(alignment, is_multiline::no, check_overflow::no), true);
+-    display::fill_rect(Rect16(rect.Left(), rect.Top(), px_cd, rect.Height()), clr_back);
++    const auto [characters, gap] = start(text, font);
++    const Rect16 text_rect = Rect16(rect.Left() + gap, rect.Top(), rect.Width() - gap, rect.Height());
++    render_text_align(text_rect, StringReaderUtf8(text).skip(characters), font, clr_back, clr_text, padding, text_flags(alignment, is_multiline::no, check_overflow::no), true);
++    display::fill_rect(Rect16(rect.Left(), rect.Top(), gap, rect.Height()), clr_back);
+ }
+ 
+ #if BUZA_ROT90
+ void txtroll_t::render_text(const Rect16 &rect, const string_view_utf8 &text, Font font, Color clr_back, Color clr_text, padding_ui8_t padding, Align_t alignment, uint16_t tail_from, Color clr_tail) const {
+-    const Rect16 text_rect = Rect16(rect.Left() + px_cd, rect.Top(), rect.Width() - px_cd, rect.Height());
+-    render_text_with_tail(text_rect, text, draw_progress, tail_from, font, clr_back, clr_text, clr_tail, padding, alignment);
+-    display::fill_rect(Rect16(rect.Left(), rect.Top(), px_cd, rect.Height()), clr_back);
++    const auto [characters, gap] = start(text, font);
++    const Rect16 text_rect = Rect16(rect.Left() + gap, rect.Top(), rect.Width() - gap, rect.Height());
++    render_text_with_tail(text_rect, text, characters, tail_from, font, clr_back, clr_text, clr_tail, padding, alignment);
++    display::fill_rect(Rect16(rect.Left(), rect.Top(), gap, rect.Height()), clr_back);
+ }
+ #endif
+-
+-uint16_t txtroll_t::meas(Rect16 rc, const string_view_utf8 &text, Font font, padding_ui8_t padding) {
+-    rc.CutPadding(padding);
+-    const auto font_w = resource_font(font)->w;
+-    uint16_t meas_x = 0, len = text.computeNumUtf8Chars();
+-    if (len * font_w > rc.Width()) {
+-        meas_x = len - rc.Width() / font_w;
+-    }
+-    return meas_x;
+-}
+diff --git a/src/guiapi/src/window_text.cpp b/src/guiapi/src/window_text.cpp
+index e3d01c1..9ecf550 100644
+--- a/src/guiapi/src/window_text.cpp
++++ b/src/guiapi/src/window_text.cpp
+@@ -37,7 +37,7 @@ void do_draw(Rect16 rect, const string_view_utf8 &text, Font font, Color parent_
+         // and gets the full width. Pepik Cajzl types without S and wonders who stole his "salina".
+ #if BUZA_ROT90
+         const font_t *f = resource_font(font);
+-        const int text_width = padding.left + text.computeNumUtf8Chars() * f->w + padding.right;
++        const int text_width = padding.left + measure_text(text, font) + padding.right;
+         const int text_height = padding.top + f->h + padding.bottom;
+         const bool full_width = text_flags.multiline == is_multiline::no
+             && text_width > rect.Width() - 2 * rounding_rad && text_height <= rect.Height() - 2 * rounding_rad;
+diff --git a/src/module/gui/font_data/CMakeLists.txt b/src/module/gui/font_data/CMakeLists.txt
+index 87c8198..81034ef 100644
+--- a/src/module/gui/font_data/CMakeLists.txt
++++ b/src/module/gui/font_data/CMakeLists.txt
+@@ -1,18 +1,5 @@
+-set(FONT_PY "${CMAKE_CURRENT_SOURCE_DIR}/font.py")
+-set(FONTS_GEN "${CMAKE_CURRENT_BINARY_DIR}/fonts.gen")
+-
++# The letters are in helvetica/helvetica.gen
+ add_library(font_data STATIC font_data.cpp)
+ target_link_libraries(font_data PRIVATE bsod)
+ target_include_directories(font_data PUBLIC include)
+-target_include_directories(font_data PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+-
+-add_custom_command(
+-  OUTPUT "${FONTS_GEN}"
+-  COMMAND "${Python3_EXECUTABLE}" "${FONT_PY}" --po-dir "${PROJECT_ROOT_DIR}/src/lang/po" --png-dir
+-          "${CMAKE_CURRENT_SOURCE_DIR}/png" --output "${FONTS_GEN}" --depfile "${FONTS_GEN}.d"
+-  DEPENDS "${FONT_PY}"
+-  DEPFILE "${FONTS_GEN}.d"
+-  VERBATIM
+-  )
+-
+-target_sources(font_data PRIVATE "${FONTS_GEN}")
++target_include_directories(font_data PRIVATE helvetica)
+diff --git a/src/module/gui/font_data/font_data.cpp b/src/module/gui/font_data/font_data.cpp
+index 78d9483..1c6b061 100644
+--- a/src/module/gui/font_data/font_data.cpp
++++ b/src/module/gui/font_data/font_data.cpp
+@@ -2,59 +2,26 @@
+ #include <font_data/font_data.hpp>
+ 
+ #include <algorithm>
+-#include <bsod/bsod.h>
+-#include <cstdint>
+-#include <span>
++#include <iterator>
+ 
+ namespace font_data {
+ 
+-struct FontData {
+-    /// The characters the bitmap holds, sorted, in the order they are stored in
+-    std::span<const uint16_t> charset;
+-    const uint8_t *bitmap; ///< 4 bits per pixel, characters in the order of the charset
+-};
++#include <helvetica.gen>
+ 
+-namespace {
+-    using CharacterIterator = std::span<const uint16_t>::iterator;
+-    CharacterIterator find_character(CharacterIterator first, CharacterIterator last, uint32_t character) {
+-        const auto i = std::lower_bound(first, last, character);
+-        return i != last && *i == character ? i : last;
+-    }
+-
+-    uint32_t char_position(const FontData &data, uint32_t character) {
+-        const auto first = data.charset.begin();
+-        const auto last = data.charset.end();
+-
+-        auto i = find_character(first, last, character);
+-        if (i == last) {
+-            i = find_character(first, last, '?');
+-        }
+-        if (i == last) {
+-            return 0;
+-        }
++static_assert(std::ranges::is_sorted(other_characters));
++static_assert(std::size(helvetica_small_glyphs) == 0x7F - ' ' + std::size(other_characters));
++static_assert(std::size(helvetica_normal_glyphs) == std::size(helvetica_small_glyphs));
+ 
+-        return static_cast<uint32_t>(std::distance(first, i));
++const Glyph &Font::glyph(uint32_t character) const {
++    static constexpr uint32_t ascii_count = 0x7F - ' ';
++    if (character - ' ' < ascii_count) {
++        return glyphs[character - ' '];
+     }
+-} // namespace
+-
+-// The character sets and the fonts, built by font.py out of the translations and the
+-// source pngs
+-#include "fonts.gen"
+-
+-const uint8_t *Font::character_bitmap(uint32_t character) const {
+-    debug_assert(data);
+-    debug_assert(data->bitmap);
+-
+-    const uint32_t bytes_per_character = (w * h + 1) >> 1;
+-    return data->bitmap + char_position(*data, character) * bytes_per_character;
+-}
+-
+-bool Font::contains(uint32_t character) const {
+-    debug_assert(data);
+-
+-    const auto first = data->charset.begin();
+-    const auto last = data->charset.end();
+-    return find_character(first, last, character) != last;
++    const auto found = std::ranges::lower_bound(other_characters, character);
++    if (found == std::end(other_characters) || *found != character) {
++        return glyphs['?' - ' '];
++    }
++    return glyphs[ascii_count + (found - other_characters)];
+ }
+ 
+ } // namespace font_data
+diff --git a/src/module/gui/font_data/helvetica/generate.py b/src/module/gui/font_data/helvetica/generate.py
+new file mode 100644
+index 0000000..ac786a2
+--- /dev/null
++++ b/src/module/gui/font_data/helvetica/generate.py
+@@ -0,0 +1,49 @@
++"""Smooth Helvetica with sharp strokes, see raster.py -> helvetica.gen:  python generate.py OUTPUT
++Drawn from Helvetica.ttf of this computer. That one is not free, so the output is only for private tests, not for GitHub."""
++import sys
++from pathlib import Path
++
++import mezery
++import raster
++import rucne
++import zkouska
++from raster import Style
++
++STYLES = {
++    "helvetica_small": Style(zkouska.REGULAR, 12.6, 7, 9, 10, 3, stem=1, digit=7, gap=1),
++    "helvetica_normal": Style(zkouska.REGULAR, 18, 10, 13, 15, 3, stem=2, bar=1.5, narrow=0.95, digit=10, track=0.15),
++}
++CHARS = sorted(set(zkouska.CHARS))
++
++
++def pack(pixels):
++    """2 bits a pixel, the highest ones are the first"""
++    flat = [int(v) for v in pixels.ravel()]
++    flat += [0] * (-len(flat) % 4)
++    return [flat[i] << 6 | flat[i + 1] << 4 | flat[i + 2] << 2 | flat[i + 3] for i in range(0, len(flat), 4)]
++
++
++def font(name, style):
++    glyphs, bitmap = [], []
++    letters = rucne.small() if name == "helvetica_small" else mezery.fitted(style)
++    for c in CHARS:
++        g = letters[c]
++        if c == "_":
++            g = raster.Glyph(g.advance, g.left, min(g.top, 15), g.pixels)  # 4 bits
++        h, w = g.pixels.shape
++        left, right = (g.left, g.advance - g.left - w) if w else (0, g.advance)
++        assert 0 <= left < 4 and 0 <= right < 8 and w < 32 and h < 32 and 0 <= g.top < 16 and g.top + h <= style.ascent + style.descent, (c, left, w, right, g.top, h)
++        assert len(bitmap) < 1 << 13, name
++        glyphs.append(f"    {{ {len(bitmap)}, {w}, {h}, {g.top}, {left}, {right} }}, // U+{ord(c):04X}{' ' + c if c != chr(92) else ''}")
++        bitmap += pack(g.pixels)
++    rows = [", ".join(f"0x{b:02x}" for b in bitmap[i:i + 24]) for i in range(0, len(bitmap), 24)]
++    print(name, len(glyphs), "letters,", 4 * len(glyphs) + len(bitmap), "B")
++    return f"\nconstinit const Glyph {name}_glyphs[] = {{\n" + "\n".join(glyphs) + f"\n}};\nconstinit const uint8_t {name}_bitmap[] = {{\n    " + ",\n    ".join(rows) + "\n};\n"
++
++
++if __name__ == "__main__":
++    assert sum(0x20 <= ord(c) < 0x7F for c in CHARS) == 95
++    others = ", ".join(f"0x{ord(c):04x}" for c in CHARS[95:])
++    text = "// Made by generate.py from Helvetica.ttf. Not free: only for private tests, never to GitHub.\n"
++    text += f"\n/// Behind the 95 letters of ASCII\nconstexpr uint16_t other_characters[] = {{ {others} }};\n" + "".join(font(n, s) for n, s in STYLES.items())
++    Path(sys.argv[1]).write_bytes(text.encode("utf-8"))
+diff --git a/src/module/gui/font_data/helvetica/helvetica.gen b/src/module/gui/font_data/helvetica/helvetica.gen
+new file mode 100644
+index 0000000..0e02f31
+--- /dev/null
++++ b/src/module/gui/font_data/helvetica/helvetica.gen
+@@ -0,0 +1,640 @@
++// Made by generate.py from Helvetica.ttf. Not free: only for private tests, never to GitHub.
++
++/// Behind the 95 letters of ASCII
++constexpr uint16_t other_characters[] = { 0x00a1, 0x00b0, 0x00b1, 0x00ba, 0x00bf, 0x00c0, 0x00c1, 0x00c4, 0x00c8, 0x00c9, 0x00ca, 0x00cd, 0x00d1, 0x00d2, 0x00d3, 0x00d4, 0x00d6, 0x00d9, 0x00da, 0x00db, 0x00dc, 0x00dd, 0x00df, 0x00e0, 0x00e1, 0x00e2, 0x00e4, 0x00e7, 0x00e8, 0x00e9, 0x00ea, 0x00ed, 0x00ee, 0x00f1, 0x00f2, 0x00f3, 0x00f4, 0x00f6, 0x00f9, 0x00fa, 0x00fc, 0x00fd, 0x0104, 0x0105, 0x0106, 0x0107, 0x010c, 0x010d, 0x010e, 0x010f, 0x0118, 0x0119, 0x011a, 0x011b, 0x0141, 0x0142, 0x0143, 0x0144, 0x0147, 0x0148, 0x0158, 0x0159, 0x015a, 0x015b, 0x0160, 0x0161, 0x0164, 0x0165, 0x016e, 0x016f, 0x0179, 0x017a, 0x017b, 0x017c, 0x017d, 0x017e };
++
++constinit const Glyph helvetica_small_glyphs[] = {
++    { 0, 0, 0, 0, 0, 4 }, // U+0020  
++    { 0, 1, 9, 1, 0, 1 }, // U+0021 !
++    { 3, 3, 3, 1, 0, 1 }, // U+0022 "
++    { 6, 7, 8, 2, 0, 1 }, // U+0023 #
++    { 20, 5, 11, 0, 0, 1 }, // U+0024 $
++    { 34, 7, 9, 1, 0, 1 }, // U+0025 %
++    { 50, 7, 9, 1, 0, 1 }, // U+0026 &
++    { 66, 1, 3, 1, 0, 1 }, // U+0027 '
++    { 67, 3, 11, 1, 0, 1 }, // U+0028 (
++    { 76, 3, 11, 1, 0, 1 }, // U+0029 )
++    { 85, 5, 5, 1, 0, 1 }, // U+002A *
++    { 92, 5, 5, 4, 0, 1 }, // U+002B +
++    { 99, 2, 4, 8, 0, 1 }, // U+002C ,
++    { 101, 4, 1, 6, 0, 1 }, // U+002D -
++    { 102, 2, 2, 8, 0, 1 }, // U+002E .
++    { 103, 4, 9, 1, 0, 1 }, // U+002F /
++    { 112, 5, 9, 1, 0, 2 }, // U+0030 0
++    { 124, 3, 9, 1, 1, 3 }, // U+0031 1
++    { 131, 5, 9, 1, 0, 2 }, // U+0032 2
++    { 143, 5, 9, 1, 0, 2 }, // U+0033 3
++    { 155, 5, 9, 1, 0, 2 }, // U+0034 4
++    { 167, 5, 9, 1, 0, 2 }, // U+0035 5
++    { 179, 5, 9, 1, 0, 2 }, // U+0036 6
++    { 191, 5, 9, 1, 0, 2 }, // U+0037 7
++    { 203, 5, 9, 1, 0, 2 }, // U+0038 8
++    { 215, 5, 9, 1, 0, 2 }, // U+0039 9
++    { 227, 2, 6, 4, 0, 1 }, // U+003A :
++    { 230, 2, 8, 4, 0, 1 }, // U+003B ;
++    { 234, 6, 7, 3, 0, 1 }, // U+003C <
++    { 245, 6, 3, 5, 0, 1 }, // U+003D =
++    { 250, 6, 7, 3, 0, 1 }, // U+003E >
++    { 261, 5, 9, 1, 0, 1 }, // U+003F ?
++    { 273, 9, 10, 1, 0, 1 }, // U+0040 @
++    { 296, 7, 9, 1, 0, 1 }, // U+0041 A
++    { 312, 6, 9, 1, 0, 1 }, // U+0042 B
++    { 326, 7, 9, 1, 0, 1 }, // U+0043 C
++    { 342, 7, 9, 1, 0, 1 }, // U+0044 D
++    { 358, 6, 9, 1, 0, 1 }, // U+0045 E
++    { 372, 6, 9, 1, 0, 1 }, // U+0046 F
++    { 386, 7, 9, 1, 0, 1 }, // U+0047 G
++    { 402, 7, 9, 1, 0, 1 }, // U+0048 H
++    { 418, 3, 9, 1, 0, 1 }, // U+0049 I
++    { 425, 5, 9, 1, 0, 1 }, // U+004A J
++    { 437, 6, 9, 1, 0, 1 }, // U+004B K
++    { 451, 5, 9, 1, 0, 1 }, // U+004C L
++    { 463, 9, 9, 1, 0, 1 }, // U+004D M
++    { 484, 7, 9, 1, 0, 1 }, // U+004E N
++    { 500, 8, 9, 1, 0, 1 }, // U+004F O
++    { 518, 6, 9, 1, 0, 1 }, // U+0050 P
++    { 532, 8, 10, 1, 0, 1 }, // U+0051 Q
++    { 552, 6, 9, 1, 0, 1 }, // U+0052 R
++    { 566, 6, 9, 1, 0, 1 }, // U+0053 S
++    { 580, 7, 9, 1, 0, 1 }, // U+0054 T
++    { 596, 7, 9, 1, 0, 1 }, // U+0055 U
++    { 612, 7, 9, 1, 0, 1 }, // U+0056 V
++    { 628, 11, 9, 1, 0, 1 }, // U+0057 W
++    { 653, 7, 9, 1, 0, 1 }, // U+0058 X
++    { 669, 7, 9, 1, 0, 1 }, // U+0059 Y
++    { 685, 6, 9, 1, 0, 1 }, // U+005A Z
++    { 699, 3, 11, 1, 0, 1 }, // U+005B [
++    { 708, 4, 9, 1, 0, 1 }, // U+005C
++    { 717, 3, 11, 1, 0, 1 }, // U+005D ]
++    { 726, 5, 3, 1, 0, 1 }, // U+005E ^
++    { 730, 6, 1, 11, 0, 1 }, // U+005F _
++    { 732, 2, 2, 1, 0, 1 }, // U+0060 `
++    { 733, 5, 7, 3, 0, 1 }, // U+0061 a
++    { 742, 6, 9, 1, 0, 1 }, // U+0062 b
++    { 756, 5, 7, 3, 0, 1 }, // U+0063 c
++    { 765, 6, 9, 1, 0, 1 }, // U+0064 d
++    { 779, 6, 7, 3, 0, 1 }, // U+0065 e
++    { 790, 4, 9, 1, 0, 1 }, // U+0066 f
++    { 799, 6, 10, 3, 0, 1 }, // U+0067 g
++    { 814, 5, 9, 1, 0, 1 }, // U+0068 h
++    { 826, 1, 9, 1, 0, 1 }, // U+0069 i
++    { 829, 2, 11, 1, 0, 1 }, // U+006A j
++    { 835, 5, 9, 1, 0, 1 }, // U+006B k
++    { 847, 2, 9, 1, 0, 1 }, // U+006C l
++    { 852, 9, 7, 3, 0, 1 }, // U+006D m
++    { 868, 5, 7, 3, 0, 1 }, // U+006E n
++    { 877, 6, 7, 3, 0, 1 }, // U+006F o
++    { 888, 6, 10, 3, 0, 1 }, // U+0070 p
++    { 903, 6, 10, 3, 0, 1 }, // U+0071 q
++    { 918, 4, 7, 3, 0, 1 }, // U+0072 r
++    { 925, 5, 7, 3, 0, 1 }, // U+0073 s
++    { 934, 4, 9, 1, 0, 1 }, // U+0074 t
++    { 943, 5, 7, 3, 0, 1 }, // U+0075 u
++    { 952, 5, 7, 3, 0, 1 }, // U+0076 v
++    { 961, 9, 7, 3, 0, 1 }, // U+0077 w
++    { 977, 5, 7, 3, 0, 1 }, // U+0078 x
++    { 986, 5, 10, 3, 0, 1 }, // U+0079 y
++    { 999, 5, 7, 3, 0, 1 }, // U+007A z
++    { 1008, 4, 11, 1, 0, 1 }, // U+007B {
++    { 1019, 1, 13, 0, 0, 1 }, // U+007C |
++    { 1023, 4, 11, 1, 0, 1 }, // U+007D }
++    { 1034, 6, 2, 5, 0, 1 }, // U+007E ~
++    { 1037, 1, 10, 3, 0, 1 }, // U+00A1 ¡
++    { 1040, 4, 4, 1, 0, 1 }, // U+00B0 °
++    { 1044, 5, 7, 3, 0, 1 }, // U+00B1 ±
++    { 1053, 4, 4, 1, 0, 1 }, // U+00BA º
++    { 1057, 6, 10, 3, 0, 1 }, // U+00BF ¿
++    { 1072, 7, 10, 0, 0, 1 }, // U+00C0 À
++    { 1090, 7, 10, 0, 0, 1 }, // U+00C1 Á
++    { 1108, 7, 9, 1, 0, 1 }, // U+00C4 Ä
++    { 1124, 6, 10, 0, 0, 1 }, // U+00C8 È
++    { 1139, 6, 10, 0, 0, 1 }, // U+00C9 É
++    { 1154, 6, 10, 0, 0, 1 }, // U+00CA Ê
++    { 1169, 3, 10, 0, 0, 1 }, // U+00CD Í
++    { 1177, 7, 10, 0, 0, 1 }, // U+00D1 Ñ
++    { 1195, 8, 10, 0, 0, 1 }, // U+00D2 Ò
++    { 1215, 8, 10, 0, 0, 1 }, // U+00D3 Ó
++    { 1235, 8, 10, 0, 0, 1 }, // U+00D4 Ô
++    { 1255, 8, 9, 1, 0, 1 }, // U+00D6 Ö
++    { 1273, 7, 10, 0, 0, 1 }, // U+00D9 Ù
++    { 1291, 7, 10, 0, 0, 1 }, // U+00DA Ú
++    { 1309, 7, 10, 0, 0, 1 }, // U+00DB Û
++    { 1327, 7, 9, 1, 0, 1 }, // U+00DC Ü
++    { 1343, 7, 10, 0, 0, 1 }, // U+00DD Ý
++    { 1361, 6, 9, 1, 0, 1 }, // U+00DF ß
++    { 1375, 5, 10, 0, 0, 1 }, // U+00E0 à
++    { 1388, 5, 10, 0, 0, 1 }, // U+00E1 á
++    { 1401, 5, 10, 0, 0, 1 }, // U+00E2 â
++    { 1414, 5, 9, 1, 0, 1 }, // U+00E4 ä
++    { 1426, 5, 9, 3, 0, 1 }, // U+00E7 ç
++    { 1438, 6, 10, 0, 0, 1 }, // U+00E8 è
++    { 1453, 6, 10, 0, 0, 1 }, // U+00E9 é
++    { 1468, 6, 10, 0, 0, 1 }, // U+00EA ê
++    { 1483, 2, 10, 0, 0, 1 }, // U+00ED í
++    { 1488, 3, 10, 0, 0, 1 }, // U+00EE î
++    { 1496, 5, 10, 0, 0, 1 }, // U+00F1 ñ
++    { 1509, 6, 10, 0, 0, 1 }, // U+00F2 ò
++    { 1524, 6, 10, 0, 0, 1 }, // U+00F3 ó
++    { 1539, 6, 10, 0, 0, 1 }, // U+00F4 ô
++    { 1554, 6, 9, 1, 0, 1 }, // U+00F6 ö
++    { 1568, 5, 10, 0, 0, 1 }, // U+00F9 ù
++    { 1581, 5, 10, 0, 0, 1 }, // U+00FA ú
++    { 1594, 5, 9, 1, 0, 1 }, // U+00FC ü
++    { 1606, 5, 13, 0, 0, 1 }, // U+00FD ý
++    { 1623, 7, 11, 1, 0, 1 }, // U+0104 Ą
++    { 1643, 5, 9, 3, 0, 1 }, // U+0105 ą
++    { 1655, 7, 10, 0, 0, 1 }, // U+0106 Ć
++    { 1673, 5, 10, 0, 0, 1 }, // U+0107 ć
++    { 1686, 7, 10, 0, 0, 1 }, // U+010C Č
++    { 1704, 5, 10, 0, 0, 1 }, // U+010D č
++    { 1717, 7, 10, 0, 0, 1 }, // U+010E Ď
++    { 1735, 8, 10, 0, 0, 1 }, // U+010F ď
++    { 1755, 6, 11, 1, 0, 1 }, // U+0118 Ę
++    { 1772, 6, 9, 3, 0, 1 }, // U+0119 ę
++    { 1786, 6, 10, 0, 0, 1 }, // U+011A Ě
++    { 1801, 6, 10, 0, 0, 1 }, // U+011B ě
++    { 1816, 6, 9, 1, 0, 1 }, // U+0141 Ł
++    { 1830, 3, 9, 1, 0, 1 }, // U+0142 ł
++    { 1837, 7, 10, 0, 0, 1 }, // U+0143 Ń
++    { 1855, 5, 10, 0, 0, 1 }, // U+0144 ń
++    { 1868, 7, 10, 0, 0, 1 }, // U+0147 Ň
++    { 1886, 5, 10, 0, 0, 1 }, // U+0148 ň
++    { 1899, 6, 10, 0, 0, 1 }, // U+0158 Ř
++    { 1914, 4, 10, 0, 0, 1 }, // U+0159 ř
++    { 1924, 6, 10, 0, 0, 1 }, // U+015A Ś
++    { 1939, 5, 10, 0, 0, 1 }, // U+015B ś
++    { 1952, 6, 10, 0, 0, 1 }, // U+0160 Š
++    { 1967, 5, 10, 0, 0, 1 }, // U+0161 š
++    { 1980, 7, 10, 0, 0, 1 }, // U+0164 Ť
++    { 1998, 5, 10, 0, 0, 1 }, // U+0165 ť
++    { 2011, 7, 10, 0, 0, 1 }, // U+016E Ů
++    { 2029, 5, 10, 0, 0, 1 }, // U+016F ů
++    { 2042, 6, 10, 0, 0, 1 }, // U+0179 Ź
++    { 2057, 5, 10, 0, 0, 1 }, // U+017A ź
++    { 2070, 6, 9, 1, 0, 1 }, // U+017B Ż
++    { 2084, 5, 9, 1, 0, 1 }, // U+017C ż
++    { 2096, 6, 10, 0, 0, 1 }, // U+017D Ž
++    { 2111, 5, 10, 0, 0, 1 }, // U+017E ž
++};
++constinit const uint8_t helvetica_small_bitmap[] = {
++    0xff, 0xf3, 0xc0, 0xcf, 0x3c, 0xc0, 0x0c, 0x30, 0x30, 0xcf, 0xff, 0xcc, 0x30, 0x30, 0xc3, 0xff, 0xfc, 0x30, 0x30, 0xc0, 0x0c, 0x1f, 0xdd, 0xdf,
++    0x30, 0xdc, 0x1f, 0xd0, 0xdc, 0x33, 0xdd, 0xdf, 0xd0, 0xc0, 0x7d, 0x03, 0x0c, 0x0c, 0x30, 0x5f, 0x6d, 0x07, 0x41, 0xe7, 0xd4, 0x30, 0xc0, 0xc3,
++    0x01, 0xf4, 0x0f, 0x40, 0xd7, 0x03, 0x0c, 0x07, 0xd0, 0x7c, 0x03, 0x5d, 0x3c, 0x1f, 0x74, 0x3c, 0x7f, 0x5c, 0xfc, 0x1c, 0xd7, 0x34, 0xc3, 0x0c,
++    0x34, 0x70, 0xd1, 0xc0, 0xd1, 0xc3, 0x47, 0x0c, 0x30, 0xc7, 0x35, 0xcd, 0x00, 0x0c, 0x37, 0x73, 0xf3, 0x77, 0x0c, 0x00, 0x0c, 0x03, 0x0f, 0xfc,
++    0x30, 0x0c, 0x00, 0xff, 0x3d, 0xff, 0xff, 0x03, 0x07, 0x0d, 0x0c, 0x1c, 0x34, 0x30, 0x70, 0xd0, 0x7f, 0x74, 0x7c, 0x0f, 0x03, 0xc0, 0xf0, 0x3c,
++    0x0f, 0x47, 0x7f, 0x40, 0x0d, 0xfd, 0xc3, 0x0c, 0x30, 0xc3, 0x0c, 0x7f, 0x74, 0x70, 0x0c, 0x07, 0x07, 0x47, 0x47, 0x43, 0x40, 0xff, 0xc0, 0x7f,
++    0x74, 0x70, 0x0c, 0x07, 0x0f, 0x40, 0x70, 0x0f, 0x47, 0x7f, 0x40, 0x03, 0x03, 0xc1, 0xf0, 0xdc, 0x73, 0x34, 0xcf, 0xfc, 0x0c, 0x03, 0x00, 0xff,
++    0xf0, 0x0c, 0x03, 0xfd, 0xd1, 0xc0, 0x30, 0x0f, 0x47, 0x7f, 0x40, 0x1f, 0x5d, 0x0d, 0x03, 0x7d, 0xe1, 0xf0, 0x3c, 0x0f, 0x47, 0x7f, 0x40, 0xff,
++    0xc0, 0x30, 0x1c, 0x0d, 0x07, 0x03, 0x40, 0xc0, 0x70, 0x34, 0x00, 0x7f, 0x74, 0x7c, 0x0f, 0x47, 0x7f, 0x74, 0x7c, 0x0f, 0x47, 0x7f, 0x40, 0x7f,
++    0x74, 0x7c, 0x0f, 0x03, 0xd2, 0xdf, 0x70, 0x1c, 0x1d, 0x7d, 0x00, 0xff, 0x00, 0xff, 0xff, 0x00, 0xff, 0x3d, 0x00, 0x70, 0x7d, 0x7d, 0x0d, 0x00,
++    0x7d, 0x00, 0x7d, 0x00, 0x70, 0xff, 0xf0, 0x00, 0xff, 0xf0, 0xd0, 0x07, 0xd0, 0x07, 0xd0, 0x07, 0x07, 0xd7, 0xd0, 0xd0, 0x00, 0x7f, 0x74, 0x70,
++    0x0c, 0x07, 0x07, 0x43, 0x40, 0xc0, 0x00, 0x0c, 0x00, 0x07, 0xf4, 0x0d, 0x01, 0xcd, 0x1d, 0x1f, 0x1d, 0xc3, 0xcc, 0x30, 0xf3, 0x0c, 0x7c, 0x7d,
++    0xd1, 0xc0, 0x00, 0x1c, 0x07, 0x01, 0xfd, 0x00, 0x03, 0x00, 0x1d, 0x00, 0xcc, 0x07, 0x34, 0x30, 0x30, 0xff, 0xc7, 0x03, 0x74, 0x07, 0xc0, 0x0c,
++    0xff, 0xdc, 0x07, 0xc0, 0x3c, 0x07, 0xff, 0xdc, 0x07, 0xc0, 0x3c, 0x07, 0xff, 0xd0, 0x1f, 0xd1, 0xd1, 0xdd, 0x01, 0xf0, 0x00, 0xc0, 0x03, 0x00,
++    0x0d, 0x01, 0xdd, 0x1d, 0x1f, 0xd0, 0xff, 0xd3, 0x01, 0xdc, 0x01, 0xf0, 0x03, 0xc0, 0x0f, 0x00, 0x3c, 0x01, 0xf0, 0x1d, 0xff, 0xd0, 0xff, 0xfc,
++    0x00, 0xc0, 0x0c, 0x00, 0xff, 0xcc, 0x00, 0xc0, 0x0c, 0x00, 0xff, 0xf0, 0xff, 0xfc, 0x00, 0xc0, 0x0c, 0x00, 0xff, 0xcc, 0x00, 0xc0, 0x0c, 0x00,
++    0xc0, 0x00, 0x1f, 0xd1, 0xd1, 0xdd, 0x01, 0xf0, 0x00, 0xc0, 0xff, 0x00, 0x3d, 0x00, 0xdd, 0x1f, 0x1f, 0xdc, 0xc0, 0x0f, 0x00, 0x3c, 0x00, 0xf0,
++    0x03, 0xff, 0xff, 0x00, 0x3c, 0x00, 0xf0, 0x03, 0xc0, 0x0c, 0xfc, 0xc3, 0x0c, 0x30, 0xc3, 0x0c, 0xfc, 0x00, 0xc0, 0x30, 0x0c, 0x03, 0x00, 0xc0,
++    0x3c, 0x0f, 0x47, 0x7f, 0x40, 0xc0, 0x7c, 0x1d, 0xc7, 0x4d, 0xd0, 0xfb, 0x0d, 0x34, 0xc1, 0xcc, 0x0d, 0xc0, 0x70, 0xc0, 0x30, 0x0c, 0x03, 0x00,
++    0xc0, 0x30, 0x0c, 0x03, 0x00, 0xff, 0xc0, 0xc0, 0x00, 0xfc, 0x00, 0xfe, 0x40, 0x6f, 0x70, 0x37, 0xcd, 0x1c, 0xf1, 0xcd, 0x3c, 0x37, 0x0f, 0x07,
++    0x43, 0xc0, 0xc0, 0xc0, 0xf0, 0x0f, 0x90, 0x3d, 0xc0, 0xf3, 0x43, 0xc7, 0x4f, 0x07, 0x3c, 0x0d, 0xf0, 0x1b, 0xc0, 0x3c, 0x1f, 0xf4, 0x74, 0x1d,
++    0xd0, 0x07, 0xc0, 0x03, 0xc0, 0x03, 0xc0, 0x03, 0xd0, 0x07, 0x74, 0x1d, 0x1f, 0xf4, 0xff, 0xdc, 0x07, 0xc0, 0x3c, 0x07, 0xff, 0xdc, 0x00, 0xc0,
++    0x0c, 0x00, 0xc0, 0x00, 0x1f, 0xf4, 0x74, 0x1d, 0xd0, 0x07, 0xc0, 0x03, 0xc0, 0x03, 0xc0, 0x43, 0xd0, 0xd7, 0x74, 0x7d, 0x1f, 0xf9, 0x00, 0x07,
++    0xff, 0xdc, 0x07, 0xc0, 0x3c, 0x07, 0xff, 0xdc, 0x1d, 0xc0, 0x7c, 0x03, 0xc0, 0x30, 0x7f, 0xdd, 0x07, 0xc0, 0x0d, 0x00, 0x7f, 0xd0, 0x07, 0x00,
++    0x3d, 0x07, 0x7f, 0xd0, 0xff, 0xfc, 0x0c, 0x00, 0x30, 0x00, 0xc0, 0x03, 0x00, 0x0c, 0x00, 0x30, 0x00, 0xc0, 0x03, 0x00, 0xc0, 0x0f, 0x00, 0x3c,
++    0x00, 0xf0, 0x03, 0xc0, 0x0f, 0x00, 0x3d, 0x01, 0xdd, 0x1d, 0x1f, 0xd0, 0xc0, 0x0f, 0x40, 0x77, 0x03, 0x4c, 0x0c, 0x34, 0x70, 0x73, 0x40, 0xcc,
++    0x01, 0xd0, 0x03, 0x00, 0xc0, 0x30, 0x0f, 0x41, 0xd0, 0x77, 0x0c, 0xc3, 0x4c, 0x33, 0x0c, 0x31, 0xcd, 0x30, 0xdd, 0x1d, 0xc1, 0xf0, 0x3d, 0x03,
++    0x40, 0x70, 0x0c, 0x00, 0xc0, 0xd0, 0x1d, 0xc0, 0xd1, 0xcd, 0x03, 0x30, 0x03, 0x00, 0x33, 0x01, 0xcd, 0x1c, 0x0d, 0xd0, 0x1c, 0xd0, 0x1d, 0xc0,
++    0xd1, 0xcd, 0x03, 0x30, 0x07, 0x40, 0x0c, 0x00, 0x30, 0x00, 0xc0, 0x03, 0x00, 0xff, 0xf0, 0x07, 0x00, 0xd0, 0x34, 0x07, 0x01, 0xd0, 0x34, 0x0d,
++    0x00, 0xff, 0xf0, 0xff, 0x0c, 0x30, 0xc3, 0x0c, 0x30, 0xc3, 0x0f, 0xc0, 0xc0, 0xd0, 0x70, 0x30, 0x34, 0x1c, 0x0c, 0x0d, 0x07, 0xfc, 0x30, 0xc3,
++    0x0c, 0x30, 0xc3, 0x0c, 0x3f, 0xc0, 0x0c, 0x0c, 0xcc, 0x0c, 0xff, 0xf0, 0xc7, 0x7f, 0x74, 0x70, 0x0d, 0xff, 0xd0, 0xf4, 0xb7, 0xdc, 0xc0, 0x0c,
++    0x00, 0xdf, 0xde, 0x47, 0xc0, 0x3c, 0x03, 0xc0, 0x3e, 0x47, 0xdf, 0xd0, 0x7f, 0x74, 0x7c, 0x03, 0x00, 0xc0, 0x34, 0x77, 0xf4, 0x00, 0x30, 0x03,
++    0x7f, 0x7d, 0x1b, 0xc0, 0x3c, 0x03, 0xc0, 0x3d, 0x1b, 0x7f, 0x70, 0x7f, 0xdd, 0x07, 0xc0, 0x3f, 0xff, 0xc0, 0x0d, 0x07, 0x7f, 0xd0, 0x1f, 0x34,
++    0xff, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x7f, 0x7d, 0x1b, 0xc0, 0x3c, 0x03, 0xc0, 0x3d, 0x1b, 0x7f, 0x70, 0x03, 0xd0, 0x77, 0xfd, 0xc0, 0x30,
++    0x0d, 0xf7, 0x87, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0xc0, 0xcf, 0xff, 0xc0, 0x30, 0x33, 0x33, 0x33, 0x33, 0xd0, 0xc0, 0x30, 0x0c, 0x37, 0x34,
++    0xf4, 0x3d, 0x0d, 0xc3, 0x1d, 0xc1, 0xc0, 0xcc, 0xcc, 0xcc, 0xcc, 0xb0, 0xdf, 0x5f, 0x78, 0x78, 0x7c, 0x0c, 0x0f, 0x03, 0x03, 0xc0, 0xc0, 0xf0,
++    0x30, 0x3c, 0x0c, 0x0c, 0xdf, 0x78, 0x7c, 0x0f, 0x03, 0xc0, 0xf0, 0x3c, 0x0c, 0x7f, 0xdd, 0x07, 0xc0, 0x3c, 0x03, 0xc0, 0x3d, 0x07, 0x7f, 0xd0,
++    0xdf, 0xde, 0x47, 0xc0, 0x3c, 0x03, 0xc0, 0x3e, 0x47, 0xdf, 0xdc, 0x00, 0xc0, 0x0c, 0x00, 0x7f, 0x7d, 0x1b, 0xc0, 0x3c, 0x03, 0xc0, 0x3d, 0x1b,
++    0x7f, 0x70, 0x03, 0x00, 0x30, 0x03, 0xdf, 0xe4, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0x7f, 0x74, 0x7d, 0x01, 0xfd, 0x01, 0xf4, 0x77, 0xf4, 0x30, 0x30,
++    0xff, 0x30, 0x30, 0x30, 0x30, 0x34, 0x1f, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0xf4, 0xb7, 0xdc, 0xc0, 0xf0, 0x39, 0x19, 0xcd, 0x33, 0x09, 0x80,
++    0xc0, 0xc0, 0xc0, 0xf4, 0x30, 0x77, 0x1d, 0x34, 0xcd, 0xcc, 0x37, 0x37, 0x07, 0x47, 0x40, 0xc0, 0xc0, 0xc0, 0xdc, 0xd1, 0xd0, 0x30, 0x1d, 0x1c,
++    0xdc, 0x0c, 0xc0, 0xf0, 0x37, 0x34, 0xcc, 0x27, 0x03, 0xc0, 0xd0, 0x30, 0x1c, 0x3d, 0x00, 0xff, 0xc0, 0x70, 0x74, 0x74, 0x74, 0x34, 0x0f, 0xfc,
++    0x07, 0x0c, 0x0c, 0x0c, 0x1c, 0xf0, 0x1c, 0x0c, 0x0c, 0x0c, 0x07, 0xff, 0xff, 0xff, 0xc0, 0xd0, 0x30, 0x30, 0x30, 0x34, 0x0f, 0x34, 0x30, 0x30,
++    0x30, 0xd0, 0x7d, 0x3c, 0x7d, 0xd6, 0xff, 0xf0, 0x7d, 0xc3, 0xc3, 0x7d, 0x0c, 0x03, 0x0f, 0xfc, 0x30, 0x0c, 0x00, 0x0f, 0xfc, 0x69, 0xc3, 0xc3,
++    0x69, 0x03, 0x00, 0x10, 0x01, 0x00, 0x30, 0x0a, 0x01, 0x80, 0x30, 0x17, 0x03, 0x34, 0x71, 0xb9, 0x0c, 0x00, 0x1c, 0x00, 0x00, 0x00, 0xc0, 0x07,
++    0x40, 0x73, 0x43, 0x03, 0x0f, 0xfc, 0xd0, 0x1f, 0x00, 0x30, 0x00, 0xc0, 0x0d, 0x00, 0x00, 0x00, 0xc0, 0x07, 0x40, 0x73, 0x43, 0x03, 0x0f, 0xfc,
++    0xd0, 0x1f, 0x00, 0x30, 0x0c, 0xc0, 0x00, 0x00, 0x30, 0x01, 0xd0, 0x1c, 0xd0, 0xc0, 0xc3, 0xff, 0x34, 0x07, 0xc0, 0x0c, 0x0c, 0x00, 0x70, 0x00,
++    0x0f, 0xff, 0xc0, 0x0c, 0x00, 0xc0, 0x0f, 0xfc, 0xc0, 0x0f, 0xff, 0x03, 0x00, 0xd0, 0x00, 0x0f, 0xff, 0xc0, 0x0c, 0x00, 0xc0, 0x0f, 0xfc, 0xc0,
++    0x0f, 0xff, 0x0c, 0x03, 0x30, 0x00, 0x0f, 0xff, 0xc0, 0x0c, 0x00, 0xc0, 0x0f, 0xfc, 0xc0, 0x0f, 0xff, 0x0c, 0xd0, 0x3f, 0x30, 0xc3, 0x0c, 0x33,
++    0xf0, 0x1c, 0xc0, 0xcd, 0x00, 0x00, 0x3c, 0x03, 0xe4, 0x0f, 0x34, 0x3c, 0x74, 0xf0, 0x37, 0xc0, 0x6f, 0x00, 0xf0, 0x03, 0x00, 0x01, 0xc0, 0x00,
++    0x00, 0x1f, 0xf4, 0x74, 0x1d, 0xd0, 0x07, 0xc0, 0x03, 0xd0, 0x07, 0x74, 0x1d, 0x1f, 0xf4, 0x00, 0xc0, 0x03, 0x40, 0x00, 0x00, 0x1f, 0xf4, 0x74,
++    0x1d, 0xd0, 0x07, 0xc0, 0x03, 0xd0, 0x07, 0x74, 0x1d, 0x1f, 0xf4, 0x03, 0x00, 0x0c, 0xc0, 0x00, 0x00, 0x1f, 0xf4, 0x74, 0x1d, 0xd0, 0x07, 0xc0,
++    0x03, 0xd0, 0x07, 0x74, 0x1d, 0x1f, 0xf4, 0x0c, 0xc0, 0x00, 0x00, 0x1f, 0xf4, 0x74, 0x1d, 0xd0, 0x07, 0xc0, 0x03, 0xd0, 0x07, 0x74, 0x1d, 0x1f,
++    0xf4, 0x0c, 0x00, 0x1c, 0x00, 0x00, 0x30, 0x03, 0xc0, 0x0f, 0x00, 0x3c, 0x00, 0xf4, 0x07, 0x74, 0x74, 0x7f, 0x40, 0x00, 0xc0, 0x0d, 0x00, 0x00,
++    0x30, 0x03, 0xc0, 0x0f, 0x00, 0x3c, 0x00, 0xf4, 0x07, 0x74, 0x74, 0x7f, 0x40, 0x03, 0x00, 0x33, 0x00, 0x00, 0x30, 0x03, 0xc0, 0x0f, 0x00, 0x3c,
++    0x00, 0xf4, 0x07, 0x74, 0x74, 0x7f, 0x40, 0x0c, 0xc0, 0x00, 0x0c, 0x00, 0xf0, 0x03, 0xc0, 0x0f, 0x00, 0x3d, 0x01, 0xdd, 0x1d, 0x1f, 0xd0, 0x00,
++    0xc0, 0x0d, 0x00, 0x00, 0x34, 0x07, 0x70, 0x34, 0x73, 0x40, 0xcc, 0x01, 0xd0, 0x03, 0x00, 0x0c, 0x00, 0x7f, 0x4d, 0x1c, 0xc0, 0xcc, 0x68, 0xc6,
++    0x8c, 0x09, 0xc0, 0x9c, 0x0d, 0x8b, 0x40, 0x30, 0x07, 0x00, 0x01, 0xfd, 0xd1, 0xc0, 0x37, 0xff, 0x43, 0xd2, 0xdf, 0x70, 0x03, 0x03, 0x40, 0x01,
++    0xfd, 0xd1, 0xc0, 0x37, 0xff, 0x43, 0xd2, 0xdf, 0x70, 0x0c, 0x0c, 0xc0, 0x01, 0xfd, 0xd1, 0xc0, 0x37, 0xff, 0x43, 0xd2, 0xdf, 0x70, 0x33, 0x00,
++    0x07, 0xf7, 0x47, 0x00, 0xdf, 0xfd, 0x0f, 0x4b, 0x7d, 0xc0, 0x7f, 0x74, 0x7c, 0x03, 0x00, 0xc0, 0x34, 0x77, 0xf4, 0x30, 0x34, 0x00, 0x0c, 0x00,
++    0x70, 0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xff, 0xfc, 0x00, 0xd0, 0x77, 0xfd, 0x03, 0x00, 0xd0, 0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xff, 0xfc,
++    0x00, 0xd0, 0x77, 0xfd, 0x0c, 0x03, 0x30, 0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xff, 0xfc, 0x00, 0xd0, 0x77, 0xfd, 0x3d, 0x0c, 0xcc, 0xcc, 0xcc,
++    0x33, 0x30, 0x0c, 0x30, 0xc3, 0x0c, 0x30, 0xc0, 0x73, 0x33, 0x40, 0x03, 0x7d, 0xe1, 0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0xf0, 0x30, 0x0c, 0x00, 0x70,
++    0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xc0, 0x3c, 0x03, 0xd0, 0x77, 0xfd, 0x03, 0x00, 0xd0, 0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xc0, 0x3c, 0x03,
++    0xd0, 0x77, 0xfd, 0x0c, 0x03, 0x30, 0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xc0, 0x3c, 0x03, 0xd0, 0x77, 0xfd, 0x33, 0x00, 0x00, 0x7f, 0xdd, 0x07,
++    0xc0, 0x3c, 0x03, 0xc0, 0x3d, 0x07, 0x7f, 0xd0, 0x30, 0x07, 0x00, 0x03, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xd2, 0xdf, 0x70, 0x03, 0x03, 0x40,
++    0x03, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xd2, 0xdf, 0x70, 0x33, 0x00, 0x0c, 0x0f, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x4b, 0x7d, 0xc0, 0x03, 0x03,
++    0x40, 0x03, 0x03, 0xc0, 0xdc, 0xd3, 0x30, 0x9c, 0x0f, 0x03, 0x40, 0xc0, 0x70, 0xf4, 0x00, 0x03, 0x00, 0x1d, 0x00, 0xcc, 0x07, 0x34, 0x30, 0x30,
++    0xff, 0xc7, 0x03, 0x74, 0x07, 0xc0, 0x0c, 0x00, 0xc0, 0x01, 0xc0, 0x7f, 0x74, 0x70, 0x0d, 0xff, 0xd0, 0xf4, 0xb7, 0xdc, 0x0c, 0x01, 0xc0, 0x00,
++    0xc0, 0x0d, 0x00, 0x00, 0x07, 0xf4, 0x74, 0x77, 0x40, 0x7c, 0x00, 0x34, 0x07, 0x74, 0x74, 0x7f, 0x40, 0x03, 0x03, 0x40, 0x01, 0xfd, 0xd1, 0xf0,
++    0x0c, 0x03, 0x00, 0xd1, 0xdf, 0xd0, 0x0c, 0xc0, 0x0c, 0x00, 0x00, 0x07, 0xf4, 0x74, 0x77, 0x40, 0x7c, 0x00, 0x34, 0x07, 0x74, 0x74, 0x7f, 0x40,
++    0x33, 0x03, 0x00, 0x01, 0xfd, 0xd1, 0xf0, 0x0c, 0x03, 0x00, 0xd1, 0xdf, 0xd0, 0x0c, 0xc0, 0x0c, 0x00, 0x00, 0x3f, 0xf4, 0xc0, 0x77, 0x00, 0x7c,
++    0x00, 0xf0, 0x07, 0xc0, 0x77, 0xff, 0x40, 0x00, 0x03, 0x00, 0x33, 0x00, 0x31, 0x7f, 0x70, 0xd1, 0xb0, 0xc0, 0x30, 0xc0, 0x30, 0xc0, 0x30, 0xd1,
++    0xb0, 0x7f, 0x70, 0xff, 0xfc, 0x00, 0xc0, 0x0c, 0x00, 0xff, 0xcc, 0x00, 0xc0, 0x0c, 0x00, 0xff, 0xf0, 0x0c, 0x00, 0x70, 0x7f, 0xdd, 0x07, 0xc0,
++    0x3f, 0xff, 0xc0, 0x0d, 0x07, 0x7f, 0xd0, 0x0c, 0x00, 0x70, 0x33, 0x00, 0xc0, 0x00, 0x0f, 0xff, 0xc0, 0x0c, 0x00, 0xc0, 0x0f, 0xfc, 0xc0, 0x0f,
++    0xff, 0x33, 0x00, 0xc0, 0x00, 0x07, 0xfd, 0xd0, 0x7c, 0x03, 0xff, 0xfc, 0x00, 0xd0, 0x77, 0xfd, 0x30, 0x03, 0x00, 0x30, 0x03, 0x00, 0x38, 0x0b,
++    0x00, 0x30, 0x03, 0x00, 0x3f, 0xf0, 0x30, 0xc3, 0x0c, 0x3a, 0xc3, 0x0c, 0x2c, 0x00, 0xc0, 0x0d, 0x00, 0x00, 0x3c, 0x03, 0xe4, 0x0f, 0x34, 0x3c,
++    0x74, 0xf0, 0x37, 0xc0, 0x6f, 0x00, 0xf0, 0x03, 0x03, 0x40, 0x03, 0x7d, 0xe1, 0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0xf0, 0x30, 0x0c, 0xc0, 0x0c, 0x00,
++    0x00, 0x3c, 0x03, 0xe4, 0x0f, 0x34, 0x3c, 0x74, 0xf0, 0x37, 0xc0, 0x6f, 0x00, 0xf0, 0x33, 0x03, 0x00, 0x03, 0x7d, 0xe1, 0xf0, 0x3c, 0x0f, 0x03,
++    0xc0, 0xf0, 0x30, 0x33, 0x00, 0xc0, 0x00, 0x0f, 0xfd, 0xc0, 0x7c, 0x07, 0xff, 0xdc, 0x1d, 0xc0, 0x3c, 0x03, 0xcc, 0x30, 0x00, 0xdf, 0xe4, 0xc0,
++    0xc0, 0xc0, 0xc0, 0xc0, 0x03, 0x00, 0xd0, 0x00, 0x07, 0xfd, 0xd0, 0x7d, 0x00, 0x7f, 0xd0, 0x03, 0xd0, 0x77, 0xfd, 0x03, 0x03, 0x40, 0x01, 0xfd,
++    0xd1, 0xf4, 0x07, 0xf4, 0x07, 0xd1, 0xdf, 0xd0, 0x33, 0x00, 0xc0, 0x00, 0x07, 0xfd, 0xd0, 0x7d, 0x00, 0x7f, 0xd0, 0x03, 0xd0, 0x77, 0xfd, 0x33,
++    0x03, 0x00, 0x01, 0xfd, 0xd1, 0xf4, 0x07, 0xf4, 0x07, 0xd1, 0xdf, 0xd0, 0x0c, 0xc0, 0x0c, 0x00, 0x00, 0x3f, 0xff, 0x03, 0x00, 0x0c, 0x00, 0x30,
++    0x00, 0xc0, 0x03, 0x00, 0x0c, 0x00, 0x00, 0xcc, 0x33, 0x07, 0xf0, 0x30, 0x0c, 0x03, 0x00, 0xc0, 0x34, 0x07, 0x00, 0x03, 0x00, 0x33, 0x00, 0x30,
++    0x30, 0x03, 0xc0, 0x0f, 0x00, 0x3c, 0x00, 0xf4, 0x07, 0x74, 0x74, 0x7f, 0x40, 0x0c, 0x0c, 0xc0, 0xc3, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xd2,
++    0xdf, 0x70, 0x03, 0x00, 0xd0, 0x00, 0x0f, 0xff, 0x00, 0xd0, 0x70, 0x1d, 0x03, 0x40, 0xd0, 0x0f, 0xff, 0x03, 0x03, 0x40, 0x03, 0xff, 0x01, 0xc1,
++    0xd1, 0xd1, 0xd0, 0xd0, 0x3f, 0xf0, 0x0c, 0x00, 0x00, 0xff, 0xf0, 0x0d, 0x07, 0x01, 0xd0, 0x34, 0x0d, 0x00, 0xff, 0xf0, 0x0c, 0x00, 0x0f, 0xfc,
++    0x07, 0x07, 0x47, 0x47, 0x43, 0x40, 0xff, 0xc0, 0x33, 0x00, 0xc0, 0x00, 0x0f, 0xff, 0x00, 0xd0, 0x70, 0x1d, 0x03, 0x40, 0xd0, 0x0f, 0xff, 0x33,
++    0x03, 0x00, 0x03, 0xff, 0x01, 0xc1, 0xd1, 0xd1, 0xd0, 0xd0, 0x3f, 0xf0
++};
++
++constinit const Glyph helvetica_normal_glyphs[] = {
++    { 0, 0, 0, 0, 0, 5 }, // U+0020  
++    { 0, 2, 13, 2, 2, 1 }, // U+0021 !
++    { 7, 5, 5, 2, 0, 1 }, // U+0022 "
++    { 14, 10, 13, 2, 0, 0 }, // U+0023 #
++    { 47, 9, 17, 0, 0, 0 }, // U+0024 $
++    { 86, 11, 12, 3, 1, 1 }, // U+0025 %
++    { 119, 10, 13, 2, 1, 0 }, // U+0026 &
++    { 152, 2, 5, 2, 1, 1 }, // U+0027 '
++    { 155, 4, 16, 2, 1, 1 }, // U+0028 (
++    { 171, 4, 16, 2, 1, 1 }, // U+0029 )
++    { 187, 5, 5, 2, 0, 0 }, // U+002A *
++    { 194, 10, 10, 5, 1, 0 }, // U+002B +
++    { 219, 2, 5, 13, 1, 1 }, // U+002C ,
++    { 222, 5, 2, 9, 1, 1 }, // U+002D -
++    { 225, 2, 2, 13, 1, 2 }, // U+002E .
++    { 226, 6, 13, 2, 1, 1 }, // U+002F /
++    { 246, 9, 13, 2, 1, 0 }, // U+0030 0
++    { 276, 5, 13, 2, 3, 2 }, // U+0031 1
++    { 293, 9, 13, 2, 1, 0 }, // U+0032 2
++    { 323, 9, 13, 2, 1, 0 }, // U+0033 3
++    { 353, 10, 13, 2, 0, 0 }, // U+0034 4
++    { 386, 9, 13, 2, 1, 0 }, // U+0035 5
++    { 416, 9, 13, 2, 1, 0 }, // U+0036 6
++    { 446, 9, 13, 2, 1, 0 }, // U+0037 7
++    { 476, 9, 13, 2, 1, 0 }, // U+0038 8
++    { 506, 8, 13, 2, 1, 1 }, // U+0039 9
++    { 532, 2, 10, 5, 1, 1 }, // U+003A :
++    { 537, 2, 13, 5, 2, 1 }, // U+003B ;
++    { 544, 10, 10, 5, 0, 0 }, // U+003C <
++    { 569, 9, 6, 7, 1, 0 }, // U+003D =
++    { 583, 10, 10, 5, 0, 0 }, // U+003E >
++    { 608, 8, 13, 2, 1, 1 }, // U+003F ?
++    { 634, 14, 13, 2, 2, 2 }, // U+0040 @
++    { 680, 11, 13, 2, 0, 1 }, // U+0041 A
++    { 716, 10, 13, 2, 1, 1 }, // U+0042 B
++    { 749, 11, 13, 2, 1, 1 }, // U+0043 C
++    { 785, 10, 13, 2, 1, 1 }, // U+0044 D
++    { 818, 9, 13, 2, 1, 1 }, // U+0045 E
++    { 848, 9, 13, 2, 1, 1 }, // U+0046 F
++    { 878, 12, 13, 2, 1, 1 }, // U+0047 G
++    { 917, 10, 13, 2, 1, 1 }, // U+0048 H
++    { 950, 2, 13, 2, 1, 1 }, // U+0049 I
++    { 957, 8, 13, 2, 0, 1 }, // U+004A J
++    { 983, 10, 13, 2, 1, 1 }, // U+004B K
++    { 1016, 8, 13, 2, 1, 1 }, // U+004C L
++    { 1042, 12, 13, 2, 1, 1 }, // U+004D M
++    { 1081, 10, 13, 2, 1, 1 }, // U+004E N
++    { 1114, 12, 13, 2, 0, 1 }, // U+004F O
++    { 1153, 9, 13, 2, 1, 1 }, // U+0050 P
++    { 1183, 12, 14, 2, 0, 1 }, // U+0051 Q
++    { 1225, 11, 13, 2, 1, 1 }, // U+0052 R
++    { 1261, 10, 13, 2, 0, 1 }, // U+0053 S
++    { 1294, 10, 13, 2, 0, 1 }, // U+0054 T
++    { 1327, 10, 13, 2, 1, 1 }, // U+0055 U
++    { 1360, 11, 13, 2, 0, 1 }, // U+0056 V
++    { 1396, 16, 13, 2, 0, 1 }, // U+0057 W
++    { 1448, 11, 13, 2, 0, 1 }, // U+0058 X
++    { 1484, 12, 13, 2, 0, 1 }, // U+0059 Y
++    { 1523, 10, 13, 2, 0, 1 }, // U+005A Z
++    { 1556, 4, 16, 2, 1, 0 }, // U+005B [
++    { 1572, 7, 13, 2, 0, 0 }, // U+005C
++    { 1595, 4, 16, 2, 1, 1 }, // U+005D ]
++    { 1611, 8, 7, 2, 0, 0 }, // U+005E ^
++    { 1625, 10, 1, 15, 0, 0 }, // U+005F _
++    { 1628, 3, 2, 2, 0, 1 }, // U+0060 `
++    { 1630, 9, 10, 5, 1, 1 }, // U+0061 a
++    { 1653, 8, 13, 2, 1, 0 }, // U+0062 b
++    { 1679, 8, 10, 5, 0, 1 }, // U+0063 c
++    { 1699, 8, 13, 2, 0, 1 }, // U+0064 d
++    { 1725, 9, 10, 5, 1, 1 }, // U+0065 e
++    { 1748, 6, 13, 2, 1, 0 }, // U+0066 f
++    { 1768, 8, 13, 5, 1, 1 }, // U+0067 g
++    { 1794, 8, 13, 2, 1, 1 }, // U+0068 h
++    { 1820, 2, 13, 2, 1, 1 }, // U+0069 i
++    { 1827, 4, 16, 2, 0, 1 }, // U+006A j
++    { 1843, 8, 13, 2, 1, 0 }, // U+006B k
++    { 1869, 3, 13, 2, 1, 1 }, // U+006C l
++    { 1879, 12, 10, 5, 1, 1 }, // U+006D m
++    { 1909, 8, 10, 5, 1, 1 }, // U+006E n
++    { 1929, 9, 10, 5, 1, 1 }, // U+006F o
++    { 1952, 8, 13, 5, 1, 1 }, // U+0070 p
++    { 1978, 8, 13, 5, 0, 1 }, // U+0071 q
++    { 2004, 5, 10, 5, 1, 0 }, // U+0072 r
++    { 2017, 8, 10, 5, 1, 1 }, // U+0073 s
++    { 2037, 6, 13, 2, 0, 0 }, // U+0074 t
++    { 2057, 8, 10, 5, 1, 1 }, // U+0075 u
++    { 2077, 9, 10, 5, 0, 0 }, // U+0076 v
++    { 2100, 12, 10, 5, 0, 0 }, // U+0077 w
++    { 2130, 9, 10, 5, 0, 1 }, // U+0078 x
++    { 2153, 9, 13, 5, 1, 0 }, // U+0079 y
++    { 2183, 8, 10, 5, 0, 1 }, // U+007A z
++    { 2203, 6, 16, 2, 0, 0 }, // U+007B {
++    { 2227, 2, 13, 2, 1, 2 }, // U+007C |
++    { 2234, 6, 16, 2, 0, 0 }, // U+007D }
++    { 2258, 10, 4, 8, 0, 0 }, // U+007E ~
++    { 2268, 2, 13, 5, 2, 2 }, // U+00A1 ¡
++    { 2275, 6, 5, 2, 1, 1 }, // U+00B0 °
++    { 2283, 10, 10, 5, 0, 0 }, // U+00B1 ±
++    { 2308, 6, 5, 2, 0, 0 }, // U+00BA º
++    { 2316, 8, 13, 5, 1, 1 }, // U+00BF ¿
++    { 2342, 11, 15, 0, 0, 0 }, // U+00C0 À
++    { 2384, 11, 15, 0, 0, 1 }, // U+00C1 Á
++    { 2426, 11, 15, 0, 0, 0 }, // U+00C4 Ä
++    { 2468, 9, 15, 0, 1, 1 }, // U+00C8 È
++    { 2502, 9, 15, 0, 1, 1 }, // U+00C9 É
++    { 2536, 9, 15, 0, 1, 1 }, // U+00CA Ê
++    { 2570, 4, 15, 0, 0, 1 }, // U+00CD Í
++    { 2585, 10, 15, 0, 1, 1 }, // U+00D1 Ñ
++    { 2623, 12, 15, 0, 0, 0 }, // U+00D2 Ò
++    { 2668, 12, 15, 0, 0, 0 }, // U+00D3 Ó
++    { 2713, 12, 15, 0, 0, 0 }, // U+00D4 Ô
++    { 2758, 12, 15, 0, 0, 0 }, // U+00D6 Ö
++    { 2803, 10, 15, 0, 1, 1 }, // U+00D9 Ù
++    { 2841, 10, 15, 0, 1, 1 }, // U+00DA Ú
++    { 2879, 10, 15, 0, 1, 1 }, // U+00DB Û
++    { 2917, 10, 15, 0, 1, 1 }, // U+00DC Ü
++    { 2955, 12, 15, 0, 0, 0 }, // U+00DD Ý
++    { 3000, 8, 13, 2, 1, 1 }, // U+00DF ß
++    { 3026, 9, 13, 2, 0, 0 }, // U+00E0 à
++    { 3056, 9, 13, 2, 1, 1 }, // U+00E1 á
++    { 3086, 9, 13, 2, 0, 0 }, // U+00E2 â
++    { 3116, 9, 13, 2, 0, 0 }, // U+00E4 ä
++    { 3146, 8, 13, 5, 0, 0 }, // U+00E7 ç
++    { 3172, 9, 13, 2, 0, 0 }, // U+00E8 è
++    { 3202, 9, 13, 2, 1, 1 }, // U+00E9 é
++    { 3232, 9, 13, 2, 0, 0 }, // U+00EA ê
++    { 3262, 4, 13, 2, 1, 1 }, // U+00ED í
++    { 3275, 5, 13, 2, 0, 0 }, // U+00EE î
++    { 3292, 8, 13, 2, 1, 1 }, // U+00F1 ñ
++    { 3318, 9, 13, 2, 0, 0 }, // U+00F2 ò
++    { 3348, 9, 13, 2, 1, 1 }, // U+00F3 ó
++    { 3378, 9, 13, 2, 0, 0 }, // U+00F4 ô
++    { 3408, 9, 13, 2, 0, 0 }, // U+00F6 ö
++    { 3438, 8, 13, 2, 1, 1 }, // U+00F9 ù
++    { 3464, 8, 13, 2, 1, 1 }, // U+00FA ú
++    { 3490, 8, 13, 2, 1, 1 }, // U+00FC ü
++    { 3516, 9, 16, 2, 1, 1 }, // U+00FD ý
++    { 3552, 11, 16, 2, 0, 0 }, // U+0104 Ą
++    { 3596, 9, 13, 5, 0, 0 }, // U+0105 ą
++    { 3626, 11, 15, 0, 1, 0 }, // U+0106 Ć
++    { 3668, 8, 13, 2, 0, 0 }, // U+0107 ć
++    { 3694, 11, 15, 0, 0, 1 }, // U+010C Č
++    { 3736, 8, 13, 2, 1, 0 }, // U+010D č
++    { 3762, 10, 15, 0, 1, 1 }, // U+010E Ď
++    { 3800, 11, 15, 0, 1, 1 }, // U+010F ď
++    { 3842, 9, 16, 2, 1, 1 }, // U+0118 Ę
++    { 3878, 9, 13, 5, 0, 0 }, // U+0119 ę
++    { 3908, 9, 15, 0, 1, 1 }, // U+011A Ě
++    { 3942, 9, 13, 2, 1, 1 }, // U+011B ě
++    { 3972, 11, 13, 2, 0, 0 }, // U+0141 Ł
++    { 4008, 6, 13, 2, 0, 0 }, // U+0142 ł
++    { 4028, 10, 15, 0, 1, 1 }, // U+0143 Ń
++    { 4066, 8, 13, 2, 1, 1 }, // U+0144 ń
++    { 4092, 10, 15, 0, 1, 1 }, // U+0147 Ň
++    { 4130, 8, 13, 2, 1, 1 }, // U+0148 ň
++    { 4156, 11, 15, 0, 1, 1 }, // U+0158 Ř
++    { 4198, 5, 13, 2, 1, 0 }, // U+0159 ř
++    { 4215, 10, 15, 0, 1, 1 }, // U+015A Ś
++    { 4253, 8, 13, 2, 0, 0 }, // U+015B ś
++    { 4279, 10, 15, 0, 0, 1 }, // U+0160 Š
++    { 4317, 8, 13, 2, 1, 1 }, // U+0161 š
++    { 4343, 10, 15, 0, 0, 0 }, // U+0164 Ť
++    { 4381, 6, 15, 0, 0, 0 }, // U+0165 ť
++    { 4404, 10, 15, 0, 1, 1 }, // U+016E Ů
++    { 4442, 8, 13, 2, 1, 1 }, // U+016F ů
++    { 4468, 10, 15, 0, 0, 0 }, // U+0179 Ź
++    { 4506, 8, 13, 2, 0, 0 }, // U+017A ź
++    { 4532, 10, 15, 0, 0, 0 }, // U+017B Ż
++    { 4570, 8, 13, 2, 0, 0 }, // U+017C ż
++    { 4596, 10, 15, 0, 0, 1 }, // U+017D Ž
++    { 4634, 8, 13, 2, 1, 1 }, // U+017E ž
++};
++constinit const uint8_t helvetica_normal_bitmap[] = {
++    0xff, 0xff, 0xff, 0xaa, 0xaa, 0x0a, 0xf0, 0xf3, 0xfc, 0xfe, 0x2e, 0x8a, 0xa2, 0x80, 0x00, 0xa1, 0x80, 0x0d, 0x28, 0x01, 0xc3, 0x40, 0x18, 0x70,
++    0x2f, 0xff, 0xe0, 0x34, 0xa0, 0x07, 0x0d, 0x00, 0xa1, 0xc0, 0xbf, 0xff, 0x80, 0xd2, 0x40, 0x1c, 0x34, 0x02, 0x87, 0x00, 0x34, 0xa0, 0x00, 0x00,
++    0xc0, 0x02, 0xb9, 0x02, 0xee, 0xe1, 0xd3, 0x2d, 0xb4, 0xc6, 0xad, 0x30, 0x07, 0x9c, 0x00, 0xbf, 0x90, 0x06, 0xfe, 0x00, 0x36, 0xe5, 0x0c, 0x3f,
++    0xc3, 0x0f, 0xb4, 0xc3, 0x9f, 0x76, 0xd1, 0xff, 0xd0, 0x07, 0x40, 0x00, 0xc0, 0x00, 0x1f, 0x80, 0x01, 0xd6, 0x80, 0x0a, 0x07, 0x00, 0x18, 0x28,
++    0x04, 0x2f, 0x86, 0xe0, 0x06, 0xe4, 0x02, 0xe4, 0xb9, 0x04, 0x0a, 0x5c, 0x00, 0x34, 0x24, 0x00, 0xd0, 0x90, 0x02, 0x97, 0x00, 0x02, 0xf4, 0x07,
++    0xe0, 0x01, 0xd6, 0x80, 0x2c, 0x1c, 0x01, 0xc2, 0x80, 0x0e, 0x74, 0x00, 0xbd, 0x00, 0x1e, 0xd0, 0x47, 0x4b, 0x28, 0xe0, 0x3b, 0x4d, 0x01, 0xf0,
++    0xe0, 0x0f, 0x47, 0x97, 0xac, 0x1f, 0xe0, 0x90, 0xff, 0xfa, 0xa0, 0x0a, 0x1d, 0x28, 0x74, 0xb4, 0xb0, 0xf0, 0xf0, 0xf0, 0xf0, 0xb0, 0x74, 0x34,
++    0x28, 0x0d, 0x0a, 0xa0, 0x70, 0x28, 0x1c, 0x1e, 0x0e, 0x0f, 0x0f, 0x0f, 0x0f, 0x0e, 0x0e, 0x1d, 0x28, 0x74, 0xa0, 0x0c, 0x27, 0x66, 0xe4, 0xb8,
++    0x33, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0xaa, 0xfa, 0xaa, 0xaf, 0xaa, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0,
++    0x00, 0x0f, 0x00, 0xff, 0x77, 0xd0, 0xff, 0xff, 0xf0, 0xff, 0x00, 0xe0, 0x1d, 0x02, 0xc0, 0x38, 0x07, 0x40, 0x70, 0x0a, 0x00, 0xd0, 0x1d, 0x02,
++    0xc0, 0x38, 0x07, 0x40, 0xb0, 0x00, 0x0b, 0xf8, 0x0b, 0x9b, 0x87, 0x80, 0xb6, 0xd0, 0x1e, 0xf4, 0x07, 0xfc, 0x00, 0xff, 0x00, 0x3f, 0xc0, 0x0f,
++    0xf4, 0x07, 0xed, 0x01, 0xe7, 0x80, 0xb4, 0xb9, 0xb8, 0x0b, 0xf8, 0x00, 0x02, 0xc1, 0xf6, 0xfe, 0xaf, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xc0,
++    0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0x0b, 0xf9, 0x0b, 0x9b, 0xd7, 0x80, 0x7a, 0xd0, 0x0f, 0x64, 0x07, 0xc0, 0x02, 0xe0, 0x02, 0xe0, 0x07, 0xe0, 0x0b,
++    0x90, 0x0f, 0x40, 0x07, 0x80, 0x02, 0xe5, 0x55, 0xff, 0xff, 0xc0, 0x0b, 0xf8, 0x0f, 0x9b, 0xc7, 0x80, 0xb6, 0xd0, 0x1d, 0x00, 0x0b, 0x40, 0x6b,
++    0x80, 0x2b, 0xe0, 0x00, 0x2e, 0x00, 0x03, 0xfc, 0x00, 0xfb, 0x40, 0x79, 0xf5, 0xbd, 0x1b, 0xf9, 0x00, 0x00, 0x0f, 0x00, 0x02, 0xf0, 0x00, 0x7f,
++    0x00, 0x0e, 0xf0, 0x02, 0xcf, 0x00, 0x74, 0xf0, 0x0e, 0x0f, 0x02, 0xc0, 0xf0, 0x7a, 0xaf, 0x96, 0xaa, 0xfa, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00,
++    0x0f, 0x00, 0x2f, 0xff, 0x4b, 0x55, 0x43, 0xc0, 0x00, 0xe0, 0x00, 0x7a, 0xa4, 0x1f, 0xef, 0x87, 0x80, 0xb8, 0x00, 0x1f, 0x00, 0x03, 0xd8, 0x01,
++    0xfb, 0x40, 0xb9, 0xf9, 0xbc, 0x1b, 0xf8, 0x00, 0x07, 0xf9, 0x0b, 0x97, 0xd3, 0xc0, 0x7a, 0xd0, 0x05, 0xb1, 0x50, 0x3e, 0xff, 0x8f, 0xd0, 0xf7,
++    0xd0, 0x1f, 0xf4, 0x03, 0xed, 0x00, 0xf7, 0x80, 0x78, 0xb9, 0x7c, 0x0b, 0xf8, 0x00, 0xff, 0xff, 0xaa, 0xaa, 0xd0, 0x00, 0xe0, 0x00, 0xb0, 0x00,
++    0x78, 0x00, 0x2c, 0x00, 0x1e, 0x00, 0x0b, 0x40, 0x03, 0x80, 0x01, 0xd0, 0x00, 0xb4, 0x00, 0x3c, 0x00, 0x1e, 0x00, 0x00, 0x0b, 0xf8, 0x0f, 0x9b,
++    0xc7, 0x80, 0xb6, 0xe0, 0x2e, 0x78, 0x0b, 0x47, 0xef, 0x42, 0xfb, 0xe2, 0xe0, 0x2e, 0xf4, 0x07, 0xfc, 0x00, 0xfb, 0x40, 0x79, 0xf9, 0xbd, 0x1b,
++    0xf9, 0x00, 0x1b, 0xe0, 0x7d, 0x7c, 0xb4, 0x1d, 0xf0, 0x0e, 0xf0, 0x0f, 0xb0, 0x0f, 0x78, 0x2f, 0x2f, 0xff, 0x05, 0x4e, 0x50, 0x1e, 0xb0, 0x2d,
++    0x79, 0xb8, 0x1f, 0xe0, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0x37, 0xd0, 0x00, 0x00, 0xb0, 0x01, 0xbe, 0x01, 0xbe, 0x41,
++    0xfd, 0x00, 0xf9, 0x00, 0x0f, 0x90, 0x00, 0x1b, 0xd0, 0x00, 0x1b, 0xe4, 0x00, 0x1b, 0xe0, 0x00, 0x0b, 0xff, 0xff, 0xea, 0xaa, 0xa0, 0x00, 0x00,
++    0x00, 0x00, 0xaa, 0xaa, 0xbf, 0xff, 0xf0, 0xe0, 0x00, 0x0b, 0xe4, 0x00, 0x1b, 0xe4, 0x00, 0x07, 0xf4, 0x00, 0x06, 0xf0, 0x00, 0x6f, 0x00, 0x7f,
++    0x41, 0xbe, 0x40, 0xbe, 0x40, 0x0e, 0x00, 0x00, 0x1b, 0xf4, 0x3d, 0x6d, 0xb4, 0x0f, 0xb0, 0x0f, 0x00, 0x1e, 0x00, 0x3d, 0x00, 0xf4, 0x02, 0xd0,
++    0x03, 0xc0, 0x02, 0x80, 0x00, 0x00, 0x02, 0x80, 0x03, 0xc0, 0x00, 0x6f, 0xe8, 0x00, 0x74, 0x00, 0x74, 0x18, 0x00, 0x00, 0xd3, 0x01, 0xe9, 0x86,
++    0xa0, 0x70, 0x74, 0x7d, 0x0d, 0x07, 0x47, 0xd1, 0xc0, 0x70, 0x7d, 0x1c, 0x0a, 0x09, 0x90, 0xd2, 0xa6, 0x87, 0x06, 0x92, 0x90, 0x28, 0x00, 0x00,
++    0x40, 0xa4, 0x00, 0xb4, 0x01, 0xbf, 0xa4, 0x00, 0x00, 0xb8, 0x00, 0x03, 0xf0, 0x00, 0x1f, 0xd0, 0x00, 0xb7, 0x80, 0x03, 0x8b, 0x00, 0x1d, 0x1d,
++    0x00, 0xb4, 0x78, 0x03, 0xd5, 0xf0, 0x1f, 0xff, 0xd0, 0xb4, 0x07, 0x83, 0xc0, 0x0f, 0x1e, 0x00, 0x2d, 0xb4, 0x00, 0x78, 0xff, 0xfe, 0x0f, 0x55,
++    0xbc, 0xf0, 0x02, 0xdf, 0x00, 0x2d, 0xf0, 0x03, 0xcf, 0x56, 0xb4, 0xff, 0xff, 0x8f, 0x00, 0x2e, 0xf0, 0x01, 0xff, 0x00, 0x0f, 0xf0, 0x01, 0xef,
++    0x55, 0xbd, 0xff, 0xfe, 0x40, 0x02, 0xfe, 0x40, 0x7e, 0x5b, 0x83, 0xd0, 0x0b, 0x6e, 0x00, 0x1e, 0xb4, 0x00, 0x03, 0xc0, 0x00, 0x0f, 0x00, 0x00,
++    0x3c, 0x00, 0x00, 0xb4, 0x00, 0x2a, 0xe0, 0x01, 0xe3, 0xd0, 0x0f, 0x47, 0xe5, 0xf4, 0x06, 0xfe, 0x40, 0xff, 0xf9, 0x0f, 0x56, 0xf4, 0xf0, 0x03,
++    0xcf, 0x00, 0x1e, 0xf0, 0x00, 0xef, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xef, 0x00, 0x1d, 0xf0, 0x03, 0xcf, 0x55, 0xf4, 0xff,
++    0xf9, 0x00, 0xff, 0xff, 0xfd, 0x55, 0x5f, 0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x3d, 0x55, 0x4f, 0xff, 0xf7, 0xc0, 0x00, 0xf0, 0x00, 0x3c, 0x00,
++    0x0f, 0x00, 0x03, 0xd5, 0x55, 0xff, 0xff, 0xc0, 0xff, 0xff, 0xfe, 0x55, 0x5f, 0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x3d, 0x55, 0x4f, 0xff, 0xf3,
++    0xc0, 0x00, 0xf0, 0x00, 0x3c, 0x00, 0x0f, 0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x00, 0x01, 0xbf, 0x90, 0x0f, 0x96, 0xf8, 0x2e, 0x00, 0x3d, 0x78,
++    0x00, 0x1e, 0xb4, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x0f, 0xfe, 0xf0, 0x05, 0x5f, 0xb4, 0x00, 0x0f, 0xb8, 0x00, 0x1f, 0x3d, 0x00, 0x3f, 0x1f,
++    0x96, 0xff, 0x02, 0xff, 0x86, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0xaa, 0xaf, 0xff, 0xff, 0xff, 0x00,
++    0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xf0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf0, 0x00, 0x0f, 0x00,
++    0x0f, 0x00, 0x0f, 0x00, 0x0f, 0x00, 0x0f, 0x00, 0x0f, 0x00, 0x0f, 0x00, 0x0f, 0x10, 0x0f, 0x78, 0x0f, 0x78, 0x0f, 0x3e, 0x6d, 0x1b, 0xf4, 0xf0,
++    0x07, 0xdf, 0x00, 0xf4, 0xf0, 0x3d, 0x0f, 0x0b, 0x80, 0xf2, 0xe0, 0x0f, 0xbc, 0x00, 0xff, 0xe0, 0x0f, 0x8f, 0x40, 0xf0, 0x7c, 0x0f, 0x02, 0xe0,
++    0xf0, 0x0f, 0x4f, 0x00, 0x7c, 0xf0, 0x02, 0xe0, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00,
++    0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xf5, 0x55, 0xff, 0xff, 0xf8, 0x00, 0x2f, 0xfd, 0x00, 0x7f, 0xfd, 0x00, 0x7f, 0xfe, 0x00, 0xbf, 0xfb, 0x00,
++    0xef, 0xf7, 0x41, 0xdf, 0xf3, 0x82, 0xcf, 0xf2, 0xc3, 0x8f, 0xf1, 0xd7, 0x4f, 0xf0, 0xeb, 0x0f, 0xf0, 0xbe, 0x0f, 0xf0, 0x7d, 0x0f, 0xf0, 0x3c,
++    0x0f, 0xf8, 0x00, 0xff, 0xd0, 0x0f, 0xfe, 0x00, 0xff, 0xb4, 0x0f, 0xf7, 0xc0, 0xff, 0x2d, 0x0f, 0xf0, 0xf0, 0xff, 0x07, 0x8f, 0xf0, 0x2d, 0xff,
++    0x01, 0xef, 0xf0, 0x0b, 0xff, 0x00, 0x3f, 0xf0, 0x02, 0xf0, 0x02, 0xff, 0x80, 0x1f, 0x96, 0xf4, 0x3d, 0x00, 0x7c, 0x78, 0x00, 0x2d, 0xb4, 0x00,
++    0x1e, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xb4, 0x00, 0x1e, 0x78, 0x00, 0x2d, 0x3d, 0x00, 0x7c, 0x1f, 0x96, 0xf4, 0x02, 0xff,
++    0x80, 0xff, 0xfd, 0x3d, 0x57, 0xdf, 0x00, 0x7b, 0xc0, 0x0f, 0xf0, 0x03, 0xfc, 0x02, 0xef, 0xff, 0xf3, 0xd5, 0x50, 0xf0, 0x00, 0x3c, 0x00, 0x0f,
++    0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x00, 0x02, 0xff, 0x80, 0x0f, 0x96, 0xf4, 0x2d, 0x00, 0x7c, 0x78, 0x00, 0x2d, 0xb4, 0x00, 0x1e, 0xf0, 0x00,
++    0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xb4, 0x00, 0x1e, 0xb4, 0x01, 0x2d, 0x7c, 0x07, 0xbc, 0x2f, 0x42, 0xf4, 0x07, 0xff, 0xfd, 0x00, 0x55,
++    0x09, 0xff, 0xff, 0x83, 0xd5, 0x5b, 0xcf, 0x00, 0x0f, 0x7c, 0x00, 0x2d, 0xf0, 0x00, 0xb7, 0xc0, 0x07, 0xcf, 0xff, 0xfc, 0x3d, 0x55, 0xb8, 0xf0,
++    0x00, 0xf7, 0xc0, 0x02, 0xdf, 0x00, 0x0b, 0x7c, 0x00, 0x2d, 0xf0, 0x00, 0xb8, 0x0b, 0xf9, 0x02, 0xe5, 0xb8, 0x78, 0x02, 0xdb, 0x40, 0x1d, 0xb8,
++    0x00, 0x03, 0xf9, 0x00, 0x06, 0xff, 0x40, 0x01, 0xbd, 0x50, 0x01, 0xff, 0x00, 0x0f, 0xb4, 0x01, 0xe3, 0xe5, 0xbd, 0x0b, 0xfe, 0x00, 0xff, 0xff,
++    0xf5, 0x5f, 0x55, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00,
++    0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00,
++    0xff, 0x00, 0x0f, 0xf0, 0x00, 0xfb, 0x40, 0x1e, 0x78, 0x02, 0xd2, 0xe5, 0xb8, 0x0b, 0xfe, 0x00, 0xb4, 0x00, 0x79, 0xe0, 0x02, 0xd7, 0xc0, 0x0f,
++    0x4b, 0x40, 0x78, 0x1e, 0x02, 0xd0, 0x3c, 0x0f, 0x00, 0xb4, 0x78, 0x01, 0xd1, 0xd0, 0x03, 0x8b, 0x00, 0x0b, 0x78, 0x00, 0x1f, 0xd0, 0x00, 0x3f,
++    0x00, 0x00, 0xb8, 0x00, 0xb4, 0x07, 0xd0, 0x1e, 0xb8, 0x07, 0xd0, 0x2e, 0x78, 0x0b, 0xe0, 0x2d, 0x3c, 0x0f, 0xf0, 0x3c, 0x3c, 0x1e, 0xb4, 0x3c,
++    0x2d, 0x2d, 0x78, 0x78, 0x1e, 0x2c, 0x38, 0xb4, 0x0e, 0x38, 0x2c, 0xb0, 0x0f, 0x78, 0x2d, 0xf0, 0x0b, 0xb4, 0x1e, 0xe0, 0x07, 0xf0, 0x0f, 0xd0,
++    0x03, 0xe0, 0x0b, 0xc0, 0x03, 0xd0, 0x07, 0xc0, 0x78, 0x00, 0xb4, 0xb8, 0x0b, 0x80, 0xf0, 0x3c, 0x01, 0xe2, 0xd0, 0x02, 0xee, 0x00, 0x07, 0xf4,
++    0x00, 0x0b, 0x80, 0x00, 0x7f, 0x40, 0x03, 0xdf, 0x00, 0x2e, 0x2e, 0x01, 0xf0, 0x3d, 0x0f, 0x40, 0x7c, 0xb8, 0x00, 0xb8, 0xb8, 0x00, 0x2e, 0x3d,
++    0x00, 0x7c, 0x1f, 0x00, 0xf4, 0x0b, 0x41, 0xe0, 0x03, 0xc3, 0xc0, 0x01, 0xeb, 0x40, 0x00, 0xff, 0x00, 0x00, 0x7d, 0x00, 0x00, 0x3c, 0x00, 0x00,
++    0x3c, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x3c, 0x00, 0x7f, 0xff, 0xf5, 0x55, 0x6f, 0x00, 0x07, 0xd0, 0x00, 0xf4, 0x00, 0x2e, 0x00,
++    0x07, 0xc0, 0x01, 0xf4, 0x00, 0x3d, 0x00, 0x0b, 0x80, 0x01, 0xf0, 0x00, 0x7c, 0x00, 0x0f, 0x95, 0x55, 0xff, 0xff, 0xf0, 0xff, 0xf0, 0xf0, 0xf0,
++    0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xf0, 0xff, 0x70, 0x00, 0xe0, 0x02, 0xc0, 0x07, 0x40, 0x0e, 0x00, 0x2c, 0x00, 0x74,
++    0x00, 0xe0, 0x02, 0xc0, 0x07, 0x40, 0x0e, 0x00, 0x1c, 0x00, 0x34, 0xff, 0x1f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f,
++    0x0f, 0x1f, 0xff, 0x03, 0xc0, 0x0b, 0xe0, 0x0e, 0xb0, 0x1d, 0x74, 0x3c, 0x3c, 0x74, 0x1d, 0xb0, 0x0e, 0xff, 0xff, 0xf0, 0xf0, 0xa0, 0x1b, 0xf8,
++    0x1f, 0x5b, 0x87, 0x40, 0xf0, 0x00, 0x3c, 0x1a, 0xff, 0x1f, 0x97, 0xcf, 0x00, 0xf3, 0xc0, 0x7c, 0xb9, 0x7f, 0x4b, 0xe5, 0xf0, 0xe0, 0x00, 0xe0,
++    0x00, 0xe0, 0x00, 0xe6, 0xa0, 0xfe, 0xbc, 0xf4, 0x1e, 0xf0, 0x0f, 0xe0, 0x0f, 0xe0, 0x0f, 0xe0, 0x0f, 0xf0, 0x1e, 0xfd, 0x7c, 0xab, 0xe4, 0x0b,
++    0xf4, 0x3e, 0x6d, 0x78, 0x0e, 0xb0, 0x05, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x05, 0xb4, 0x0e, 0x3d, 0x7d, 0x1b, 0xe4, 0x00, 0x0b, 0x00, 0x0b, 0x00,
++    0x0b, 0x06, 0x9b, 0x2e, 0xbf, 0x78, 0x1f, 0xb0, 0x0f, 0xf0, 0x0b, 0xf0, 0x0b, 0xf0, 0x0b, 0xb4, 0x0f, 0x3d, 0x7f, 0x1b, 0xe6, 0x0b, 0xf8, 0x0b,
++    0x9b, 0xc7, 0x80, 0x7a, 0xd0, 0x0f, 0xfa, 0xab, 0xfd, 0x55, 0x5f, 0x40, 0x12, 0xe0, 0x1e, 0x3e, 0x5f, 0x02, 0xfe, 0x00, 0x07, 0xd0, 0xf4, 0x0f,
++    0x01, 0xf4, 0x7f, 0xd0, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0x1b, 0xea, 0x3d, 0x7f, 0xb4, 0x0f, 0xf0, 0x0b,
++    0xf0, 0x0b, 0xf0, 0x0b, 0xb0, 0x0f, 0x78, 0x2f, 0x2f, 0xff, 0x01, 0x4f, 0x60, 0x0e, 0x79, 0x6d, 0x1b, 0xe4, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x00,
++    0xf2, 0xa4, 0xff, 0xbd, 0xf8, 0x1f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xea, 0x05, 0xee, 0xee,
++    0xee, 0xee, 0xe0, 0x0b, 0x0a, 0x00, 0x06, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x0f, 0x1f, 0x7d, 0xe0, 0x00, 0xe0, 0x00, 0xe0,
++    0x00, 0xe0, 0x15, 0xe0, 0x78, 0xe1, 0xe0, 0xe7, 0x80, 0xff, 0x40, 0xfb, 0xc0, 0xf1, 0xe0, 0xe0, 0xf4, 0xe0, 0x7c, 0xe0, 0x2e, 0xe3, 0xcf, 0x3c,
++    0xf3, 0xcf, 0x3c, 0xf3, 0xcf, 0x3c, 0xbc, 0xab, 0xe2, 0xf8, 0xfd, 0xbf, 0x6e, 0xf4, 0x3d, 0x0f, 0xf0, 0x3c, 0x0f, 0xe0, 0x3c, 0x0f, 0xe0, 0x3c,
++    0x0f, 0xe0, 0x3c, 0x0f, 0xe0, 0x3c, 0x0f, 0xe0, 0x3c, 0x0f, 0xe0, 0x3c, 0x0f, 0xa7, 0xf8, 0xfe, 0x6e, 0xf4, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0,
++    0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0x0b, 0xf8, 0x0f, 0x9b, 0xcb, 0x80, 0xba, 0xc0, 0x0e, 0xf0, 0x03, 0xfc, 0x00, 0xfb, 0x00,
++    0x3a, 0xe0, 0x2e, 0x3d, 0x5f, 0x02, 0xfe, 0x00, 0xab, 0xe4, 0xfd, 0x7d, 0xf4, 0x1e, 0xf0, 0x0f, 0xe0, 0x0f, 0xe0, 0x0f, 0xf0, 0x0e, 0xf4, 0x2d,
++    0xfe, 0xb8, 0xe6, 0x90, 0xe0, 0x00, 0xe0, 0x00, 0xe0, 0x00, 0x0b, 0xea, 0x3d, 0x7f, 0xb4, 0x0f, 0xb0, 0x0f, 0xf0, 0x0b, 0xf0, 0x0b, 0xb0, 0x0f,
++    0xb4, 0x1f, 0x2e, 0xbf, 0x06, 0x9b, 0x00, 0x0b, 0x00, 0x0b, 0x00, 0x0b, 0xa7, 0xff, 0xaf, 0x83, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0xf0, 0x3c,
++    0x00, 0x1b, 0xe4, 0x79, 0x7d, 0xb4, 0x1e, 0xb8, 0x00, 0x2f, 0xa4, 0x06, 0xbd, 0x50, 0x1f, 0xf0, 0x0f, 0x79, 0x6d, 0x1f, 0xf4, 0x0f, 0x00, 0xf0,
++    0x1f, 0x07, 0xfd, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0xf4, 0x07, 0xd0, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0,
++    0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x1f, 0xb9, 0xbf, 0x2f, 0xda, 0xb4, 0x07, 0x9e, 0x02, 0xd3, 0xc0, 0xf0, 0xb4, 0x78, 0x1e, 0x2d,
++    0x03, 0x8b, 0x00, 0xb7, 0x80, 0x1f, 0xd0, 0x03, 0xf0, 0x00, 0xb8, 0x00, 0xf0, 0x3c, 0x0f, 0xb4, 0x7d, 0x1e, 0x74, 0xbe, 0x1d, 0x38, 0xbe, 0x2c,
++    0x3c, 0xeb, 0x3c, 0x2d, 0xd7, 0x78, 0x1e, 0xd7, 0xb4, 0x0f, 0xc3, 0xf0, 0x0f, 0x82, 0xf0, 0x0b, 0x82, 0xe0, 0x78, 0x0b, 0x4f, 0x47, 0xc1, 0xf3,
++    0xd0, 0x2f, 0xe0, 0x03, 0xf0, 0x00, 0xfc, 0x00, 0xbb, 0x80, 0x7c, 0xf4, 0x3d, 0x1f, 0x2e, 0x02, 0xe0, 0xb4, 0x0b, 0x5e, 0x03, 0xc3, 0xc1, 0xe0,
++    0xb0, 0xb4, 0x1d, 0x3c, 0x03, 0x9e, 0x00, 0xbb, 0x40, 0x1f, 0xc0, 0x03, 0xe0, 0x00, 0xb0, 0x00, 0x38, 0x00, 0x6d, 0x00, 0x7e, 0x00, 0x00, 0xbf,
++    0xfe, 0x55, 0x7e, 0x00, 0x7c, 0x00, 0xf4, 0x02, 0xd0, 0x0b, 0x80, 0x1f, 0x00, 0x3d, 0x00, 0xb9, 0x55, 0xff, 0xff, 0x01, 0xb0, 0x78, 0x0b, 0x00,
++    0xb0, 0x0b, 0x00, 0xb0, 0x0e, 0x0b, 0x80, 0x78, 0x00, 0xe0, 0x0b, 0x00, 0xb0, 0x0b, 0x00, 0xb0, 0x07, 0x80, 0x1b, 0xff, 0xff, 0xff, 0xff, 0xff,
++    0xff, 0xf0, 0xe4, 0x02, 0xd0, 0x0e, 0x00, 0xe0, 0x0e, 0x00, 0xe0, 0x0b, 0x00, 0x2e, 0x02, 0xd0, 0xb0, 0x0e, 0x00, 0xe0, 0x0e, 0x00, 0xe0, 0x2d,
++    0x0e, 0x40, 0x1a, 0x40, 0x77, 0xfe, 0x4b, 0xb5, 0xbf, 0xdd, 0x01, 0xa4, 0xfa, 0x06, 0xaa, 0xff, 0xff, 0xff, 0xf0, 0x2f, 0x8a, 0x0a, 0xd0, 0x7a,
++    0x0a, 0x2f, 0x80, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x06, 0xaf, 0xa9, 0x6a, 0xfa, 0x90, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0a, 0x00, 0x55,
++    0x55, 0x5b, 0xff, 0xfd, 0x2f, 0x8a, 0x0e, 0xe0, 0xaa, 0x0e, 0x2f, 0x80, 0x03, 0xc0, 0x02, 0x80, 0x00, 0x00, 0x02, 0x80, 0x03, 0xc0, 0x07, 0x80,
++    0x1e, 0x00, 0x7c, 0x00, 0xb4, 0x00, 0xf0, 0x0e, 0xf0, 0x1e, 0x79, 0x7c, 0x1b, 0xe4, 0x01, 0xd0, 0x00, 0x01, 0xc0, 0x00, 0x01, 0x00, 0x00, 0x1a,
++    0x00, 0x00, 0xfc, 0x00, 0x07, 0xf8, 0x00, 0x2d, 0xf0, 0x00, 0xe2, 0xd0, 0x07, 0x47, 0x80, 0x3c, 0x0f, 0x01, 0xfa, 0xbd, 0x0b, 0x95, 0xb8, 0x3c,
++    0x00, 0xf1, 0xe0, 0x02, 0xdb, 0x40, 0x07, 0x80, 0x00, 0x38, 0x00, 0x02, 0xc0, 0x00, 0x04, 0x00, 0x00, 0x1a, 0x00, 0x00, 0xfc, 0x00, 0x07, 0xf8,
++    0x00, 0x2d, 0xf0, 0x00, 0xe2, 0xd0, 0x07, 0x47, 0x80, 0x3c, 0x0f, 0x01, 0xfa, 0xbd, 0x0b, 0x95, 0xb8, 0x3c, 0x00, 0xf1, 0xe0, 0x02, 0xdb, 0x40,
++    0x07, 0x80, 0x02, 0xde, 0x00, 0x06, 0x24, 0x00, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0xfd, 0x00, 0x07, 0xb8, 0x00, 0x2c, 0xf0, 0x01, 0xe2, 0xd0,
++    0x0b, 0x47, 0x80, 0x3c, 0x0f, 0x01, 0xff, 0xfd, 0x0b, 0x55, 0x78, 0x3c, 0x00, 0xf1, 0xe0, 0x02, 0xdb, 0x40, 0x07, 0x80, 0x07, 0x40, 0x00, 0x70,
++    0x00, 0x04, 0x02, 0xaa, 0xaa, 0xfa, 0xaa, 0xbc, 0x00, 0x0f, 0x00, 0x03, 0xc0, 0x00, 0xfa, 0xaa, 0x7e, 0xaa, 0x9f, 0x00, 0x03, 0xc0, 0x00, 0xf0,
++    0x00, 0x3d, 0x55, 0x5f, 0xff, 0xfc, 0x00, 0xe0, 0x00, 0xb0, 0x00, 0x10, 0x02, 0xaa, 0xaa, 0xfa, 0xaa, 0xbc, 0x00, 0x0f, 0x00, 0x03, 0xc0, 0x00,
++    0xfa, 0xaa, 0x7e, 0xaa, 0x9f, 0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x3d, 0x55, 0x5f, 0xff, 0xfc, 0x02, 0xe0, 0x01, 0xde, 0x00, 0x50, 0x42, 0xaa,
++    0xaa, 0xfa, 0xaa, 0xbc, 0x00, 0x0f, 0x00, 0x03, 0xc0, 0x00, 0xfa, 0xaa, 0x7e, 0xaa, 0x9f, 0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x3d, 0x55, 0x5f,
++    0xff, 0xfc, 0x2d, 0x74, 0x40, 0x68, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x7c, 0x06, 0xa7, 0x00, 0x96, 0x90, 0x00, 0x00,
++    0x0f, 0x80, 0x0f, 0xfd, 0x00, 0xff, 0xe0, 0x0f, 0xfb, 0x40, 0xff, 0x3c, 0x0f, 0xf1, 0xe0, 0xff, 0x0b, 0x4f, 0xf0, 0x3c, 0xff, 0x01, 0xef, 0xf0,
++    0x0b, 0xff, 0x00, 0x7f, 0xf0, 0x02, 0xf0, 0x00, 0xb0, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x00, 0x01, 0xbe, 0x80, 0x1f, 0x96, 0xf4, 0x3d, 0x00,
++    0x7c, 0x78, 0x00, 0x2e, 0xb4, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x1e, 0xb4, 0x00, 0x2e, 0x3c, 0x00, 0x7c, 0x1f, 0x96,
++    0xf4, 0x06, 0xff, 0x80, 0x00, 0x2d, 0x00, 0x00, 0x74, 0x00, 0x00, 0x00, 0x00, 0x01, 0xbe, 0x80, 0x1f, 0x96, 0xf4, 0x3d, 0x00, 0x7c, 0x78, 0x00,
++    0x2e, 0xb4, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x1e, 0xb4, 0x00, 0x2e, 0x3c, 0x00, 0x7c, 0x1f, 0x96, 0xf4, 0x06, 0xff,
++    0x80, 0x00, 0x7d, 0x00, 0x00, 0xe7, 0x40, 0x00, 0x00, 0x00, 0x01, 0xbe, 0x80, 0x1f, 0x96, 0xf4, 0x3d, 0x00, 0x7c, 0x78, 0x00, 0x2e, 0xb4, 0x00,
++    0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x0f, 0xf0, 0x00, 0x1e, 0xb4, 0x00, 0x2e, 0x3c, 0x00, 0x7c, 0x1f, 0x96, 0xf4, 0x06, 0xff, 0x80, 0x00, 0xe7,
++    0x40, 0x00, 0x96, 0x40, 0x00, 0x14, 0x00, 0x07, 0xff, 0xd0, 0x1f, 0x41, 0xf8, 0x3c, 0x00, 0x3d, 0xb4, 0x00, 0x1e, 0xf0, 0x00, 0x0f, 0xf0, 0x00,
++    0x0f, 0xf0, 0x00, 0x0f, 0xb4, 0x00, 0x1e, 0xb8, 0x00, 0x2d, 0x3d, 0x00, 0x7c, 0x1f, 0x96, 0xf4, 0x02, 0xff, 0x80, 0x02, 0xc0, 0x00, 0x0e, 0x00,
++    0x00, 0x10, 0x0a, 0x00, 0x0a, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00,
++    0x0e, 0xb8, 0x02, 0xe3, 0xe5, 0xbc, 0x0b, 0xfe, 0x00, 0x00, 0x74, 0x00, 0x0d, 0x00, 0x00, 0x40, 0x0a, 0x00, 0x0a, 0xf0, 0x00, 0xff, 0x00, 0x0f,
++    0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0e, 0xb8, 0x02, 0xe3, 0xe5, 0xbc, 0x0b, 0xfe, 0x00, 0x01,
++    0xf4, 0x00, 0x39, 0xd0, 0x01, 0x04, 0x0a, 0x00, 0x0a, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f,
++    0xf0, 0x00, 0xff, 0x00, 0x0e, 0xb8, 0x02, 0xe3, 0xe5, 0xbc, 0x0b, 0xfe, 0x00, 0x07, 0x9d, 0x00, 0x25, 0x90, 0x00, 0x00, 0x0f, 0x00, 0x0f, 0xf0,
++    0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xfb, 0x40, 0x1e, 0xb8, 0x02, 0xe3, 0xe5, 0xbc,
++    0x0b, 0xfe, 0x00, 0x00, 0x2e, 0x00, 0x00, 0x78, 0x00, 0x00, 0x50, 0x00, 0x68, 0x00, 0x1a, 0x3d, 0x00, 0x7d, 0x1f, 0x00, 0xf4, 0x0b, 0x82, 0xe0,
++    0x03, 0xd7, 0xc0, 0x01, 0xfb, 0x40, 0x00, 0xbe, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x3c, 0x00, 0x00, 0x3c, 0x00,
++    0x1f, 0xe0, 0x79, 0x7c, 0xb0, 0x2d, 0xf0, 0x1d, 0xf0, 0x2d, 0xf2, 0xf4, 0xf2, 0xbd, 0xf0, 0x1e, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x1e, 0xf1, 0x7d,
++    0xa3, 0xf4, 0x0b, 0x40, 0x00, 0xb0, 0x00, 0x04, 0x00, 0x1a, 0x50, 0x2e, 0xbd, 0x1e, 0x03, 0xc5, 0x00, 0xf0, 0x16, 0xbc, 0x7e, 0x9f, 0x3d, 0x03,
++    0xcf, 0x01, 0xf2, 0xe5, 0xfd, 0x2f, 0x97, 0xc0, 0x01, 0xe0, 0x00, 0xe0, 0x00, 0x10, 0x00, 0x1a, 0x50, 0x2e, 0xbd, 0x1e, 0x03, 0xc5, 0x00, 0xf0,
++    0x16, 0xbc, 0x7e, 0x9f, 0x3d, 0x03, 0xcf, 0x01, 0xf2, 0xe5, 0xfd, 0x2f, 0x97, 0xc0, 0x03, 0xe0, 0x02, 0xdd, 0x00, 0x51, 0x40, 0x1a, 0x50, 0x2e,
++    0xbd, 0x1e, 0x03, 0xc5, 0x00, 0xf0, 0x16, 0xbc, 0x7e, 0x9f, 0x3d, 0x03, 0xcf, 0x01, 0xf2, 0xe5, 0xfd, 0x2f, 0x97, 0xc0, 0x0f, 0x38, 0x02, 0x8a,
++    0x00, 0x00, 0x00, 0x6f, 0xd0, 0x3d, 0x6e, 0x1d, 0x03, 0xc0, 0x00, 0xf0, 0x6b, 0xfc, 0x7e, 0x5f, 0x3c, 0x03, 0xcf, 0x01, 0xf2, 0xe5, 0xfd, 0x2f,
++    0x97, 0xc0, 0x0b, 0xf4, 0x3d, 0x6d, 0xb4, 0x0f, 0xb0, 0x01, 0xf0, 0x00, 0xf0, 0x00, 0xb4, 0x0f, 0x78, 0x1e, 0x2f, 0xf8, 0x07, 0x90, 0x07, 0x90,
++    0x00, 0xe0, 0x0a, 0xd0, 0x0b, 0x80, 0x00, 0xb4, 0x00, 0x05, 0x00, 0x06, 0x50, 0x1f, 0xbe, 0x1e, 0x02, 0xdb, 0x40, 0x7b, 0xe5, 0x5f, 0xfa, 0xaa,
++    0xbc, 0x00, 0x0b, 0x40, 0x78, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x00, 0xf0, 0x00, 0xb4, 0x00, 0x10, 0x00, 0x06, 0x50, 0x1f, 0xbe, 0x1e, 0x02, 0xdb,
++    0x40, 0x7b, 0xe5, 0x5f, 0xfa, 0xaa, 0xbc, 0x00, 0x0b, 0x40, 0x78, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x02, 0xf0, 0x01, 0xde, 0x00, 0x50, 0x40, 0x06,
++    0x50, 0x1f, 0xbe, 0x1e, 0x02, 0xdb, 0x40, 0x7b, 0xe5, 0x5f, 0xfa, 0xaa, 0xbc, 0x00, 0x0b, 0x40, 0x78, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x1e, 0x38,
++    0x50, 0x14, 0x3c, 0x3c, 0x3c, 0x3c, 0x3c, 0x3c, 0x3c, 0x3c, 0x3c, 0x7e, 0x29, 0xd4, 0x14, 0x50, 0x3c, 0x0f, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x03,
++    0xc0, 0xf0, 0x3c, 0x00, 0x1a, 0x99, 0x29, 0xb8, 0x00, 0x00, 0x51, 0xa4, 0xff, 0xbd, 0xf8, 0x1f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f,
++    0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0x0b, 0x40, 0x00, 0xb0, 0x00, 0x05, 0x00, 0x1a, 0x90, 0x2f, 0xbe, 0x1e, 0x02, 0xdb, 0x40, 0x7b, 0xc0, 0x0f,
++    0xf0, 0x03, 0xfc, 0x00, 0xeb, 0x40, 0xb4, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x00, 0xf0, 0x00, 0xb0, 0x00, 0x10, 0x00, 0x1a, 0x90, 0x2f, 0xbe, 0x1e,
++    0x02, 0xdb, 0x40, 0x7b, 0xc0, 0x0f, 0xf0, 0x03, 0xfc, 0x00, 0xeb, 0x40, 0xb4, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x02, 0xf0, 0x01, 0xde, 0x00, 0x51,
++    0x40, 0x1a, 0x90, 0x2f, 0xbe, 0x1e, 0x02, 0xdb, 0x40, 0x7b, 0xc0, 0x0f, 0xf0, 0x03, 0xfc, 0x00, 0xeb, 0x40, 0xb4, 0xf5, 0x7c, 0x0b, 0xf8, 0x00,
++    0x0b, 0x7c, 0x02, 0x8a, 0x00, 0x00, 0x00, 0x2f, 0xe0, 0x2e, 0x6f, 0x1e, 0x02, 0xeb, 0x40, 0x3f, 0xc0, 0x0f, 0xf0, 0x03, 0xfc, 0x01, 0xeb, 0x40,
++    0xb4, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x0f, 0x00, 0x03, 0x80, 0x00, 0x40, 0x50, 0x05, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f,
++    0xf0, 0x0f, 0xf0, 0x1f, 0xb9, 0x7f, 0x2f, 0xda, 0x02, 0xe0, 0x07, 0x80, 0x05, 0x00, 0x50, 0x05, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f,
++    0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x1f, 0xb9, 0x7f, 0x2f, 0xda, 0x1e, 0x78, 0x19, 0x64, 0x00, 0x00, 0xa0, 0x0a, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f,
++    0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x1f, 0xb9, 0x7f, 0x2f, 0xda, 0x00, 0xf0, 0x00, 0xb4, 0x00, 0x10, 0x01, 0x40, 0x15, 0xb4, 0x0b, 0x1e,
++    0x03, 0x83, 0xc1, 0xd0, 0xb4, 0xb0, 0x1e, 0x38, 0x02, 0xed, 0x00, 0x7f, 0x00, 0x0f, 0x80, 0x02, 0xd0, 0x00, 0xe0, 0x01, 0xb4, 0x01, 0xf8, 0x00,
++    0x00, 0xb8, 0x00, 0x03, 0xf0, 0x00, 0x1e, 0xd0, 0x00, 0xb7, 0x80, 0x03, 0x8b, 0x00, 0x2d, 0x1d, 0x00, 0xf0, 0x38, 0x07, 0xea, 0xf4, 0x2e, 0xaa,
++    0xe0, 0xf0, 0x03, 0xc7, 0x80, 0x0b, 0x6d, 0x00, 0x1e, 0x50, 0x00, 0x38, 0x00, 0x03, 0x80, 0x00, 0x1e, 0x40, 0x00, 0x2e, 0x1b, 0xf8, 0x1e, 0x5b,
++    0x87, 0x40, 0xf0, 0x00, 0x7c, 0x1b, 0xff, 0x2e, 0x43, 0xcf, 0x00, 0xf3, 0xc0, 0xbc, 0x7e, 0xef, 0x86, 0x91, 0xe0, 0x00, 0xe0, 0x00, 0x79, 0x00,
++    0x0b, 0xc0, 0x00, 0x2d, 0x00, 0x01, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x6a, 0x90, 0x1f, 0x96, 0xe0, 0xf4, 0x02, 0xdb, 0x40, 0x02, 0xbc, 0x00, 0x00,
++    0xf0, 0x00, 0x03, 0xc0, 0x00, 0x0f, 0x00, 0x01, 0x6d, 0x00, 0x1e, 0x7c, 0x00, 0xb4, 0x7d, 0x5b, 0x80, 0x6f, 0xe4, 0x00, 0x00, 0xe0, 0x02, 0xc0,
++    0x01, 0x00, 0x01, 0x50, 0x1f, 0xbd, 0x78, 0x1e, 0xb4, 0x0a, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x05, 0xb4, 0x0e, 0x3d, 0x6d, 0x1b, 0xe4, 0x02, 0xda,
++    0x00, 0x02, 0xf0, 0x00, 0x00, 0x00, 0x00, 0xaf, 0x90, 0x1f, 0x96, 0xe0, 0xf4, 0x02, 0xdb, 0x40, 0x02, 0xbc, 0x00, 0x00, 0xf0, 0x00, 0x03, 0xc0,
++    0x00, 0x0f, 0x00, 0x01, 0x6d, 0x00, 0x1e, 0x7c, 0x00, 0xb4, 0x7d, 0x5b, 0x80, 0x6f, 0xe4, 0x00, 0x0e, 0x74, 0x07, 0xe0, 0x01, 0x40, 0x06, 0x90,
++    0x2f, 0xbd, 0x78, 0x1e, 0xb4, 0x0a, 0xf0, 0x00, 0xf0, 0x00, 0xf0, 0x05, 0xb4, 0x0e, 0x3d, 0x6d, 0x1b, 0xe4, 0x07, 0x6c, 0x00, 0x2f, 0x40, 0x00,
++    0x50, 0x0a, 0xaa, 0x90, 0xfa, 0xaf, 0x4f, 0x00, 0x3c, 0xf0, 0x01, 0xef, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x1e,
++    0xf0, 0x02, 0xdf, 0x55, 0xb8, 0xff, 0xf9, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x00, 0xb0, 0x00, 0x51, 0xc0, 0x02, 0xd9, 0x00, 0x0b, 0x40, 0x05, 0x2d,
++    0x01, 0xff, 0xb4, 0x1f, 0x47, 0xd0, 0xb4, 0x0b, 0x43, 0xc0, 0x1d, 0x0f, 0x00, 0x74, 0x3c, 0x02, 0xd0, 0xb4, 0x0f, 0x40, 0xf5, 0xbd, 0x01, 0xbe,
++    0x64, 0x00, 0xff, 0xff, 0xfd, 0x55, 0x5f, 0x00, 0x03, 0xc0, 0x00, 0xf0, 0x00, 0x3e, 0xaa, 0x9f, 0xaa, 0xa7, 0xc0, 0x00, 0xf0, 0x00, 0x3c, 0x00,
++    0x0f, 0x00, 0x03, 0xff, 0xff, 0x55, 0x79, 0x40, 0x28, 0x00, 0x1e, 0x40, 0x02, 0xf0, 0x0b, 0xf8, 0x0b, 0x97, 0xcb, 0x80, 0x7b, 0xd0, 0x0f, 0xff,
++    0xff, 0xfc, 0x00, 0x0b, 0x40, 0x25, 0xe0, 0x2d, 0x1f, 0xbd, 0x00, 0xb8, 0x00, 0x78, 0x00, 0x2e, 0x40, 0x03, 0xf0, 0x00, 0x0a, 0x38, 0x00, 0xf8,
++    0x00, 0x04, 0x03, 0xff, 0xfe, 0xf5, 0x55, 0x7c, 0x00, 0x0f, 0x00, 0x03, 0xc0, 0x00, 0xfa, 0xaa, 0x7e, 0xaa, 0x9f, 0x00, 0x03, 0xc0, 0x00, 0xf0,
++    0x00, 0x3d, 0x55, 0x5f, 0xff, 0xfc, 0x0b, 0x2c, 0x00, 0xfd, 0x00, 0x15, 0x00, 0x06, 0x50, 0x1f, 0xbe, 0x1e, 0x02, 0xdb, 0x40, 0x7b, 0xe5, 0x5f,
++    0xfa, 0xaa, 0xbc, 0x00, 0x0b, 0x40, 0x78, 0xf5, 0x7c, 0x0b, 0xf8, 0x00, 0x0f, 0x00, 0x00, 0x3c, 0x00, 0x00, 0xf0, 0x00, 0x03, 0xc1, 0x00, 0x0f,
++    0x68, 0x00, 0x3f, 0x80, 0x01, 0xf4, 0x00, 0x1f, 0xc0, 0x00, 0x5f, 0x00, 0x00, 0x3c, 0x00, 0x00, 0xf0, 0x00, 0x03, 0xd5, 0x54, 0x0f, 0xff, 0xf4,
++    0x0f, 0x00, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x50, 0xfd, 0x1f, 0x07, 0xf0, 0x4f, 0x00, 0xf0, 0x0f, 0x00, 0xf0, 0x0f, 0x00, 0x00, 0x2d, 0x00, 0x07,
++    0x40, 0x00, 0x50, 0x0f, 0x80, 0x0f, 0xfd, 0x00, 0xff, 0xf0, 0x0f, 0xfb, 0x80, 0xff, 0x3d, 0x0f, 0xf1, 0xe0, 0xff, 0x0b, 0x4f, 0xf0, 0x3c, 0xff,
++    0x01, 0xef, 0xf0, 0x0b, 0xff, 0x00, 0x7f, 0xf0, 0x02, 0xf0, 0x00, 0x78, 0x00, 0xe0, 0x01, 0x40, 0x51, 0xa4, 0xff, 0xbd, 0xf8, 0x1f, 0xf0, 0x0f,
++    0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0x03, 0x9d, 0x00, 0x1f, 0x80, 0x00, 0x50, 0x0f, 0x80, 0x0f, 0xfd, 0x00,
++    0xff, 0xf0, 0x0f, 0xfb, 0x40, 0xff, 0x3c, 0x0f, 0xf1, 0xe0, 0xff, 0x0b, 0x4f, 0xf0, 0x3c, 0xff, 0x01, 0xef, 0xf0, 0x0b, 0xff, 0x00, 0x7f, 0xf0,
++    0x02, 0xf0, 0x0a, 0x28, 0x07, 0xf4, 0x01, 0x50, 0x51, 0x54, 0xff, 0xfd, 0xf8, 0x1f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f,
++    0xf0, 0x0f, 0xf0, 0x0f, 0x0b, 0x6c, 0x00, 0x0b, 0xd0, 0x00, 0x05, 0x00, 0x3f, 0xff, 0xe0, 0xf5, 0x56, 0xf3, 0xc0, 0x02, 0xdf, 0x00, 0x0b, 0x7c,
++    0x00, 0x2d, 0xf9, 0x56, 0xe3, 0xff, 0xff, 0x4f, 0x00, 0x1f, 0x3c, 0x00, 0x2d, 0xf0, 0x00, 0xb7, 0xc0, 0x02, 0xdf, 0x00, 0x0b, 0x80, 0xd7, 0x5f,
++    0x81, 0x41, 0x45, 0xff, 0xbe, 0x0f, 0x03, 0xc0, 0xf0, 0x3c, 0x0f, 0x03, 0xc0, 0xf0, 0x00, 0x00, 0x78, 0x00, 0x0e, 0x00, 0x00, 0x40, 0x00, 0xbf,
++    0xa0, 0x3e, 0x5b, 0xc7, 0x40, 0x2d, 0xb4, 0x01, 0x97, 0xd0, 0x00, 0x2f, 0xe9, 0x00, 0x16, 0xfd, 0x00, 0x01, 0xef, 0x00, 0x0f, 0xb4, 0x00, 0xe7,
++    0xd5, 0x7d, 0x0b, 0xfe, 0x40, 0x00, 0xf0, 0x02, 0xc0, 0x01, 0x00, 0x05, 0x50, 0x2e, 0xb8, 0xb4, 0x1d, 0xb4, 0x04, 0x7e, 0x90, 0x06, 0xfd, 0x00,
++    0x1f, 0xf0, 0x0f, 0x79, 0x6e, 0x1f, 0xf4, 0x03, 0x9d, 0x00, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x6f, 0x90, 0x2e, 0x5b, 0x87, 0x80, 0x2d, 0xb4, 0x01,
++    0x97, 0x90, 0x00, 0x2f, 0xe9, 0x00, 0x1a, 0xfd, 0x00, 0x02, 0xee, 0x00, 0x0f, 0xb4, 0x00, 0xe7, 0xd5, 0x7d, 0x0b, 0xfe, 0x40, 0x1d, 0x74, 0x07,
++    0xe0, 0x01, 0x40, 0x06, 0x90, 0x3e, 0xbc, 0xb4, 0x1e, 0xb4, 0x04, 0x7f, 0x90, 0x06, 0xfd, 0x00, 0x1f, 0xf0, 0x0f, 0x79, 0x6e, 0x1f, 0xf4, 0x03,
++    0x5d, 0x00, 0x1f, 0x80, 0x00, 0x50, 0x0a, 0xaa, 0xaa, 0xaa, 0xfa, 0xa0, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00,
++    0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x00, 0xf0, 0x00, 0x00, 0xf0, 0x0f, 0x14, 0x33, 0xca, 0x3c, 0x8b, 0xe0, 0xbe, 0x03,
++    0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xc0, 0x3c, 0x03, 0xd0, 0x2f, 0x40, 0x01, 0xa8, 0x00, 0x24, 0xc0, 0x01, 0xa8, 0x05, 0x00, 0x05, 0xf0, 0x00,
++    0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xf0, 0x00, 0xff, 0x00, 0x0f, 0xb8, 0x02, 0xe3, 0xe5, 0xbc, 0x0b,
++    0xfe, 0x00, 0x06, 0xa0, 0x0d, 0x30, 0x0a, 0x70, 0x01, 0x40, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x0f, 0xf0, 0x1f,
++    0xb9, 0x7f, 0x2f, 0xda, 0x00, 0x1d, 0x00, 0x03, 0x80, 0x00, 0x10, 0x07, 0xff, 0xff, 0x55, 0x56, 0xe0, 0x00, 0x7c, 0x00, 0x1f, 0x40, 0x03, 0xd0,
++    0x00, 0xb8, 0x00, 0x2e, 0x00, 0x07, 0xc0, 0x01, 0xf4, 0x00, 0x3d, 0x00, 0x0b, 0x95, 0x55, 0xff, 0xff, 0xf0, 0x00, 0xb4, 0x01, 0xd0, 0x01, 0x40,
++    0x15, 0x55, 0xbf, 0xff, 0x00, 0x3d, 0x00, 0xb8, 0x01, 0xe0, 0x07, 0xc0, 0x0f, 0x40, 0x3d, 0x00, 0xb9, 0x55, 0xff, 0xff, 0x00, 0xb4, 0x00, 0x06,
++    0x00, 0x00, 0x00, 0x07, 0xff, 0xff, 0x15, 0x56, 0xe0, 0x00, 0x7c, 0x00, 0x1f, 0x40, 0x03, 0xd0, 0x00, 0xb8, 0x00, 0x2e, 0x00, 0x07, 0xc0, 0x01,
++    0xf0, 0x00, 0x3d, 0x00, 0x0b, 0x95, 0x55, 0xff, 0xff, 0xf0, 0x02, 0xd0, 0x02, 0x90, 0x00, 0x00, 0x6a, 0xaa, 0x6a, 0xbe, 0x00, 0x3d, 0x00, 0xb4,
++    0x02, 0xe0, 0x07, 0x80, 0x1f, 0x00, 0x3d, 0x00, 0xb9, 0x55, 0xff, 0xff, 0x02, 0x8e, 0x00, 0x0f, 0xc0, 0x00, 0x50, 0x06, 0xaa, 0xaa, 0x6a, 0xaa,
++    0xf0, 0x00, 0x7d, 0x00, 0x0f, 0x40, 0x02, 0xe0, 0x00, 0xb8, 0x00, 0x1e, 0x00, 0x07, 0xc0, 0x01, 0xf4, 0x00, 0x3d, 0x00, 0x0b, 0x95, 0x55, 0xff,
++    0xff, 0xf0, 0x0e, 0x38, 0x07, 0xf0, 0x01, 0x40, 0x15, 0x55, 0xbf, 0xff, 0x00, 0x3d, 0x00, 0xb8, 0x01, 0xe0, 0x07, 0xc0, 0x0f, 0x40, 0x3d, 0x00,
++    0xb9, 0x55, 0xff, 0xff
++};
+diff --git a/src/module/gui/font_data/helvetica/mezery.py b/src/module/gui/font_data/helvetica/mezery.py
+new file mode 100644
+index 0000000..fb1d1aa
+--- /dev/null
++++ b/src/module/gui/font_data/helvetica/mezery.py
+@@ -0,0 +1,129 @@
++"""Even spaces between letters without a kerning table: the whole-pixel sides of every letter are picked so that the pairs that
++really are in the texts of the firmware are as far from each other as Helvetica wants.  python mezery.py  -> vzornik.png"""
++import re
++import sys
++from collections import Counter
++from functools import lru_cache
++from pathlib import Path
++
++import numpy as np
++from PIL import Image
++
++import raster
++import zkouska
++
++PO = Path(r"C:\buza\fw\src\lang\po\cs\Prusa-Firmware-Buddy_cs.po")
++DIGITS = "0123456789"
++
++
++@lru_cache(None)
++def pairs():
++    text = PO.read_text(encoding="utf-8")
++    words = Counter()
++    for english, own in re.findall(r'^msgid "(.*)"\nmsgstr "(.*)"', text, re.M):
++        for s, weight in ((english, 10), (own, 1)):
++            for a, b in zip(s, s[1:]):
++                if a != " " and b != " " and a != "\\" and b != "\\":
++                    words[a, b] += weight
++    return words
++
++
++def _edge(g, side):
++    """How empty the last column is, a light one is not a full edge"""
++    column = g.pixels[:, 0 if side == "left" else -1]
++    return 1 - column.max() / raster.LEVELS
++
++
++@lru_cache(None)
++def fitted(style):
++    """{letter: Glyph} with better sides"""
++    glyphs = {c: raster.letter(style, c) for c in zkouska.CHARS}
++    if style.gap:
++        for c, g in glyphs.items():
++            w = g.pixels.shape[1]
++            if c in DIGITS:  # as wide as the others, the space is behind them too
++                glyphs[c] = raster.Glyph(style.digit, max((style.digit - 2 * style.gap - w + 1) // 2, 0), g.top, g.pixels)
++            elif w:
++                glyphs[c] = raster.Glyph(w + style.gap, 0, g.top, g.pixels)
++        return glyphs
++    font = raster._font(style.path, round(style.em * raster.S))
++    stem, _ = raster._stems(style)
++    grown = (style.stem - stem / raster.S) / 2 if style.stem else 0
++    ideal = {}
++    for c, g in glyphs.items():
++        big = raster._big(font, c)
++        if big is None:
++            continue
++        a, left, _ = big
++        ideal[c] = (left / raster.S * style.narrow - grown, (font.getlength(c) - left - a.shape[1]) / raster.S * style.narrow - grown)
++    sides = {c: [g.left, g.advance - g.left - g.pixels.shape[1]] for c, g in glyphs.items() if c in ideal}
++    if "l" in sides:  # the foot hangs over, it has no space of its own
++        ideal["l"] = (ideal["l"][0], ideal["l"][1] - 0.6)
++    used = Counter({p: n for p, n in pairs().items() if p[0] in sides and p[1] in sides})
++    for c in sides:  # and a bit of everything with plain letters
++        for other in "nHo":
++            used[c, other] += 2
++            used[other, c] += 2
++    empty = {c: (_edge(glyphs[c], "left"), _edge(glyphs[c], "right")) for c in sides}
++
++    def cost(a, b):
++        want = ideal[a][1] + ideal[b][0] + style.track
++        have = sides[a][1] + sides[b][0] + empty[a][1] + empty[b][0]
++        touching = sides[a][1] + sides[b][0] < 1
++        return (have - want) ** 2 + (20 if touching else 0)
++    near = {c: [] for c in sides}
++    for (a, b), n in used.items():
++        near[a].append((a, b, n))
++        if a != b:
++            near[b].append((a, b, n))
++    for _ in range(12):
++        changed = False
++        for c in sides:
++            if c in DIGITS + "%":
++                continue  # columns of numbers
++            best = None
++            for left in range(0, 4):
++                for right in range(0, 4):
++                    sides[c] = [left, right]
++                    total = sum(n * cost(a, b) for a, b, n in near[c])
++                    if best is None or total < best[0] - 1e-9:
++                        best = total, [left, right]
++            old = [glyphs[c].left, glyphs[c].advance - glyphs[c].left - glyphs[c].pixels.shape[1]]
++            sides[c] = best[1]
++            changed |= best[1] != old
++            w = glyphs[c].pixels.shape[1]
++            glyphs[c] = raster.Glyph(best[1][0] + w + best[1][1], best[1][0], glyphs[c].top, glyphs[c].pixels)
++        if not changed:
++            break
++    return glyphs
++
++
++def draw(im, style, x, y, text, color):
++    for c in text:
++        g = fitted(style).get(c) or fitted(style)["?"]
++        if g.pixels.size:
++            m = Image.fromarray((g.pixels * (255 // raster.LEVELS)).astype(np.uint8))
++            im.paste(Image.new("RGB", m.size, color), (x + g.left, y + g.top), m)
++        x += g.advance
++    return x
++
++
++def width(style, text):
++    return sum((fitted(style).get(c) or fitted(style)["?"]).advance for c in text)
++
++
++if __name__ == "__main__":
++    import generate
++    small, big = generate.STYLES["helvetica_small"], generate.STYLES["helvetica_normal"]
++    lines = ["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", "0123456789 .,:;!?'\"`^~_-+=*", "()[]{}<>/\\|#$%&@ °±º¿¡ß", "ÀÁÄÈÉÊÍÑÒÓÔÖÙÚÛÜÝĄĆČĎĘĚŁŃŇ", "ŘŚŠŤŮŹŻŽ àáâäçèéêíîñòóôöùúüý",
++             "ąćčďęěłńňřśšťůźżž Il1 Illinois", "Temperature & fans  Live adjust Z", "Filament sensor  Calibrations & tests", "Bed level correction  Input shaper", "100% 80% 0% 47% 215/215°C 60/60°C 5230 RPM"]
++    im = Image.new("RGB", (330, 20 * len(lines) + 15 * len(lines) + 8))
++    y = 2
++    for s in lines:
++        draw(im, big, 4, y, s, (255, 255, 255))
++        y += 20
++    for s in lines:
++        draw(im, small, 4, y, s, (255, 255, 255))
++        y += 15
++    im.resize((im.width * 4, im.height * 4), Image.NEAREST).save(Path(__file__).with_name("vzornik.png"))
++    print("ok")
+diff --git a/src/module/gui/font_data/helvetica/raster.py b/src/module/gui/font_data/helvetica/raster.py
+new file mode 100644
+index 0000000..b11a01a
+--- /dev/null
++++ b/src/module/gui/font_data/helvetica/raster.py
+@@ -0,0 +1,223 @@
++"""Draws a font for a small display: every letter is fitted to the pixels, so its strokes are sharp.
++
++FreeType leaves the vertical strokes where they are, between two pixels they are grey and blurred. Here a letter is drawn
++16 times bigger, its strokes get a whole number of pixels, its top and bottom sit on pixel lines, and of all small moves
++and stretches to the sides the one with the most contrast wins."""
++import unicodedata
++from dataclasses import dataclass
++from functools import lru_cache
++from pathlib import Path
++
++import numpy as np
++from PIL import Image, ImageFont
++
++S = 16  # the big letter
++LEVELS = 3  # 4 shades, 2 bits
++SYMMETRIC = "AHIMOTUVWXYovwx08=+-:.|!'\"^_*\u00b0"  # the left half is the right one
++BOTH_SIDES = "BCDEFGKLNPQRSZabcdeghkmnpqsuz235689#$%&@<>()[]{}"  # strokes or curves at both ends
++
++
++@dataclass(frozen=True)
++class Style:
++    path: str
++    em: float  # size [px]
++    x_height: int  # lines of pixels above the baseline
++    cap_height: int
++    ascent: int  # of the whole line, nothing may be higher
++    descent: int
++    stem: float  # width of a vertical stroke [px], 0 = as drawn
++    bar: float = 0  # the same for a horizontal one
++    narrow: float = 1.0
++    digit: int = 0  # advance of the digits
++    track: float = 0  # more space between letters [px]
++    gap: int = 0  # the same space behind every letter instead of what the font wants, for small ones
++
++
++@dataclass(frozen=True)
++class Glyph:
++    advance: int
++    left: int
++    top: int  # lines from the top of the line
++    pixels: np.ndarray  # 0..LEVELS
++
++
++def _big(font, c):
++    """Coverage 0..1 and where it starts: x from the pen, y above the baseline"""
++    mask, (left, top) = font.getmask2(c, mode="L", anchor="ls")
++    if not mask.size[0] or not mask.size[1]:
++        return None
++    a = np.frombuffer(bytes(mask), np.uint8).reshape(mask.size[1], mask.size[0]) / 255.0
++    rows, cols = np.flatnonzero(a.max(1) > 0.5), np.flatnonzero(a.max(0) > 0.5)
++    a = a[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
++    return a, left + cols[0], -(top + rows[0])
++
++
++def _stroke(a, axis):
++    """Usual length of a run of ink"""
++    runs = []
++    lines = a if axis == 1 else a.T
++    for line in lines[::4]:
++        edges = np.flatnonzero(np.diff(np.concatenate([[0], line > 0.5, [0]]).astype(int)))
++        runs += list(edges[1::2] - edges[::2])
++    return runs
++
++
++@lru_cache(None)
++def _font(path, size):
++    return ImageFont.truetype(path, size)
++
++
++@lru_cache(None)
++def _stems(style):
++    """Strokes of the font as it is [1/16 px]"""
++    font = _font(style.path, round(style.em * S))
++    stem = np.median(_stroke(_big(font, "l")[0], 1))
++    bar = np.median(_stroke(_big(font, "-")[0], 0))
++    return stem, bar
++
++
++def _grow(a, by, axis):
++    """Makes the strokes wider (or thinner) by so many lines"""
++    if by == 0:
++        return a
++    pad = [(0, 0), (0, 0)]
++    pad[axis] = (abs(by), abs(by))
++    a = np.pad(a, pad)
++    shifted = [np.roll(a, i - abs(by) // 2, axis) for i in range(abs(by) + 1)]
++    return np.maximum.reduce(shifted) if by > 0 else np.minimum.reduce(shifted)
++
++
++def _resize(a, height, width):
++    return np.asarray(Image.fromarray((a * 255).astype(np.uint8)).resize((max(width, 1), max(height, 1)), Image.BOX)) / 255.0
++
++
++def _bin(a, x, y):
++    """Mean of 16x16 squares, the letter starts at x, y"""
++    h, w = a.shape
++    big = np.zeros((-(-(y + h) // S) * S, -(-(x + w) // S) * S))
++    big[y:y + h, x:x + w] = a
++    return big.reshape(big.shape[0] // S, S, big.shape[1] // S, S).mean((1, 3))
++
++
++def glyph(style, c):
++    font = _font(style.path, round(style.em * S))
++    advance = font.getlength(c) / S * style.narrow
++    if c in "0123456789" and style.digit:
++        advance = style.digit
++    big = _big(font, c)
++    if big is None:
++        return Glyph(max(round(advance), 1), 0, 0, np.zeros((0, 0), int))
++    a, left, top = big
++    stem, bar = _stems(style)
++    if c not in "%@#&":  # they have no room
++        a = _grow(a, round(style.stem * S - stem) if style.stem else 0, 1)
++        a = a[:, np.flatnonzero(a.max(0) > 0.5)[0]:np.flatnonzero(a.max(0) > 0.5)[-1] + 1]
++    if style.bar and a.shape[0] > 3 * bar:
++        by = round(style.bar * S - bar)
++        a = _grow(a, by, 0)
++        a = a[np.flatnonzero(a.max(1) > 0.5)[0]:np.flatnonzero(a.max(1) > 0.5)[-1] + 1]
++    bottom = top - big[0].shape[0]
++
++    # the lines every eye sees: the baseline, the top of x and of H
++    tops = {name: _big(font, letter)[2] for name, letter in (("x", "x"), ("H", "H"), ("d", "d"))}
++    near = 0.035 * style.em * S
++    lines = {tops["x"]: style.x_height, tops["H"]: style.cap_height, tops["d"]: style.cap_height}
++    scale_y = style.x_height * S / tops["x"]
++    to_top = next((v * S for k, v in lines.items() if abs(top - k) < near), None)
++    to_bottom = 0 if abs(bottom) < near else None
++    if to_top is None:
++        to_top = round(top * scale_y / S) * S if a.shape[0] > 2 * S or c in "-_=+~" else round(top * scale_y)
++    to_top = min(to_top, style.ascent * S)
++    if to_bottom is None:
++        to_bottom = round(bottom * scale_y / S) * S if a.shape[0] > 2 * S else to_top - round(a.shape[0] * scale_y)
++    to_bottom = max(to_bottom, -style.descent * S)
++    if c in "-_":  # one sharp line
++        to_bottom = to_top - max(round(a.shape[0] / S), 1) * S
++    height = max(to_top - to_bottom, 1)
++
++    down = style.ascent * S - to_top
++    base = unicodedata.normalize("NFD", c)[0]
++    ideal_width = a.shape[1] * style.narrow
++    candidates = []  # (pixels wide on the big letter, where it starts)
++    if base in BOTH_SIDES + SYMMETRIC:
++        # both sides on the edge of a pixel, so both strokes are sharp and a round letter is not lopsided
++        whole = round(ideal_width / S)
++        if style.gap and c in "023456789":  # narrower, so there is air behind them
++            candidates = [(5 * S, 0)]
++            whole = 0
++        candidates = candidates or [(w * S, 0) for w in (whole - 1, whole, whole + 1) if w > 0 and abs(w * S / ideal_width - 1) < 0.13] or [(max(whole, 1) * S, 0)]
++    else:
++        stretches = np.arange(0.92, 1.081, 0.01) if a.shape[1] > 2.5 * stem else (1.0,)
++        candidates = [(round(ideal_width * stretch), x) for stretch in stretches for x in range(0, S, 2)]
++    best = None
++    for wide, x in candidates:
++        p = _bin(_resize(a, height, wide), x, down % S)
++        if c in SYMMETRIC:
++            p = (p + p[:, ::-1]) / 2
++        score = (p * p).sum() / p.sum() - 0.6 * abs(wide / ideal_width - 1) - 0.01 * (p.shape[1] * S > wide + S)
++        if best is None or score > best[0]:
++            best = score, p
++    p = np.round(best[1] * LEVELS).astype(int)
++    rows, cols = np.flatnonzero(p.max(1)), np.flatnonzero(p.max(0))
++    p = p[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
++    w = p.shape[1]
++    if c in "0123456789" and style.digit:
++        lsb = max((style.digit - w + 1) // 2, 0)
++        return Glyph(style.digit, lsb, down // S + rows[0], p)
++    lsb = min(max(round(left / S * style.narrow), 1 if left > 0.5 * S * 0.06 * style.em else 0), 3)
++    tight = c in "frtvyTLPVYkKA/\\,.'\""
++    rsb = min(max(round(advance + (style.stem * S - stem) / S * bool(style.stem)) - lsb - w, 0 if tight else 1), 3)
++    return Glyph(lsb + w + rsb, lsb, down // S + rows[0], p)
++
++
++def percent(style):
++    """The one of the monospaced font of Prusa (DejaVu Sans Mono, free): a flat stroke between two rings, it does not mix with the 0 before it"""
++    w, h = (11, 18) if style.cap_height > 10 else (7, 13)
++    png = next(Path(r"C:\buza\fw\src\module\gui\font_data").rglob(f"*regular_{w}x{h}.png"))
++    row, column = divmod(ord("%") - 32, 16)
++    im = np.asarray(Image.open(png).convert("RGB")).astype(int)[row * h:row * h + h, column * w:column * w + w]
++    im = np.where((im == (255, 0, 0)).all(2), 255, im.mean(2))
++    p = np.round((255 - im) / 255 * LEVELS).astype(int)
++    rows, cols = np.flatnonzero(p.max(1)), np.flatnonzero(p.max(0))
++    p = p[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
++    return Glyph(p.shape[1] + 2, 1, int(rows[0]), p)
++
++
++def letter(style, c):
++    """glyph() and the one letter that is not as Helvetica has it: l with a foot, so nobody takes it for I"""
++    if c == "%":
++        return percent(style)
++    g = glyph(style, c)
++    if style.gap and c in ".,:;":  # one pixel is lost between numbers
++        tail = c in ",;"
++        rows = [[3, 3], [3, 3]] + ([[0, 2]] if tail else [])
++        if c in ":;":
++            rows = [[3, 3], [3, 3], [0, 0], [0, 0], [0, 0]] + rows
++        return Glyph(3, 0, style.ascent - 2 - (5 if c in ":;" else 0), np.array(rows))
++    if c != "l":
++        return g
++    h, stem = g.pixels.shape
++    p = np.zeros((h, stem + 1), int)
++    p[:, :stem] = g.pixels
++    p[-1] = [2] + [3] * stem
++    return Glyph(g.left + stem + 2, g.left, g.top, p)
++
++
++def size_of(style, chars):
++    """Bytes in the flash: 2 bits a pixel, and 4 B with the sizes"""
++    return sum((g.pixels.size * 2 + 7) // 8 + 4 for g in (letter(style, c) for c in chars))
++
++
++def draw(im, style, x, y, text, color):
++    """\\returns where it ends"""
++    for c in text:
++        g = letter(style, c)
++        if g.pixels.size:
++            m = Image.fromarray((g.pixels * (255 // LEVELS)).astype(np.uint8))
++            im.paste(Image.new("RGB", m.size, color), (x + g.left, y + g.top), m)
++        x += g.advance
++    return x
++
++
++def width(style, text):
++    return sum(letter(style, c).advance for c in text)
+diff --git a/src/module/gui/font_data/helvetica/rucne.py b/src/module/gui/font_data/helvetica/rucne.py
+new file mode 100644
+index 0000000..e5e72a3
+--- /dev/null
++++ b/src/module/gui/font_data/helvetica/rucne.py
+@@ -0,0 +1,190 @@
++"""The small font, drawn by hand pixel by pixel: the proportions of Helvetica, and what tells letters apart from the monospaced font
++of the printer: I has serifs, l a foot, 6 and 9 are open, a comma has a real tail. Strokes are exactly one pixel, only corners are
++smooth, one black pixel between all letters. Nobody's font was copied, so it is free.
++
++. empty   - a third   + two thirds   # full        (row of the first line) rows from the top, baseline is under the row 9"""
++import unicodedata
++from functools import lru_cache
++
++import numpy as np
++
++import raster
++import zkouska
++
++DIGIT = 7
++ASCENT, DESCENT = 10, 3
++
++DRAWN = {
++    # capitals, 9 rows
++    "A": (1, "...#... ..-#-.. ..#.#.. .-#.#-. .#...#. .#####. -#...#- #-...-# #.....#"),
++    "B": (1, "#####- #...-# #....# #...-# #####- #...-# #....# #...-# #####-"),
++    "C": (1, ".-###-. -#-.-#- #-...-# #...... #...... #...... #-...-# -#-.-#- .-###-."),
++    "D": (1, "#####-. #...-#- #....-# #.....# #.....# #.....# #....-# #...-#- #####-."),
++    "E": (1, "###### #..... #..... #..... #####. #..... #..... #..... ######"),
++    "F": (1, "###### #..... #..... #..... #####. #..... #..... #..... #....."),
++    "G": (1, ".-###-. -#-.-#- #-...-# #...... #...### #.....# #-....# -#-.-## .-###-#"),
++    "H": (1, "#.....# #.....# #.....# #.....# ####### #.....# #.....# #.....# #.....#"),
++    "I": (1, "### .#. .#. .#. .#. .#. .#. .#. ###"),
++    "J": (1, "....# ....# ....# ....# ....# ....# #...# #-.-# -###-"),
++    "K": (1, "#...-# #..-#- #.-#-. #-#-.. ##+#.. #-.#-. #..-#. #...#- #...-#"),
++    "L": (1, "#.... #.... #.... #.... #.... #.... #.... #.... #####"),
++    "M": (1, "#.......# ##.....## #+-...-+# #-#...#-# #.#-.-#.# #.-#.#-.# #..#-#..# #..-#-..# #...#...#"),
++    "N": (1, "##....# #+-...# #-#...# #.#-..# #.-#-.# #..-#.# #...#-# #...-+# #....##"),
++    "O": (1, ".-####-. -#-..-#- #-....-# #......# #......# #......# #-....-# -#-..-#- .-####-."),
++    "P": (1, "#####- #...-# #....# #...-# #####- #..... #..... #..... #....."),
++    "Q": (1, ".-####-. -#-..-#- #-....-# #......# #......# #...-..# #-..#--# -#-.-##- .-####+- ......-#"),
++    "R": (1, "#####- #...-# #....# #...-# #####- #..-#- #...-# #....# #....#"),
++    "S": (1, "-####- #-..-# #..... #-.... -####- ....-# .....# #-..-# -####-"),
++    "T": (1, "####### ...#... ...#... ...#... ...#... ...#... ...#... ...#... ...#..."),
++    "U": (1, "#.....# #.....# #.....# #.....# #.....# #.....# #-...-# -#-.-#- .-###-."),
++    "V": (1, "#.....# #-...-# -#...#- .#...#. .#-.-#. .-#.#-. ..#.#.. ..-#-.. ...#..."),
++    "W": (1, "#....#....# #-..-#-..-# -#..#.#..#- .#..#.#..#. .#.-#.#-.#. .#-#-.-#-#. .-##...##-. ..#-...-#.. ..#.....#.."),
++    "X": (1, "#-...-# -#...#- .-#.#-. ..#.#.. ...#... ..#.#.. .-#.#-. -#...#- #-...-#"),
++    "Y": (1, "#-...-# -#...#- .-#.#-. ..#.#.. ..-#-.. ...#... ...#... ...#... ...#..."),
++    "Z": (1, "###### ....-# ....#- ...#-. ..-#.. .-#-.. .#-... #-.... ######"),
++    # small letters, 7 rows
++    "a": (3, "-###- #-.-# ....# -#### #-..# #-.+# -##-#"),
++    "b": (1, "#..... #..... #-###- #+-.-# #....# #....# #....# #+-.-# #-###-"),
++    "c": (3, "-###- #-.-# #.... #.... #.... #-.-# -###-"),
++    "d": (1, ".....# .....# -###-# #-.-+# #....# #....# #....# #-.-+# -###-#"),
++    "e": (3, "-####- #-..-# #....# ###### #..... #-..-# -####-"),
++    "f": (1, ".-## .#-. #### .#.. .#.. .#.. .#.. .#.. .#.."),
++    "g": (3, "-###-# #-.-+# #....# #....# #....# #-.-+# -###-# .....# #-..-# -####-"),
++    "h": (1, "#.... #.... #-##- #+.-# #...# #...# #...# #...# #...#"),
++    "i": (1, "# . # # # # # # #"),
++    "j": (1, ".# .. .# .# .# .# .# .# .# .# #-"),
++    "k": (1, "#.... #.... #..#- #.#-. ##-.. ##-.. #-#.. #.-#- #..-#"),
++    "l": (1, "#. #. #. #. #. #. #. #. +#"),
++    "m": (3, "#-##--##- #+.-#+.-# #...#...# #...#...# #...#...# #...#...# #...#...#"),
++    "n": (3, "#-##- #+.-# #...# #...# #...# #...# #...#"),
++    "o": (3, "-####- #-..-# #....# #....# #....# #-..-# -####-"),
++    "p": (3, "#-###- #+-.-# #....# #....# #....# #+-.-# #-###- #..... #..... #....."),
++    "q": (3, "-###-# #-.-+# #....# #....# #....# #-.-+# -###-# .....# .....# .....#"),
++    "r": (3, "#-## #+-. #... #... #... #... #..."),
++    "s": (3, "-###- #-.-# #-... -###- ...-# #-.-# -###-"),
++    "t": (1, ".#.. .#.. #### .#.. .#.. .#.. .#.. .#-. .-##"),
++    "u": (3, "#...# #...# #...# #...# #...# #-.+# -##-#"),
++    "v": (3, "#...# #...# +-.-+ -#.#- .#.#. .+-+. ..#.."),
++    "w": (3, "#...#...# #-..#..-# -#.-#-.#- .#.#-#.#. .#-#.#-#. .-#-.-#-. ..#...#.."),
++    "x": (3, "#...# -#.#- .-#-. ..#.. .-#-. -#.#- #...#"),
++    "y": (3, "#...# #...# -#.#- .#.#. .+-#. ..##. ..#-. ..#.. .-#.. ##-.."),
++    "z": (3, "##### ...-# ..-#- .-#-. -#-.. #-... #####"),
++    # digits
++    "0": (1, "-###- #-.-# #...# #...# #...# #...# #...# #-.-# -###-"),
++    "1": (1, "..# -## #-# ..# ..# ..# ..# ..# ..#"),
++    "2": (1, "-###- #-.-# ....# ...-# ..-#- .-#-. -#-.. #-... #####"),
++    "3": (1, "-###- #-.-# ....# ...-# ..##- ...-# ....# #-.-# -###-"),
++    "4": (1, "...#. ..##. .-##. .#-#. -#.#. #-.#. ##### ...#. ...#."),
++    "5": (1, "##### #.... #.... ####- #-.-# ....# ....# #-.-# -###-"),
++    "6": (1, ".-##- -#-.. #-... #-##- #+.-# #...# #...# #-.-# -###-"),
++    "7": (1, "##### ....# ...-# ...#- ..-#. ..#-. ..#.. .-#.. .#-.."),
++    "8": (1, "-###- #-.-# #...# #-.-# -###- #-.-# #...# #-.-# -###-"),
++    "9": (1, "-###- #-.-# #...# #...# #-.+# -##-# ...-# ..-#- -##-."),
++    # the rest
++    ".": (8, "## ##"), ",": (8, "## ## .# #-"), ":": (4, "## ## .. .. ## ##"), ";": (4, "## ## .. .. ## ## .# #-"),
++    "!": (1, "# # # # # # . # #"), "?": (1, "-###- #-.-# ....# ...-# ..-#- ..#-. ..#.. ..... ..#.."),
++    '"': (1, "#.# #.# #.#"), "'": (1, "# # #"), "`": (1, "#. -#"), "^": (1, "..#.. .#.#. #...#"), "~": (5, "-##-.# #.-##-"),
++    "-": (6, "####"), "_": (11, "######"), "=": (5, "###### ...... ######"), "+": (4, "..#.. ..#.. ##### ..#.. ..#.."), "*": (1, "..#.. #-#-# .###. #-#-# ..#.."),
++    "/": (1, "...# ..-# ..#- ..#. .-#. .#-. .#.. -#.. #-.."), "\\": (1, "#... #-.. -#.. .#.. .#-. .-#. ..#. ..#- ..-#"), "|": (0, "# # # # # # # # # # # # #"),
++    "(": (1, ".-# .#- -#. #-. #.. #.. #.. #-. -#. .#- .-#"), ")": (1, "#-. -#. .#- .-# ..# ..# ..# .-# .#- -#. #-."),
++    "[": (1, "### #.. #.. #.. #.. #.. #.. #.. #.. #.. ###"), "]": (1, "### ..# ..# ..# ..# ..# ..# ..# ..# ..# ###"),
++    "{": (1, "..-# ..#. ..#. ..#. .-#. ##.. .-#. ..#. ..#. ..#. ..-#"), "}": (1, "#-.. .#.. .#.. .#.. .#-. ..## .#-. .#.. .#.. .#.. #-.."),
++    "<": (3, "....-# ..-##- -##-.. #-.... -##-.. ..-##- ....-#"), ">": (3, "#-.... -##-.. ..-##- ....-# ..-##- -##-.. #-...."),
++    "#": (2, "..#..#. ..#..#. ####### .#..#.. .#..#.. ####### #..#... #..#..."),
++    "$": (0, "..#.. -###- #-#-# #.#.. #-#.. -###- ..#-# ..#.# #-#-# -###- ..#.."),
++    "&": (1, "..##-.. .#--#.. .#..#.. .-##-.. -##.... #--#-.# #..-##- #-..##. -###--#"),
++    "%": (1, "-##-... #..#... #..#..- -##-+#- ..-#-.. -#+-##- -..#..# ...#..# ...-##-"),
++    "@": (1, "..-###-.. .#-...-#. #-.-#-.-# #.-#-#..# #.#..#..# #.#..#.-# #.-##-#-. -#....... .-#...-#. ..-###-.."),
++    "°": (1, "-##- #..# #..# -##-"), "±": (3, "..#.. ..#.. ##### ..#.. ..#.. ..... #####"),
++}
++# above a small letter: row 0 and 1, the row 2 is empty
++ACCENTS = {"\u0301": ".# #-", "\u0300": "#. -#", "\u030c": "#.# .#.", "\u0302": ".#. #.#", "\u0308": "... #.#", "\u030a": ".#. #.# .#.", "\u0303": "-#.# #.#-", "\u0307": ". #"}
++SHADES = {".": 0, "-": 1, "+": 2, "#": 3}
++
++
++def parse(text):
++    rows = text.split()
++    assert len({len(r) for r in rows}) == 1, text
++    return np.array([[SHADES[c] for c in r] for r in rows])
++
++
++def shrink(p, lines):
++    """A capital with an accent is lower: takes out the rows that are the most like the next one"""
++    for _ in range(lines):
++        n = p.shape[0]
++        cost = [(int(np.abs(p[i] - p[i + 1]).sum()), abs(i - n / 2)) for i in range(1, n - 2)]
++        p = np.delete(p, 1 + cost.index(min(cost)), 0)
++    return p
++
++
++def put(canvas, p, top, left):
++    h, w = p.shape
++    canvas[top:top + h, left:left + w] = np.maximum(canvas[top:top + h, left:left + w], p)
++
++
++def compose(c):
++    """A letter with its accent, on all 13 lines"""
++    parts = unicodedata.normalize("NFD", c)
++    base, accent = ("ł" if c in "łŁ" else parts[0]), parts[1:]
++    if c in "łŁ":
++        top, p = DRAWN[{"ł": "l", "Ł": "L"}[c]]
++        p = parse(p)
++        canvas = np.zeros((13, p.shape[1] + 1), int)
++        put(canvas, p, top, 1)
++        canvas[5, 0:3] = np.maximum(canvas[5, 0:3], [0, 3, 2])
++        canvas[6, 0:3] = np.maximum(canvas[6, 0:3], [2, 3, 0])
++        return canvas
++    top, p = DRAWN[base]
++    p = parse(p)
++    w = p.shape[1]
++    if accent == "\u030c" and base in "dt":  # an apostrophe beside it
++        canvas = np.zeros((13, w + 2), int)
++        put(canvas, p, top, 0)
++        canvas[0:3, w + 1] = [3, 3, 1]
++        if base == "t":
++            canvas = np.delete(canvas, w - 1, 1)
++            canvas[9, w - 2:w - 1] = 3
++        return canvas
++    if accent in ("\u0328", "\u0327"):
++        canvas = np.zeros((13, w), int)
++        put(canvas, p, top, 0)
++        tail = parse("#. -#") if accent == "\u0328" else parse(".# #-")
++        put(canvas, tail, 10, w - 2 if accent == "\u0328" else w // 2 - 1)
++        return canvas
++    mark = parse(ACCENTS[accent])
++    if base.isupper():
++        p, top = shrink(p, 2), 3
++    elif base in "ij":
++        p, top = p[2:], 3
++    width = max(w, mark.shape[1])
++    canvas = np.zeros((13, width), int)
++    put(canvas, p, top, (width - w) // 2)
++    put(canvas, mark, 0, (width - mark.shape[1] + (accent == "\u0301")) // 2)
++    return canvas
++
++
++@lru_cache(None)
++def small():
++    import mezery
++    import generate
++    out = {" ": raster.Glyph(4, 0, 0, np.zeros((0, 0), int))}
++    helvetica = None
++    for c in zkouska.CHARS:
++        if c in out:
++            continue
++        if c in DRAWN:
++            top, p = DRAWN[c]
++            p = parse(p)
++        else:
++            try:
++                p = compose(c)
++            except KeyError:  # a few signs nobody reads
++                helvetica = helvetica or mezery.fitted(raster.Style(zkouska.REGULAR, 12.6, 7, 9, 10, 3, stem=1, digit=7, gap=1))
++                out[c] = helvetica[c]
++                continue
++            rows = np.flatnonzero(p.max(1))
++            top, p = int(rows[0]), p[rows[0]:rows[-1] + 1]
++        w = p.shape[1]
++        out[c] = raster.Glyph(DIGIT, (DIGIT - 1 - w) // 2, top, p) if c in "0123456789" else raster.Glyph(w + 1, 0, top, p)
++        assert top + p.shape[0] <= ASCENT + DESCENT, c
++    return out
+diff --git a/src/module/gui/font_data/helvetica/zkouska.py b/src/module/gui/font_data/helvetica/zkouska.py
+new file mode 100644
+index 0000000..c31ec71
+--- /dev/null
++++ b/src/module/gui/font_data/helvetica/zkouska.py
+@@ -0,0 +1,74 @@
++"""Sizes and look of Helvetica on the display:  python zkouska.py  -> zkouska.png"""
++from pathlib import Path
++
++from PIL import Image, ImageDraw, ImageFont
++
++HERE = Path(__file__).parent
++USER = Path.home() / "AppData/Local/Microsoft/Windows/Fonts"
++CHARS = ("".join(map(chr, range(0x20, 0x7F))) + "¡°±º¿ÀÁÄÈÉÊÍÑÒÓÔÖÙÚÛÜÝßàáâäçèéêíîñòóôöùúüýĄąĆćČčĎďĘęĚěŁłŃńŇňŘřŚśŠšŤťŮůŹźŻżŽž")
++
++
++def find(name):
++    for root in (USER, Path(r"C:\Windows\Fonts"), HERE / "zip"):
++        if (root / name).exists():
++            return str(root / name)
++    raise SystemExit(name)
++
++
++REGULAR, BOLD = find("Helvetica.ttf"), find("Helvetica-Bold.ttf")
++
++
++def glyph(font, c):
++    """(advance, left, top from the baseline, picture)"""
++    mask, (left, top) = font.getmask2(c, mode="L", anchor="ls")
++    im = Image.frombytes("L", mask.size, bytes(mask)) if mask.size[0] and mask.size[1] else None
++    if im and im.getbbox():
++        x0, y0, x1, y1 = im.getbbox()
++        return round(font.getlength(c)), left + x0, top + y0, im.crop((x0, y0, x1, y1))
++    return round(font.getlength(c)), 0, 0, None
++
++
++def sizes(path, em):
++    font = ImageFont.truetype(path, em)
++    glyphs = {c: glyph(font, c) for c in CHARS}
++    out = [f"{Path(path).stem} {em}px"]
++    tops = {c: g[2] for c, g in glyphs.items() if g[3]}
++    out.append("top x/H/Č %d %d %d bottom g %d" % (tops["x"], tops["H"], tops["Č"], tops["g"] + glyphs["g"][3].height))
++    for bits in (4, 2, 1):
++        out.append(f"{bits}b {sum((g[3].width * g[3].height * bits + 7) // 8 for g in glyphs.values() if g[3]) + 5 * len(CHARS)}")
++    out.append("digits " + ",".join(str(glyphs[c][0]) for c in "0159%"))
++    return " | ".join(out)
++
++
++def text(im, x, y, s, font, color, bits):
++    levels = (1 << bits) - 1
++    for c in s:
++        adv, left, top, g = glyph(font, c)
++        if g:
++            g = g.point(lambda v: round(v * levels / 255) * 255 // levels)
++            im.paste(Image.new("RGB", g.size, color), (x + left, y + top), g)
++        x += adv
++    return x
++
++
++if __name__ == "__main__":
++    for path in (REGULAR, BOLD):
++        for em in (12, 13, 16, 17, 18, 19):
++            print(sizes(path, em))
++    W, H = 320, 240
++    sheet = Image.new("RGB", (W * 4 + 24, H), (90, 0, 90))
++    for n, (em, small, bits, bold) in enumerate(((17, 12, 4, False), (17, 12, 2, False), (18, 13, 2, False), (17, 12, 2, True))):
++        im = Image.new("RGB", (W, H))
++        d = ImageDraw.Draw(im)
++        normal, little = ImageFont.truetype(BOLD if bold else REGULAR, em), ImageFont.truetype(REGULAR, small)
++        text(im, 24, 13, "Control", little, (255, 255, 255), bits)
++        for i, (row, value) in enumerate((("Back", ""), ("Temperature & fans", ""), ("Příliš žluťoučký kůň", "ŘČŠ"), ("Live adjust Z", "-0.125 mm"), ("Mesh bed leveling", "215/60"), ("Ge25 Illinois 1l", "5230 RPM"))):
++            y = 24 + i * 30
++            if i == 0:
++                d.rounded_rectangle([5, y, 310, y + 29], 4, fill=(248, 101, 27))
++            text(im, 32, y + 21, row, normal, (255, 255, 255), bits)
++            w = sum(glyph(little, c)[0] for c in value)
++            text(im, 306 - w, y + 20, value, little, (200, 200, 200), bits)
++        text(im, 5, 235, "215/215°C   60/60°C   PLA   100%", little, (255, 255, 255), bits)
++        sheet.paste(im, (n * (W + 8), 0))
++    sheet.resize((sheet.width * 3 // 2, sheet.height * 3 // 2), Image.NEAREST).save(HERE / "zkouska.png")
+diff --git a/src/module/gui/font_data/include/font_data/font_data.hpp b/src/module/gui/font_data/include/font_data/font_data.hpp
+index 31bd8be..2c3cf5a 100644
+--- a/src/module/gui/font_data/include/font_data/font_data.hpp
++++ b/src/module/gui/font_data/include/font_data/font_data.hpp
+@@ -5,72 +5,49 @@
+ 
+ namespace font_data {
+ 
+-/// Character set and bitmap of a font.
+-///
+-/// Opaque - how a font is laid out is decided by this library, nothing outside can look
+-/// inside. A font just points to the data it was built with.
+-struct FontData;
++/// A letter, cropped to its ink
++struct Glyph {
++    uint32_t offset : 13; ///< of its first byte in the bitmap
++    uint32_t width : 5;
++    uint32_t height : 5;
++    uint32_t top : 4; ///< empty rows above it
++    uint32_t left : 2; ///< empty columns before it
++    uint32_t right : 3; ///< and behind it
++
++    constexpr int advance() const { return left + width + right; }
++};
++static_assert(sizeof(Glyph) == 4);
+ 
+ struct FontSize {
+-    uint8_t w; ///< Character width [pixels]
+-    uint8_t h; ///< Character height [pixels]
++    uint8_t w; ///< of a digit [pixels]
++    uint8_t h; ///< of a line
+ 
+     constexpr bool operator==(const FontSize &) const = default;
+ };
+ 
+-/// Monospace bitmap font, 4 bits per pixel, characters stored in the order of the
+-/// character set
+-///
+-/// The size is part of the declaration, so it is available in constant expressions even
+-/// though the data is not.
++/// Proportional bitmap font, 2 bits per pixel. All digits are equally wide.
+ struct Font {
+-    uint8_t w; ///< Character width [pixels]
+-    uint8_t h; ///< Character height [pixels]
+-    const FontData *data;
++    uint8_t w; ///< Width of a digit, for a place reserved before the text is known. A known text has measure_text()
++    uint8_t h; ///< Height of a line
++    const Glyph *glyphs;
++    const uint8_t *bitmap; ///< rows of a letter follow each other without a gap, the highest bits are the first
+ 
+-    constexpr FontSize size() const { return { w, h }; }
++    /// 0 = background to 3 = full ink
++    static constexpr unsigned levels = 4;
++    static unsigned coverage(const uint8_t *bitmap, unsigned pixel) { return bitmap[pixel / 4] >> (6 - pixel % 4 * 2) & 3; }
+ 
+-    /// Bitmap of the character, 4 bits per pixel, `w * h` pixels, first row first.
+-    ///
+-    /// Characters the font does not contain are replaced by '?' - this really happens,
+-    /// for example with non-utf8 characters on filesystems. A font containing no '?'
+-    /// either falls back to the first character of its bitmap.
+-    const uint8_t *character_bitmap(uint32_t character) const;
++    constexpr FontSize size() const { return { w, h }; }
+ 
+-    /// Whether the font draws the character itself, rather than falling back to '?'
+-    bool contains(uint32_t character) const;
++    /// '?' for a character that is not in the font, names of files have them
++    const Glyph &glyph(uint32_t character) const;
+ };
+ 
+-/// The fonts, grouped by the character set they were built for - see README.md
+-extern const FontData regular_9x16_full_data;
+-inline constexpr Font regular_9x16_full { 9, 16, &regular_9x16_full_data };
+-extern const FontData bold_11x19_full_data;
+-inline constexpr Font bold_11x19_full { 11, 19, &bold_11x19_full_data };
+-extern const FontData bold_13x22_full_data;
+-inline constexpr Font bold_13x22_full { 13, 22, &bold_13x22_full_data };
+-
+-extern const FontData bold_30x53_digits_data;
+-inline constexpr Font bold_30x53_digits { 30, 53, &bold_30x53_digits_data };
+-
+-extern const FontData regular_7x13_latin_and_accents_data;
+-inline constexpr Font regular_7x13_latin_and_accents { 7, 13, &regular_7x13_latin_and_accents_data };
+-extern const FontData regular_9x16_latin_and_accents_data;
+-inline constexpr Font regular_9x16_latin_and_accents { 9, 16, &regular_9x16_latin_and_accents_data };
+-extern const FontData regular_11x18_latin_and_accents_data;
+-inline constexpr Font regular_11x18_latin_and_accents { 11, 18, &regular_11x18_latin_and_accents_data };
+-
+-extern const FontData regular_7x13_latin_and_katakana_data;
+-inline constexpr Font regular_7x13_latin_and_katakana { 7, 13, &regular_7x13_latin_and_katakana_data };
+-extern const FontData regular_9x16_latin_and_katakana_data;
+-inline constexpr Font regular_9x16_latin_and_katakana { 9, 16, &regular_9x16_latin_and_katakana_data };
+-extern const FontData regular_11x18_latin_and_katakana_data;
+-inline constexpr Font regular_11x18_latin_and_katakana { 11, 18, &regular_11x18_latin_and_katakana_data };
++extern const Glyph helvetica_small_glyphs[];
++extern const uint8_t helvetica_small_bitmap[];
++inline constexpr Font helvetica_small { 7, 13, helvetica_small_glyphs, helvetica_small_bitmap };
+ 
+-extern const FontData regular_7x13_latin_and_cyrillic_data;
+-inline constexpr Font regular_7x13_latin_and_cyrillic { 7, 13, &regular_7x13_latin_and_cyrillic_data };
+-extern const FontData regular_9x16_latin_and_cyrillic_data;
+-inline constexpr Font regular_9x16_latin_and_cyrillic { 9, 16, &regular_9x16_latin_and_cyrillic_data };
+-extern const FontData regular_11x18_latin_and_cyrillic_data;
+-inline constexpr Font regular_11x18_latin_and_cyrillic { 11, 18, &regular_11x18_latin_and_cyrillic_data };
++extern const Glyph helvetica_normal_glyphs[];
++extern const uint8_t helvetica_normal_bitmap[];
++inline constexpr Font helvetica_normal { 10, 18, helvetica_normal_glyphs, helvetica_normal_bitmap };
+ 
+ } // namespace font_data

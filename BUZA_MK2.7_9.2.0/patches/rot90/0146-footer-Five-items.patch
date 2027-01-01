@@ -1,0 +1,58 @@
+From 45d7d8c6d94792fc1b96a264a25bd262103eda53 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 02:15:54 +0100
+Subject: [PATCH 146/156] footer: Five items
+
+With the proportional font they fit even when everything is hot. The last one is empty until somebody picks it. Screens got 200 B of RAM more.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/footer_def.hpp | 10 +++++-----
+ src/gui/ScreenFactory.hpp |  2 +-
+ 2 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/src/common/footer_def.hpp b/src/common/footer_def.hpp
+index 0bf95c3..92eec55 100644
+--- a/src/common/footer_def.hpp
++++ b/src/common/footer_def.hpp
+@@ -25,9 +25,9 @@
+ // sadly this must be macros, it is used in preprocessor
+ #if (defined(PRINTER_TYPE) && PRINTER_IS_PRUSA_MINI()) || HAS_MOCK_DISPLAY()
+     #define FOOTER_HAS_LIVE_Z
+-    #if defined(BUZA_FOOTER_1X4) // BUZA_ROT90 GUI v2: one line of 4 (nozzle, bed fixed + 2 user slots)
++    #if defined(BUZA_FOOTER_1X4) // BUZA_ROT90 GUI v2: one line (nozzle, bed fixed + user slots), 5 of them fit with a proportional font
+         #define FOOTER_LINES__          1
+-        #define FOOTER_ITEMS_PER_LINE__ 4
++        #define FOOTER_ITEMS_PER_LINE__ 5
+     #else
+         #define FOOTER_LINES__          2
+         #define FOOTER_ITEMS_PER_LINE__ 3
+@@ -175,12 +175,12 @@ inline constexpr Record default_items = { { Item::speed,
+     Item::filament } };
+ #endif // FOOTER_LINES__ == 2 && FOOTER_ITEMS_PER_LINE__ == 3
+ 
+-#if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 4 // BUZA_FOOTER_1X4: slots 0, 1 are fixed (buza_footer_fixed_slots)
+-inline constexpr Record default_items = { { Item::nozzle, Item::bed, Item::filament, Item::speed } };
++#if defined(BUZA_FOOTER_1X4) // slots 0, 1 are fixed (buza_footer_fixed_slots), the last one is empty until somebody wants it
++inline constexpr Record default_items = { { Item::nozzle, Item::bed, Item::filament, Item::speed, Item::none } };
+ inline constexpr size_t buza_footer_fixed_slots = 2;
+ #endif
+ 
+-#if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 5
++#if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 5 && !defined(BUZA_FOOTER_1X4)
+ inline constexpr Record default_items = { { Item::nozzle,
+     Item::bed,
+     Item::filament,
+diff --git a/src/gui/ScreenFactory.hpp b/src/gui/ScreenFactory.hpp
+index 572a207..f153ef6 100644
+--- a/src/gui/ScreenFactory.hpp
++++ b/src/gui/ScreenFactory.hpp
+@@ -14,7 +14,7 @@ class ScreenFactory {
+ #if PRINTER_IS_PRUSA_XL()
+     using Storage = std::array<uint8_t, 4280>;
+ #elif PRINTER_IS_PRUSA_MINI() && defined(BUZA_FOOTER_1X4)
+-    using Storage = std::array<uint8_t, 4040>; // BUZA: ScreenGcodeEditor is the biggest one
++    using Storage = std::array<uint8_t, 4240>; // BUZA: the biggest ones are menus with five items in the footer
+ #elif PRINTER_IS_PRUSA_MINI()
+     using Storage = std::array<uint8_t, 3368>;
+ #elif HAS_INDX()

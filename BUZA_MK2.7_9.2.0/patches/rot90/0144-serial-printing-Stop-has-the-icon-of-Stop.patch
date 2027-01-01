@@ -1,0 +1,25 @@
+From c66bac50587c5e1815c63deab3472f350b8e0f62 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 01:54:12 +0100
+Subject: [PATCH 144/156] serial printing: Stop has the icon of Stop
+
+It had the plug of Disconnect, from the time when the button was called so.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_printing_serial.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/screen_printing_serial.cpp b/src/gui/screen_printing_serial.cpp
+index 9a2e53c..44c2588 100644
+--- a/src/gui/screen_printing_serial.cpp
++++ b/src/gui/screen_printing_serial.cpp
+@@ -29,7 +29,7 @@ screen_printing_serial_data_t::screen_printing_serial_data_t()
+     octo_icon.Disable();
+     octo_icon.Unshadow();
+ 
+-    SetButtonIconAndLabel(BtnSocket::Right, BtnRes::Disconnect, LabelRes::Stop);
++    SetButtonIconAndLabel(BtnSocket::Right, BtnRes::Stop, LabelRes::Stop);
+ }
+ 
+ void screen_printing_serial_data_t::windowEvent(window_t *sender, GUI_event_t event, void *param) {

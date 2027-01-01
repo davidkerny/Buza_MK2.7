@@ -1,0 +1,25 @@
+From a7ee7d7a134eb453c21487f1020e0ec50c72ecc3 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 00:10:00 +0100
+Subject: [PATCH 137/156] header: Show the percent of a network transfer
+
+It was off only because the header of a MINI in portrait has no room.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/window_header.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/window_header.cpp b/src/gui/window_header.cpp
+index ad08d1e..747dad4 100644
+--- a/src/gui/window_header.cpp
++++ b/src/gui/window_header.cpp
+@@ -357,7 +357,7 @@ window_header_t::window_header_t(window_t *parent, const string_view_utf8 &txt)
+ #endif // BUDDY_ENABLE_CONNECT()
+     , bed_text(this, first_rect_doesnt_matter, is_multiline::no)
+     , bed_icon(this, first_rect_doesnt_matter, &img::heatbed_16x16)
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && !BUZA_ROT90 // no room
+     , transfer_val_on(false)
+ #else
+     , transfer_val_on(true)

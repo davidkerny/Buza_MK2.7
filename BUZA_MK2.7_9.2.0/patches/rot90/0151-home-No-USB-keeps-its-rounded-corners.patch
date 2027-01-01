@@ -1,0 +1,25 @@
+From 27922acf9041eee993a4a6d5556f7aa1297f298d Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:50 +0100
+Subject: [PATCH 151/156] home: No USB keeps its rounded corners
+
+The placeholder filled around a rectangle bigger than the slot and painted over the corners.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/buza_printing_widgets.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/buza_printing_widgets.cpp b/src/gui/buza_printing_widgets.cpp
+index 94d9ffc..c9644a8 100644
+--- a/src/gui/buza_printing_widgets.cpp
++++ b/src/gui/buza_printing_widgets.cpp
+@@ -168,7 +168,7 @@ void buza_draw_placeholder(Rect16 slot, uint8_t pick, Color back, ropfn rop) {
+     static constexpr const img::Resource *pictures[] = { &img::buza_nothumb_136x124, &img::buza_nothumb_box_136x124, &img::buza_nothumb_b_136x124 };
+     const img::Resource &picture = *pictures[pick];
+     const auto place = point_ui16(slot.Left() + (slot.Width() - picture.w) / 2, slot.Top() + (slot.Height() - picture.h) / 2);
+-    fill_around(slot, Rect16(place.x, place.y, picture.w, picture.h));
++    fill_around(slot, Rect16(place.x, place.y, picture.w, picture.h).Intersection(slot));
+     display::draw_img_clip(place, picture, slot, back, rop);
+ }
+ 

@@ -1,0 +1,101 @@
+From e050c43c73927478ed3c4003caef17c6cd42747c Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:50 +0100
+Subject: [PATCH 150/156] messages: Draw each row as text
+
+Message history drew every character into a cell of its own, with the proportional font wide letters were cut. A changed row is now put together and drawn with render_text_align(), as all other text of the GUI.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/guiapi/src/window_term.cpp | 60 ++++++++++++++++++----------------
+ 1 file changed, 31 insertions(+), 29 deletions(-)
+
+diff --git a/src/guiapi/src/window_term.cpp b/src/guiapi/src/window_term.cpp
+index 4a68535..f1355e7 100644
+--- a/src/guiapi/src/window_term.cpp
++++ b/src/guiapi/src/window_term.cpp
+@@ -1,11 +1,15 @@
+ #include "window_term.hpp"
+ 
+ #include "display.hpp"
++#include "display_helper.h"
+ #include "gui.hpp"
++#include <algorithm>
++#include <array>
+ #include <stdarg.h> //va_list
++#include <string.h>
+ 
+ static constexpr Font font = GuiDefaults::DefaultFont;
+-static void render_term(term_t *pterm, size_t x, size_t y, Color color_back, Color color_text);
++static void render_term(term_t *pterm, Rect16 rect, Color color_back, Color color_text);
+ 
+ window_term_t::window_term_t(window_t *parent, point_i16_t pt, uint8_t *buff, size_t cols, size_t rows)
+     : window_t(parent, Rect16(pt, width(font) * cols, height(font) * rows))
+@@ -15,7 +19,7 @@ window_term_t::window_term_t(window_t *parent, point_i16_t pt, uint8_t *buff, si
+ 
+ void window_term_t::unconditionalDraw() {
+     if (term.flg & TERM_FLG_CHANGED) {
+-        render_term(&term, Left(), Top(), GetBackColor(), color_text);
++        render_term(&term, GetRect(), GetBackColor(), color_text);
+     } else {
+         window_t::unconditionalDraw();
+     }
+@@ -43,33 +47,31 @@ void window_term_t::WriteChar(uint8_t ch) {
+     Invalidate();
+ }
+ 
+-static void render_term(term_t *pterm, size_t x, size_t y, Color color_back, Color color_text) {
+-    uint8_t char_w = width(font);
+-    uint8_t char_h = height(font);
+-    if (pterm->flg & TERM_FLG_CHANGED) {
+-        uint8_t *pb = pterm->buff;
+-        uint8_t *pm = pterm->buff + (pterm->cols * pterm->rows * 2);
+-        uint8_t msk = 0x01;
+-        uint8_t c;
+-        int i = 0;
+-        for (uint8_t r = 0; r < pterm->rows; ++r) {
+-            for (c = 0; c < pterm->cols; ++c) {
+-                if ((*pm) & msk) {
+-                    // character is followed by attribute
+-                    uint8_t ch = *(pb++);
+-                    pb++; // uint8_t attr = *(pb++);
+-                    display::draw_char(point_ui16(x + c * char_w, y + r * char_h), ch, resource_font(font), color_back, color_text);
+-                } else {
+-                    pb += 2;
+-                }
+-                i++;
+-                msk <<= 1;
+-                if ((i & 7) == 0) {
+-                    *pm = 0;
+-                    pm++;
+-                    msk = 0x01;
+-                }
+-            }
++/// The font is proportional, so a changed row is drawn again as one text. A letter in a cell of its own would be cut by the
++/// next one (W is 16 px wide, the cell 10 px). The buffer holds a character and an attribute per cell, then one bit per
++/// cell that says it has changed.
++static void render_term(term_t *pterm, Rect16 rect, Color color_back, Color color_text) {
++    const uint8_t row_height = height(font);
++    const uint8_t *cells = pterm->buff;
++    uint8_t *changed = pterm->buff + pterm->size;
++    std::array<char, 40> line; // the widest terminal has 28 columns
++    const size_t cols = std::min<size_t>(pterm->cols, line.size() - 1);
++
++    for (size_t row = 0; row < pterm->rows; ++row) {
++        const size_t first = row * pterm->cols;
++        bool row_changed = false;
++        for (size_t i = first; i < first + pterm->cols; ++i) {
++            row_changed = row_changed || ((changed[i / 8] >> (i % 8)) & 1);
++        }
++        if (!row_changed) {
++            continue;
++        }
++        for (size_t col = 0; col < cols; ++col) {
++            const char ch = cells[2 * (first + col)];
++            line[col] = ch ? ch : ' ';
+         }
++        line[cols] = '\0';
++        render_text_align(Rect16(rect.Left(), rect.Top() + row * row_height, rect.Width(), row_height), string_view_utf8::MakeRAM(line.data()), font, color_back, color_text);
+     }
++    memset(changed, 0, (pterm->cols * pterm->rows + 7) / 8);
+ }

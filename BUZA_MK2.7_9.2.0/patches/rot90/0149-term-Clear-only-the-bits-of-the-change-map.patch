@@ -1,0 +1,25 @@
+From 696034570fb4410880a2152427c3a96c03a3128f Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:49 +0100
+Subject: [PATCH 149/156] term: Clear only the bits of the change map
+
+term_clear() set 40 B of the change map, one bit per character is (cols * rows + 7) / 8 B. Prusa's 20 x 13 terminal got 7 B written past its buffer, ours of 28 x 9 got 8 B. It did no harm only because the members behind the buffer are constructed later and overwrite the bytes. Prusa's bug, the right formula was there as a comment.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/guiapi/src/term.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/guiapi/src/term.cpp b/src/guiapi/src/term.cpp
+index d4bdcb4..ac2241b 100644
+--- a/src/guiapi/src/term.cpp
++++ b/src/guiapi/src/term.cpp
+@@ -44,7 +44,7 @@ void term_clear(term_t *pt) {
+             *(p++) = TERM_DEF_ATTR;
+         }
+     }
+-    memset(pt->buff + pt->size, 0xff, 40 /*(pt->size + 15) >> 4*/);
++    memset(pt->buff + pt->size, 0xff, (pt->cols * pt->rows + 7) / 8); // one bit per cell; 40 B wrote 8 B past a buffer of 28 x 9
+     pt->col = 0;
+     pt->row = 0;
+     pt->flg |= TERM_FLG_CHANGED;

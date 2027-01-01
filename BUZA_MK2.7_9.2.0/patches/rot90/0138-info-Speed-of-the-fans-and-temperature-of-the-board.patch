@@ -1,0 +1,73 @@
+From aab5cf3dc3a2b4bb82fbd75b7f1907646ffece41 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 00:10:00 +0100
+Subject: [PATCH 138/156] info: Speed of the fans and temperature of the board
+
+The rows of the fans have the type the temperatures have. Prusa's row
+for a fan would take 450 B more and its text does not fit.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_sensor_info.cpp | 11 +++++++++++
+ src/gui/screen_menu_sensor_info.hpp | 18 ++++++++++++++++++
+ 2 files changed, 29 insertions(+)
+
+diff --git a/src/gui/screen_menu_sensor_info.cpp b/src/gui/screen_menu_sensor_info.cpp
+index 70d4f10..8841ff8 100644
+--- a/src/gui/screen_menu_sensor_info.cpp
++++ b/src/gui/screen_menu_sensor_info.cpp
+@@ -1,4 +1,5 @@
+ /// @file
++#include <common/marlin_vars.hpp>
+ #include "screen_menu_sensor_info.hpp"
+ 
+ #include <img_resources.hpp>
+@@ -106,3 +107,13 @@ ScreenMenuSensorInfo::ScreenMenuSensorInfo()
+     EnableLongHoldScreenAction();
+     ClrMenuTimeoutClose();
+ }
++
++#if BUZA_ROT90
++static constexpr const char *rpm_format = "%.0f RPM";
++
++MI_BUZA_PRINT_FAN::MI_BUZA_PRINT_FAN()
++    : MenuItemAutoUpdatingLabel(_("Print Fan"), rpm_format, [](auto) { return static_cast<float>(marlin_vars().active_hotend().print_fan_rpm.get()); }) {}
++
++MI_BUZA_HOTEND_FAN::MI_BUZA_HOTEND_FAN()
++    : MenuItemAutoUpdatingLabel(_("Hotend Fan"), rpm_format, [](auto) { return static_cast<float>(marlin_vars().active_hotend().heatbreak_fan_rpm.get()); }) {}
++#endif
+diff --git a/src/gui/screen_menu_sensor_info.hpp b/src/gui/screen_menu_sensor_info.hpp
+index b5c5994..cb71bd2 100644
+--- a/src/gui/screen_menu_sensor_info.hpp
++++ b/src/gui/screen_menu_sensor_info.hpp
+@@ -98,12 +98,30 @@ public:
+ 
+ #endif
+ 
++#if BUZA_ROT90
++/// [RPM]. The type of row the temperatures have: WI_FAN_LABEL_t would be linked only for these two, 450 B more.
++class MI_BUZA_PRINT_FAN : public MenuItemAutoUpdatingLabel<float> {
++public:
++    MI_BUZA_PRINT_FAN();
++};
++
++class MI_BUZA_HOTEND_FAN : public MenuItemAutoUpdatingLabel<float> {
++public:
++    MI_BUZA_HOTEND_FAN();
++};
++#endif
++
+ using ScreenMenuSensorInfo_ = BasicScreenMenu<
+ #if PRINTER_IS_PRUSA_MINI()
+     // Take very minimalist approach for the Mini, we're low on FLASH right now :(
+     // TODO: Remove this
+     MI_INFO_EXTRUDER_FILAMENT_SENSOR,
+     MI_MINDA,
++    #if BUZA_ROT90
++    MI_BUZA_PRINT_FAN,
++    MI_BUZA_HOTEND_FAN,
++    MI_INFO_BOARD_TEMP,
++    #endif
+     MI_INFO_MCU_TEMP
+ 
+ #else

@@ -1,0 +1,88 @@
+From e89ebf01406bfc8dbbbf16c1fd2862948089a6e3 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:51 +0100
+Subject: [PATCH 152/156] config: Defaults of the MK2.7
+
+Hostname buza-mk27, input shaper X MZV 50 Hz and Y MZV 39 Hz, hardware and G-code checks Ignore (it prints G-codes for the MK3.5, MK4 and MINI), Preheat shows PLA, PETG, ASA, PC, ABS and FLEX, the rest waits under Other. The filament type check is a fixed warning and stays. A value equal to the default is not stored, so the printers that never changed it get the new one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../input_shaper/input_shaper_config.hpp      |  4 ++--
+ src/common/config.h                           |  2 +-
+ .../store_instances/config_store/defaults.hpp | 19 ++++++++++++++++++-
+ 3 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/lib/Marlin/Marlin/src/feature/input_shaper/input_shaper_config.hpp b/lib/Marlin/Marlin/src/feature/input_shaper/input_shaper_config.hpp
+index 1224533..b0c0af1 100644
+--- a/lib/Marlin/Marlin/src/feature/input_shaper/input_shaper_config.hpp
++++ b/lib/Marlin/Marlin/src/feature/input_shaper/input_shaper_config.hpp
+@@ -103,7 +103,7 @@ inline constexpr AxisConfig axis_x_default {
+ 
+ #if PRINTER_IS_PRUSA_MINI()
+     .type = Type::mzv,
+-    .frequency = 118.2f,
++    .frequency = 50.0f, // BUZA MK2.7: the frame of an MK3, upstream has 118.2
+ #elif PRINTER_IS_PRUSA_XL()
+     .type = Type::mzv,
+     .frequency = 35.8f,
+@@ -128,7 +128,7 @@ inline constexpr AxisConfig axis_y_default {
+ 
+ #if PRINTER_IS_PRUSA_MINI()
+     .type = Type::mzv,
+-    .frequency = 32.8f,
++    .frequency = 39.0f, // BUZA MK2.7: upstream has 32.8
+ #elif PRINTER_IS_PRUSA_XL()
+     .type = Type::mzv,
+     .frequency = 35.4f,
+diff --git a/src/common/config.h b/src/common/config.h
+index 0023a42..1182d9e 100644
+--- a/src/common/config.h
++++ b/src/common/config.h
+@@ -22,7 +22,7 @@ enum {
+ #elif PRINTER_IS_PRUSA_iX()
+     #define LAN_HOSTNAME_DEF "prusa-ix"
+ #elif PRINTER_IS_PRUSA_MINI()
+-    #define LAN_HOSTNAME_DEF "prusa-mini"
++    #define LAN_HOSTNAME_DEF "buza-mk27"
+ #elif PRINTER_IS_PRUSA_COREONE()
+     #define LAN_HOSTNAME_DEF "prusa-core-one"
+ #elif PRINTER_IS_PRUSA_COREONEL()
+diff --git a/src/persistent_stores/store_instances/config_store/defaults.hpp b/src/persistent_stores/store_instances/config_store/defaults.hpp
+index 4ef7c81..f8fd44a 100644
+--- a/src/persistent_stores/store_instances/config_store/defaults.hpp
++++ b/src/persistent_stores/store_instances/config_store/defaults.hpp
+@@ -206,7 +206,13 @@ namespace defaults {
+ #endif
+     };
+ 
+-    inline constexpr HWCheckSeverity hw_check_severity { HWCheckSeverity::Warning };
++    inline constexpr HWCheckSeverity hw_check_severity {
++#if PRINTER_IS_PRUSA_MINI()
++        HWCheckSeverity::Ignore // BUZA MK2.7: it prints G-codes for the MK3.5, MK4 and MINI, all of them would complain
++#else
++        HWCheckSeverity::Warning
++#endif
++    };
+     inline constexpr SelftestResult selftest_result {};
+ 
+ #if (HAS_SHEET_SUPPORT())
+@@ -259,8 +265,19 @@ namespace defaults {
+     inline constexpr uint8_t uint8_percentage_80 { 80 };
+     inline constexpr int64_t int64_zero { 0 };
+ 
++#if PRINTER_IS_PRUSA_MINI()
++    /// BUZA MK2.7: the usual ones. PVB, HIPS, PP, PA, PVA and BVOH wait under Other, like Custom (buza_custom_filament_visible)
++    inline constexpr EncodedBitset<max_preset_filament_type_count> visible_preset_filament_types = [] {
++        EncodedBitset<max_preset_filament_type_count> visible;
++        for (const PresetFilamentType type : { PresetFilamentType::PLA, PresetFilamentType::PETG, PresetFilamentType::ASA, PresetFilamentType::PC, PresetFilamentType::ABS, PresetFilamentType::FLEX }) {
++            visible.set(std::to_underlying(type));
++        }
++        return visible;
++    }();
++#else
+     // All preset filament types visible by default (all bits set)
+     inline constexpr EncodedBitset<max_preset_filament_type_count> visible_preset_filament_types = EncodedBitset<max_preset_filament_type_count>::all();
++#endif
+ 
+     /// By default, no user filaments are enabled
+     inline constexpr uint8_t visible_user_filament_types = 0;

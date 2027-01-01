@@ -1,0 +1,181 @@
+From d7774dcc3ec9e6baee0f8d3fae88475cb455bd3a Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 00:10:01 +0100
+Subject: [PATCH 139/156] connect: Let the user pick what the printer is
+ reported as
+
+Prusa Connect -> Printer: MINI (as before) or MK3.5, the printer has its
+frame. Goes to Connect and to PrusaLink, G-codes of both are accepted
+anyway. Not tried with the server, the printer will probably have to be
+added again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/common/printer_model.hpp                   |  3 +++
+ lib/WUI/link_content/basic_gets.cpp                |  2 +-
+ src/common/http/httpc.cpp                          |  2 +-
+ src/common/printer_model.cpp                       | 10 ++++++++++
+ src/connect/marlin_printer.cpp                     |  2 +-
+ src/connect/printer_type.cpp                       |  2 +-
+ src/gui/screen_menu_connect.cpp                    | 11 +++++++++++
+ src/gui/screen_menu_connect.hpp                    | 14 ++++++++++++++
+ .../config_store/store_definition.hpp              |  2 ++
+ 9 files changed, 44 insertions(+), 4 deletions(-)
+
+diff --git a/include/common/printer_model.hpp b/include/common/printer_model.hpp
+index 1ab084e..de55f86 100644
+--- a/include/common/printer_model.hpp
++++ b/include/common/printer_model.hpp
+@@ -132,6 +132,9 @@ public:
+     /// \returns printer model info of the current printer
+     static const PrinterModelInfo &current();
+ 
++    /// \returns what Prusa Connect and PrusaLink are told. BUZA: the user can pick MK3.5, the printer has its frame
++    static const PrinterModelInfo &reported();
++
+     /// \returns "base" printer model the current firmware is built for
+     static const PrinterModelInfo &firmware_base();
+ 
+diff --git a/lib/WUI/link_content/basic_gets.cpp b/lib/WUI/link_content/basic_gets.cpp
+index c0887d1..25e8a03 100644
+--- a/lib/WUI/link_content/basic_gets.cpp
++++ b/lib/WUI/link_content/basic_gets.cpp
+@@ -205,7 +205,7 @@ JsonResult get_version(size_t resume_point, JsonOutput &output) {
+     char hostname[HOSTNAME_LEN + 1];
+     netdev_get_hostname(netdev_get_active_id(), hostname, sizeof hostname);
+     float nozzle_diameter = config_store().get_nozzle_diameter(PhysicalToolIndex::from_raw(0));
+-    const auto &printer_model_info = PrinterModelInfo::current();
++    const auto &printer_model_info = PrinterModelInfo::reported();
+ 
+     // Keep the indentation of the JSON in here!
+     // clang-format off
+diff --git a/src/common/http/httpc.cpp b/src/common/http/httpc.cpp
+index 4bcdee9..d3d2943 100644
+--- a/src/common/http/httpc.cpp
++++ b/src/common/http/httpc.cpp
+@@ -215,7 +215,7 @@ optional<Error> HttpClient::send_request(const char *host, Connection *conn, Req
+     CHECKED(buffer.write_fmt("%s %s HTTP/1.1\r\n", to_str(method), request.url()));
+     CHECKED(buffer.header("Host", host, nullopt));
+     CHECKED(buffer.header("Connection", request.connection(), nullopt));
+-    CHECKED(buffer.header("User-Agent-Printer", PrinterModelInfo::current().id_str, std::nullopt));
++    CHECKED(buffer.header("User-Agent-Printer", PrinterModelInfo::reported().id_str, std::nullopt));
+     CHECKED(buffer.header("User-Agent-Version", version::project_version_full, std::nullopt));
+     if (has_body(method)) {
+         CHECKED(buffer.header("Transfer-Encoding", "chunked", nullopt));
+diff --git a/src/common/printer_model.cpp b/src/common/printer_model.cpp
+index e48c70f..57b49bd 100644
+--- a/src/common/printer_model.cpp
++++ b/src/common/printer_model.cpp
+@@ -8,6 +8,7 @@
+ #include <common/printer_model_data.hpp>
+ #include <common/extended_printer_type.hpp>
+ #include <common/printer_variant/printer_variant.hpp>
++#include <config_store/store_instance.hpp>
+ 
+ // Oak shares build-level printer version 7.1.0 with Core One to avoid bootloader changes.
+ // Return coreone to prevent firmware reset.
+@@ -81,6 +82,15 @@ static_assert([] {
+ 
+ #endif
+ 
++const PrinterModelInfo &PrinterModelInfo::reported() {
++#if PRINTER_IS_PRUSA_MINI()
++    if (config_store().buza_reports_mk3_5.get()) {
++        return get(PrinterModel::mk3_5);
++    }
++#endif
++    return current();
++}
++
+ const PrinterModelInfo &PrinterModelInfo::firmware_base() {
+     return firmware_base_constexpr;
+ }
+diff --git a/src/connect/marlin_printer.cpp b/src/connect/marlin_printer.cpp
+index 41df074..c2ff5c6 100644
+--- a/src/connect/marlin_printer.cpp
++++ b/src/connect/marlin_printer.cpp
+@@ -350,7 +350,7 @@ Printer::Params MarlinPrinter::params() const {
+     }
+ 
+     params.job_id = marlin_vars().job_id;
+-    params.version = PrinterModelInfo::current().version;
++    params.version = PrinterModelInfo::reported().version;
+     get_tool_info(params);
+ 
+ #if XL_ENCLOSURE_SUPPORT()
+diff --git a/src/connect/printer_type.cpp b/src/connect/printer_type.cpp
+index 4237527..b750772 100644
+--- a/src/connect/printer_type.cpp
++++ b/src/connect/printer_type.cpp
+@@ -2,5 +2,5 @@
+ #include <config_store/store_instance.hpp>
+ 
+ PrinterVersion get_printer_version() {
+-    return PrinterModelInfo::current().version;
++    return PrinterModelInfo::reported().version;
+ }
+diff --git a/src/gui/screen_menu_connect.cpp b/src/gui/screen_menu_connect.cpp
+index 23a48b2..2b25021 100644
+--- a/src/gui/screen_menu_connect.cpp
++++ b/src/gui/screen_menu_connect.cpp
+@@ -45,6 +45,17 @@ void MI_CONNECT_ENABLED::Loop() {
+     set_value(config_store().connect_enabled.get());
+ }
+ 
++#if BUZA_ROT90
++static constexpr const char *reported_models[] = { "MINI", "MK3.5" };
++
++MI_BUZA_REPORTED_MODEL::MI_BUZA_REPORTED_MODEL()
++    : MenuItemSwitch(_("Printer"), reported_models, config_store().buza_reports_mk3_5.get()) {}
++
++void MI_BUZA_REPORTED_MODEL::OnChange(size_t) {
++    config_store().buza_reports_mk3_5.set(current_item() == 1);
++}
++#endif
++
+ MI_CONNECT_STATUS::MI_CONNECT_STATUS()
+     : WI_INFO_t {
+         _("Status"),
+diff --git a/src/gui/screen_menu_connect.hpp b/src/gui/screen_menu_connect.hpp
+index c0dbf01..deb3175 100644
+--- a/src/gui/screen_menu_connect.hpp
++++ b/src/gui/screen_menu_connect.hpp
+@@ -53,11 +53,25 @@ protected:
+     virtual void click(IWindowMenu &window_menu) override;
+ };
+ 
++#if BUZA_ROT90
++/// What Connect and PrusaLink are told. Another printer for Connect, so it has to be added again.
++class MI_BUZA_REPORTED_MODEL : public MenuItemSwitch {
++public:
++    MI_BUZA_REPORTED_MODEL();
++
++protected:
++    void OnChange(size_t old_index) override;
++};
++#endif
++
+ using ScreenMenuConnectBase = BasicScreenMenu<
+     MI_CONNECT_ENABLED,
+     MI_CONNECT_STATUS,
+     MI_CONNECT_ERROR,
+     MI_CONNECT_HOST,
++#if BUZA_ROT90
++    MI_BUZA_REPORTED_MODEL,
++#endif
+     MI_CONNECT_REGISTER,
+     MI_CONNECT_LOAD_SETTINGS>;
+ 
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 9c8a518..dc75654 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -272,6 +272,8 @@ struct CurrentStore
+     StoreItem<uint16_t, defaults::language, ItemFlag::user_interface, journal::hash("Language")> language;
+     StoreItem<uint8_t, 0, ItemFlag::user_interface, journal::hash("File Sort")> file_sort; // filebrowser file sort options
+     StoreItem<bool, true, ItemFlag::user_interface, journal::hash("Menu Timeout")> menu_timeout; // on / off menu timeout flag
++    /// BUZA: Prusa Connect and PrusaLink are told that this is an MK3.5, see PrinterModelInfo::reported()
++    StoreItem<bool, false, ItemFlag::network, journal::hash("Buza Reports MK3.5")> buza_reports_mk3_5;
+     StoreItem<bool, true, ItemFlag::user_interface, journal::hash("Buza Modern Home")> buza_modern_home; ///< BUZA: home screen with the big USB tile, else the six equal ones
+ 
+     static constexpr auto footer_setting_hashes = stdext::array_sub_copy<FOOTER_ITEMS_PER_LINE__>(std::to_array<uint16_t>({

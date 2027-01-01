@@ -1,0 +1,25 @@
+From f4ca6eee83647c2f48976797bc9502fe9fe39d8b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:53 +0100
+Subject: [PATCH 155/156] gui: Menu rows of 27 px
+
+Seven rows above the footer, eight without it. Flash -16 B, CCM +208 B (the file list reads one more thumbnail ahead).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/guiconfig/GuiDefaults.hpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index aa4a3ea..6010aec 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -221,7 +221,7 @@ struct GuiDefaults {
+     #endif
+     static constexpr uint8_t MenuItemCornerRadius = 5;
+     static constexpr padding_ui8_t MenuItemDelimiterPadding = padding_ui8_t({ 6, 0, 6, 0 });
+-    static constexpr padding_ui8_t MenuPaddingItems = padding_ui8_t({ 6, 6, 6, 6 });
++    static constexpr padding_ui8_t MenuPaddingItems = padding_ui8_t({ 6, 5, 6, 4 }); // rows of 27 px: 7 above the footer, 8 without it
+     static constexpr padding_ui8_t MenuPaddingSpecial = padding_ui8_t({ 0, 6, 0, 0 });
+ #elif HAS_LARGE_DISPLAY()
+     static constexpr size_t MenuUseFixedUnitWidth = 0; // 0 == calculate in runtime

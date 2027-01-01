@@ -1,0 +1,23 @@
+From b5b143e2ceb10a5259f9a751592dc2352625801a Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 00:28:57 +0100
+Subject: [PATCH 140/156] connect: Call the switch "Printer type"
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_connect.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/screen_menu_connect.cpp b/src/gui/screen_menu_connect.cpp
+index 2b25021..92acd45 100644
+--- a/src/gui/screen_menu_connect.cpp
++++ b/src/gui/screen_menu_connect.cpp
+@@ -49,7 +49,7 @@ void MI_CONNECT_ENABLED::Loop() {
+ static constexpr const char *reported_models[] = { "MINI", "MK3.5" };
+ 
+ MI_BUZA_REPORTED_MODEL::MI_BUZA_REPORTED_MODEL()
+-    : MenuItemSwitch(_("Printer"), reported_models, config_store().buza_reports_mk3_5.get()) {}
++    : MenuItemSwitch(_("Printer type"), reported_models, config_store().buza_reports_mk3_5.get()) {}
+ 
+ void MI_BUZA_REPORTED_MODEL::OnChange(size_t) {
+     config_store().buza_reports_mk3_5.set(current_item() == 1);

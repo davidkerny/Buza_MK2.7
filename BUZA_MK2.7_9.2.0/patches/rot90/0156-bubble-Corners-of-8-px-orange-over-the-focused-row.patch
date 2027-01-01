@@ -1,0 +1,99 @@
+From d094a4218d8f3333cfebbbb14a8714e5c0b9ed39 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 11:42:44 +0100
+Subject: [PATCH 156/156] bubble: Corners of 8 px, orange over the focused row
+
+The arc of the bubble goes with the 5 px of the focused item 6 px inside (owner's pick of 5, 8 and 11 px). The edge under the items has only 6 px, so the bottom corners are squares of 8 px drawn before the last item, which covers their 2 x 2 px inside. A corner that lies on the straight part of the focused row gets its orange around the arc, not black. The arrow stays on the straight edge. Flash +336 B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/buza_item_menu.cpp | 41 +++++++++++++++++++++++++++++++-------
+ 1 file changed, 34 insertions(+), 7 deletions(-)
+
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index b433f8d..1a0bb02 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -7,6 +7,7 @@
+ #include <IDialog.hpp>
+ #include <MItem_tools.hpp>
+ #include <ScreenHandler.hpp>
++#include <display.hpp>
+ #include <guiconfig/GuiDefaults.hpp>
+ #include <img_resources.hpp>
+ #include <window_menu_virtual.hpp>
+@@ -23,6 +24,9 @@ namespace {
+     constexpr uint16_t low_row_height = 25; ///< when all \p max_actions have to fit
+     constexpr int16_t text_inset = inset + GuiDefaults::MenuItemCornerRadius; ///< the same for the title and the labels
+     constexpr int16_t title_height = text_inset + height(Font::small) + inset;
++    /// Rounder than the focused item inside, so the two arcs go together (owner's pick of 5, 8 and 11 px, 11 would be concentric)
++    constexpr uint8_t corner_radius = 8;
++    static_assert(corner_radius >= inset && corner_radius <= title_height);
+ 
+     constexpr uint16_t row_height_of(size_t action_count) {
+         return action_count < max_actions ? row_height : low_row_height;
+@@ -159,7 +163,8 @@ namespace {
+             : IDialog(place(row, actions.size()))
+             , title(title)
+             , title_tail_from(title_tail_from)
+-            , arrow_tip(row.Top() + row.Height() / 2)
++            , focus_bar(row.Left() + GuiDefaults::MenuItemCornerRadius, row.Top(), row.Width() - 2 * GuiDefaults::MenuItemCornerRadius, row.Height())
++            , arrow_tip(arrow_tip_at(row, GetRect()))
+             , menu(this, menu_rect(GetRect()), actions) {
+             flags.paints_whole_rect = false; // the list stays above and below the arrow
+             CaptureNormalWindow(menu);
+@@ -176,12 +181,27 @@ namespace {
+             const int16_t card_left = rc.Left() + arrow_width;
+             const int16_t card_width = rc.Width() - arrow_width;
+             const int16_t items_bottom = items.Top() + items.Height();
+-
+-            // Only what the items don't cover, so nothing is drawn twice
+-            render_rounded_rect(Rect16(card_left, rc.Top(), card_width, title_height), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_TOP_LEFT | MIC_TOP_RIGHT);
+-            render_rect(Rect16(card_left, items.Top(), inset, items.Height()), card_color);
+-            render_rect(Rect16(items.Left() + items.Width(), items.Top(), inset, items.Height()), card_color);
+-            render_rounded_rect(Rect16(card_left, items_bottom, card_width, inset), COLOR_BLACK, card_color, GuiDefaults::BuzaCornerRadius, MIC_BOT_LEFT | MIC_BOT_RIGHT);
++            const int16_t card_bottom = rc.Top() + rc.Height();
++            constexpr int16_t r = corner_radius;
++            constexpr int16_t under_items = r - inset; ///< rows of the bottom corners beside the last item
++            const int16_t card_right = card_left + card_width - r; ///< where the right corners start
++
++            const auto on_focus = [&](int16_t left, int16_t top, uint8_t alt_color) -> uint8_t {
++                return focus_bar.Contain(Rect16(left, top, r, r)) ? alt_color : uint8_t(0);
++            };
++
++            // Only what the items don't cover. The bottom corners are higher than the edge under the items,
++            // so they reach under_items x under_items px into the last item; it is drawn after them and covers them.
++            // Around a corner the list shows black, or the orange of its focused row when the corner lies on it.
++            display::draw_rounded_rect(Rect16(card_left, rc.Top(), card_width, title_height), COLOR_BLACK, card_color, r,
++                MIC_TOP_LEFT | MIC_TOP_RIGHT | on_focus(card_left, rc.Top(), MIC_ALT_CL_TOP_LEFT) | on_focus(card_right, rc.Top(), MIC_ALT_CL_TOP_RIGHT), GuiDefaults::MenuColorFocusedBack);
++            render_rect(Rect16(card_left, items.Top(), inset, items.Height() - under_items), card_color);
++            render_rect(Rect16(items.Left() + items.Width(), items.Top(), inset, items.Height() - under_items), card_color);
++            display::draw_rounded_rect(Rect16(card_left, card_bottom - r, r, r), COLOR_BLACK, card_color, r,
++                MIC_BOT_LEFT | on_focus(card_left, card_bottom - r, MIC_ALT_CL_BOT_LEFT), GuiDefaults::MenuColorFocusedBack);
++            render_rect(Rect16(card_left + r, items_bottom, card_width - 2 * r, inset), card_color);
++            display::draw_rounded_rect(Rect16(card_right, card_bottom - r, r, r), COLOR_BLACK, card_color, r,
++                MIC_BOT_RIGHT | on_focus(card_right, card_bottom - r, MIC_ALT_CL_BOT_RIGHT), GuiDefaults::MenuColorFocusedBack);
+ 
+             for (int16_t i = 0; i < arrow_width; ++i) {
+                 render_rect(Rect16(rc.Left() + i, arrow_tip - i, 1, 2 * i + 1), card_color);
+@@ -200,6 +220,12 @@ namespace {
+             return Rect16(left, top, right - left, h);
+         }
+ 
++        /// The middle of the row, but the base of the arrow stays on the straight edge, a round corner would leave a notch beside it
++        static int16_t arrow_tip_at(Rect16 row, Rect16 rc) {
++            return std::clamp<int16_t>(row.Top() + row.Height() / 2,
++                rc.Top() + corner_radius + arrow_width - 1, rc.Top() + rc.Height() - 1 - corner_radius - (arrow_width - 1));
++        }
++
+         static constexpr Rect16 menu_rect(Rect16 rc) {
+             return Rect16(rc.Left() + arrow_width + inset, rc.Top() + title_height,
+                 rc.Width() - arrow_width - 2 * inset, rc.Height() - title_height - inset);
+@@ -209,6 +235,7 @@ namespace {
+ 
+         string_view_utf8 title;
+         uint16_t title_tail_from;
++        Rect16 focus_bar; ///< the focused row the bubble belongs to, without its round ends
+         int16_t arrow_tip;
+         Menu menu;
+     };

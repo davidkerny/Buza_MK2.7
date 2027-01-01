@@ -1,0 +1,30 @@
+From d7ac043712bc8284de4a618568a04ad7b6162e5e Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:52 +0100
+Subject: [PATCH 154/156] sensor info: MCU temperature above the board
+
+Board temperature = TH1 of the schematic (NTC 100k at PA5), not yet seen to read anything on a real board; the row goes away if it does not.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_sensor_info.hpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/screen_menu_sensor_info.hpp b/src/gui/screen_menu_sensor_info.hpp
+index cb71bd2..0b5a4cf 100644
+--- a/src/gui/screen_menu_sensor_info.hpp
++++ b/src/gui/screen_menu_sensor_info.hpp
+@@ -120,9 +120,11 @@ using ScreenMenuSensorInfo_ = BasicScreenMenu<
+     #if BUZA_ROT90
+     MI_BUZA_PRINT_FAN,
+     MI_BUZA_HOTEND_FAN,
+-    MI_INFO_BOARD_TEMP,
+-    #endif
++    MI_INFO_MCU_TEMP,
++    MI_INFO_BOARD_TEMP // TH1 of the schematic, not yet seen to read anything on a real board
++    #else
+     MI_INFO_MCU_TEMP
++    #endif
+ 
+ #else
+ 

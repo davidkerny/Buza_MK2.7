@@ -1,0 +1,26 @@
+From a98dfebc756d1dc6bf2fcc4ce5722b4420a213dc Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 02:28:30 +0100
+Subject: [PATCH 147/156] footer: Four items go from edge to edge
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/footer_def.hpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/common/footer_def.hpp b/src/common/footer_def.hpp
+index 92eec55..cd90471 100644
+--- a/src/common/footer_def.hpp
++++ b/src/common/footer_def.hpp
+@@ -40,7 +40,11 @@
+ #define FOOTER_HAS_TOOL_NR() (EXTRUDERS > 1)
+ 
+ namespace footer {
++#if defined(BUZA_FOOTER_1X4)
++inline constexpr uint8_t default_center_n_and_fewer = 3; // four items go from edge to edge
++#else
+ inline constexpr uint8_t default_center_n_and_fewer = FOOTER_ITEMS_PER_LINE__ - 1;
++#endif
+ 
+ /**
+  * @brief enum enlisting all footer items

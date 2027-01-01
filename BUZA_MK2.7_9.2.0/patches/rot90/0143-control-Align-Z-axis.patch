@@ -1,0 +1,116 @@
+From 658aea66739e2e9a5ca27c9deda603d5657f45b7 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 01:10:47 +0100
+Subject: [PATCH 143/156] control: Align Z axis
+
+Like on an MK3: both Z motors push against the top until they skip, so
+the X axis is level. The printer is homed first, then G162 Z knows how
+high the top is and a stall on the way up is not taken for it. Not tried
+on a printer yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/gui/MItem_tools.cpp         | 19 +++++++++++++++++--
+ src/gui/MItem_tools.hpp         |  9 +++++++++
+ src/gui/screen_menu_control.hpp |  3 +++
+ src/marlin_stubs/G162.cpp       |  8 ++++++++
+ 4 files changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/MItem_tools.cpp b/src/gui/MItem_tools.cpp
+index 38f7ee7..32e29c4 100644
+--- a/src/gui/MItem_tools.cpp
++++ b/src/gui/MItem_tools.cpp
+@@ -340,7 +340,8 @@ void MI_MESH_BED::click(IWindowMenu & /*window_menu*/) {
+     start_mesh_bed_leveling();
+ }
+ 
+-void start_mesh_bed_leveling() {
++/// Homes the printer if it is not and runs \p gcode
++static void home_and_run(const char *gcode) {
+     // Only issue if there are no gcodes in the queue yet
+     if (marlin_vars().gqueue != 0) {
+         MsgBoxWarning(_(printer_busy_text), Responses_Ok);
+@@ -348,7 +349,21 @@ void start_mesh_bed_leveling() {
+     }
+ 
+     marlin_client::gcode("G28 O");
+-    marlin_client::gcode("G29");
++    marlin_client::gcode(gcode);
++}
++
++void start_mesh_bed_leveling() {
++    home_and_run("G29");
++}
++
++/*****************************************************************************/
++// MI_ALIGN_Z
++MI_ALIGN_Z::MI_ALIGN_Z()
++    : IWindowMenuItem(_("Align Z Axis"), nullptr, is_enabled_t::yes, is_hidden_t::no) {
++}
++
++void MI_ALIGN_Z::click(IWindowMenu & /*window_menu*/) {
++    home_and_run("G162 Z");
+ }
+ 
+ /*****************************************************************************/
+diff --git a/src/gui/MItem_tools.hpp b/src/gui/MItem_tools.hpp
+index 8940bf3..c4b1774 100644
+--- a/src/gui/MItem_tools.hpp
++++ b/src/gui/MItem_tools.hpp
+@@ -210,6 +210,15 @@ protected:
+     virtual void click(IWindowMenu &window_menu) override;
+ };
+ 
++/// Both Z motors push against the top until they skip, like on an MK3
++class MI_ALIGN_Z : public IWindowMenuItem {
++public:
++    MI_ALIGN_Z();
++
++protected:
++    virtual void click(IWindowMenu &window_menu) override;
++};
++
+ class MI_DISABLE_MOTORS : public IWindowMenuItem {
+ public:
+     MI_DISABLE_MOTORS();
+diff --git a/src/gui/screen_menu_control.hpp b/src/gui/screen_menu_control.hpp
+index 3b496be..8b9f6fc 100644
+--- a/src/gui/screen_menu_control.hpp
++++ b/src/gui/screen_menu_control.hpp
+@@ -34,6 +34,9 @@ using ScreenMenuControlSpec = ScreenMenu<EFooter::On,
+ #endif
+     MI_TEMPERATURE_AND_FANS,
+     MI_AUTO_HOME,
++#if PRINTER_IS_PRUSA_MINI()
++    MI_ALIGN_Z,
++#endif
+ #if HAS_TOOLCHANGER()
+     MI_PICK_PARK_TOOL,
+ #endif
+diff --git a/src/marlin_stubs/G162.cpp b/src/marlin_stubs/G162.cpp
+index 7bbd072..c709a0d 100644
+--- a/src/marlin_stubs/G162.cpp
++++ b/src/marlin_stubs/G162.cpp
+@@ -13,6 +13,7 @@
+ #include <marlin_server.hpp>
+ #include <raii/auto_restore.hpp>
+ #include <utils/progress.hpp>
++#include <lcd/ultralcd.h>
+ 
+ #include <option/has_loadcell.h>
+ #if HAS_LOADCELL()
+@@ -234,7 +235,14 @@ void PrusaGcodeSuite::G162() {
+         phase_stepping::EnsureDisabled ps_disabler;
+ #endif
+         marlin_server::FSM_Holder holder { PhasesSelftest::CalibZ };
++#if PRINTER_IS_PRUSA_MINI()
++        // Two motors on one driver (Buza MK2.7). A homed Z knows how high the top is, so a stall on the way up is not taken for it.
++        if (!calib_Z_no_fsm(true, axes_home_level.is_homed(Z_AXIS, AxisHomeLevel::imprecise))) {
++            ui.set_status("Z not aligned, the way up is blocked");
++        }
++#else
+         selftest::calib_Z(PRINTER_IS_PRUSA_iX() ? false : true);
++#endif
+     }
+ }
+ 

@@ -1,0 +1,416 @@
+From 723f29f7a63bf6078238165ee38f5ea0de4c17b1 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 10:41:52 +0100
+Subject: [PATCH 153/156] preheat: Filament drying, Custom can be hidden
+
+Drying: the name Filament drying, fan 25 % by default, Tune and Stop while it runs (Tune stays in the GUI), the text and the bar next to the spool are aligned with its picture, greyed in the list when hidden. Custom is hidden by default and hidden or shown like a filament (hold the knob), under Other it always is. One file serves both, so they are one commit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                                |  2 +-
+ src/common/client_response_texts.hpp          |  2 +
+ src/common/drying_settings.hpp                |  3 +-
+ src/common/filament_gui.cpp                   |  4 ++
+ src/common/filament_gui.hpp                   |  3 +
+ src/common/general_response.cpp               |  1 +
+ .../fsm/preheat_phases.hpp                    |  2 +-
+ .../marlin_server_types/general_response.hpp  |  1 +
+ src/gui/dialogs/i_radio_button.cpp            |  1 +
+ .../filament/screen_filament_detail.cpp       |  9 ++-
+ .../filament/screen_filament_detail.hpp       | 10 ++-
+ .../screen_filament_management_list.cpp       |  2 +-
+ src/gui/screen/screen_preheat.cpp             | 67 +++++++++++++++----
+ src/marlin_stubs/pause/M70X_preheat.cpp       |  5 +-
+ .../config_store/store_definition.hpp         |  4 +-
+ 15 files changed, 94 insertions(+), 22 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 478d79a..af09bb9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -55,7 +55,7 @@ cmake_dependent_option(BUZA_BED_MAP_PRINTING "Buza: the same on the printing scr
+ cmake_dependent_option(BUZA_GCODE_EDITOR "Buza: editor of G-codes on the printer" ON "BUZA_ROT90" OFF)
+ cmake_dependent_option(BUZA_HOME_ICONS "Buza: the second look of the home screen, Icons" ON "BUZA_ROT90" OFF)
+ option(BUZA_STALLGUARD_MENU "Buza: sensitivity of homing and Crash Detection in Experimental (MINI)" ON)
+-cmake_dependent_option(BUZA_DRYING "Buza: Preheat -> Dry filament, the warm bed and the print fan" ON "BUZA_ROT90" OFF)
++cmake_dependent_option(BUZA_DRYING "Buza: Preheat -> Filament drying, the warm bed and the print fan" ON "BUZA_ROT90" OFF)
+ option(BUZA_QR_CODES "Buza: all QR codes, without them only the texts stay" ON)
+ # The other way round: nice, but nobody needs it when the flash is full
+ cmake_dependent_option(BUZA_SCREENSHOT "Buza: hold the knob and turn it left = the display is saved to the USB stick" OFF "BUZA_ROT90" ON)
+diff --git a/src/common/client_response_texts.hpp b/src/common/client_response_texts.hpp
+index 6f42fbc..8c19868 100644
+--- a/src/common/client_response_texts.hpp
++++ b/src/common/client_response_texts.hpp
+@@ -116,6 +116,8 @@ inline constexpr const char *get_response_text(Response response) {
+         return N_("MEASURE");
+     case Response::Other:
+         return N_("OTHER");
++    case Response::Tune:
++        return N_("TUNE");
+ 
+     case Response::_count:
+         break;
+diff --git a/src/common/drying_settings.hpp b/src/common/drying_settings.hpp
+index 0050eba..4090ee1 100644
+--- a/src/common/drying_settings.hpp
++++ b/src/common/drying_settings.hpp
+@@ -3,10 +3,11 @@
+ 
+ #include <cstdint>
+ 
+-/// Preheat -> Dry filament: the spool lies on the warm bed and the print fan blows on it as much as it can. Set in the same place as the filaments.
++/// Preheat -> Filament drying: the spool lies on the warm bed and the print fan blows on it. Set in the same place as the filaments.
+ struct DryingSettings {
+     uint8_t bed_temperature = 65; ///< [degC], what every spool survives
+     uint8_t hours = 8;
++    uint8_t fan_percent = 25;
+     bool visible = true; ///< in the list of Preheat
+ 
+     bool operator==(const DryingSettings &) const = default;
+diff --git a/src/common/filament_gui.cpp b/src/common/filament_gui.cpp
+index 6464824..5e10f74 100644
+--- a/src/common/filament_gui.cpp
++++ b/src/common/filament_gui.cpp
+@@ -13,6 +13,10 @@ static constexpr IWindowMenuItem::ColorScheme hidden_filament_color_scheme {
+     },
+ };
+ 
++const IWindowMenuItem::ColorScheme &FilamentTypeGUI::hidden_color_scheme() {
++    return hidden_filament_color_scheme;
++}
++
+ void FilamentTypeGUI::setup_menu_item([[maybe_unused]] FilamentType ft, const FilamentTypeParameters::Name &name_buf, IWindowMenuItem &item, CompatibilityLevel compatibility_level) {
+     item.SetLabel(string_view_utf8::MakeRAM(name_buf.data()));
+     item.set_color_scheme(ft.is_visible() ? compatibility_level_menu_item_color_schemes[compatibility_level] : &hidden_filament_color_scheme);
+diff --git a/src/common/filament_gui.hpp b/src/common/filament_gui.hpp
+index bf9c0ee..a3e60f2 100644
+--- a/src/common/filament_gui.hpp
++++ b/src/common/filament_gui.hpp
+@@ -16,4 +16,7 @@ public:
+     /// * Possibly sets up icon
+     /// \param name_buf must be alive for the whole lifespan of the \p item !
+     static void setup_menu_item(FilamentType ft, const FilamentTypeParameters::Name &name_buf, IWindowMenuItem &item, buddy::compatibility_checks::CompatibilityLevel compatibility_level = buddy::compatibility_checks::CompatibilityLevel::fully_compatible);
++
++    /// Grey, the look of a hidden filament in the list of all of them
++    static const IWindowMenuItem::ColorScheme &hidden_color_scheme();
+ };
+diff --git a/src/common/general_response.cpp b/src/common/general_response.cpp
+index 48ebc26..7a54f04 100644
+--- a/src/common/general_response.cpp
++++ b/src/common/general_response.cpp
+@@ -60,6 +60,7 @@ static constexpr EnumArray<Response, const char *, Response::_count> response_st
+     R(Measure),
+     R(Other),
+     R(Empty),
++    R(Tune),
+ };
+ 
+ #undef R
+diff --git a/src/common/marlin_server_types/fsm/preheat_phases.hpp b/src/common/marlin_server_types/fsm/preheat_phases.hpp
+index 0f572f1..576275d 100644
+--- a/src/common/marlin_server_types/fsm/preheat_phases.hpp
++++ b/src/common/marlin_server_types/fsm/preheat_phases.hpp
+@@ -47,7 +47,7 @@ inline constexpr EnumArray<PhasesPreheat, PhaseResponses, PhasesPreheat::_cnt> p
+ #endif
+ 
+ #if BUZA_DRYING()
+-        { PhasesPreheat::drying, { Response::Stop } },
++        { PhasesPreheat::drying, { Response::Tune, Response::Stop } }, // Tune stays in the GUI
+ #endif
+ };
+ 
+diff --git a/src/common/marlin_server_types/general_response.hpp b/src/common/marlin_server_types/general_response.hpp
+index 495ce04..17de553 100644
+--- a/src/common/marlin_server_types/general_response.hpp
++++ b/src/common/marlin_server_types/general_response.hpp
+@@ -64,6 +64,7 @@ enum class Response : uint8_t {
+     Measure,
+     Other,
+     Empty,
++    Tune,
+ 
+     _count,
+     _last = _count - 1,
+diff --git a/src/gui/dialogs/i_radio_button.cpp b/src/gui/dialogs/i_radio_button.cpp
+index 095e2ab..a0a25b4 100644
+--- a/src/gui/dialogs/i_radio_button.cpp
++++ b/src/gui/dialogs/i_radio_button.cpp
+@@ -499,6 +499,7 @@ uint8_t buza_response_rank(Response r) {
+     case Response::NotNow:
+     case Response::Quit:
+     case Response::Stop:
++    case Response::Tune: // Tune | Stop, as on the printing screen
+         return 0;
+     case Response::Continue:
+     case Response::Done:
+diff --git a/src/gui/screen/filament/screen_filament_detail.cpp b/src/gui/screen/filament/screen_filament_detail.cpp
+index c00c79c..d7110f9 100644
+--- a/src/gui/screen/filament/screen_filament_detail.cpp
++++ b/src/gui/screen/filament/screen_filament_detail.cpp
+@@ -209,6 +209,10 @@ static constexpr NumericInputConfig drying_time_config {
+ 
+ MI_DRYING_TIME::MI_DRYING_TIME()
+     : WiSpin(1, drying_time_config, _("Hours"), nullptr, is_enabled_t::yes, is_hidden_t::yes) {}
++
++// * MI_DRYING_FAN
++MI_DRYING_FAN::MI_DRYING_FAN()
++    : WiSpin(0, numeric_input_config::percent_with_off, _("Print Fan"), nullptr, is_enabled_t::yes, is_hidden_t::yes) {}
+ #endif
+ 
+ // * ScreenFilamentDetail
+@@ -288,7 +292,7 @@ void ScreenFilamentDetail::open_drying() {
+ }
+ 
+ ScreenFilamentDetail::ScreenFilamentDetail(DryingMode)
+-    : ScreenFilamentDetail(N_("Dry filament")) {
++    : ScreenFilamentDetail(N_("Filament drying")) {
+     const DryingSettings settings = config_store().buza_drying.get();
+     stdext::visit_tuple(container.menu_items, [](IWindowMenuItem &item) { item.set_is_hidden(); });
+     Item<MI_RETURN>().set_is_hidden(false);
+@@ -298,6 +302,8 @@ ScreenFilamentDetail::ScreenFilamentDetail(DryingMode)
+     Item<MI_FILAMENT_BED_TEMPERATURE>().set_value(settings.bed_temperature);
+     Item<MI_DRYING_TIME>().set_is_hidden(false);
+     Item<MI_DRYING_TIME>().set_value(settings.hours);
++    Item<MI_DRYING_FAN>().set_is_hidden(false);
++    Item<MI_DRYING_FAN>().set_value(settings.fan_percent);
+ }
+ #endif
+ 
+@@ -315,6 +321,7 @@ ScreenFilamentDetail::~ScreenFilamentDetail() {
+         config_store().buza_drying.set({
+             .bed_temperature = static_cast<uint8_t>(Item<MI_FILAMENT_BED_TEMPERATURE>().value()),
+             .hours = static_cast<uint8_t>(Item<MI_DRYING_TIME>().value()),
++            .fan_percent = static_cast<uint8_t>(Item<MI_DRYING_FAN>().value()),
+             .visible = Item<MI_FILAMENT_VISIBLE>().value(),
+         });
+     }
+diff --git a/src/gui/screen/filament/screen_filament_detail.hpp b/src/gui/screen/filament/screen_filament_detail.hpp
+index f565fc2..24cd49b 100644
+--- a/src/gui/screen/filament/screen_filament_detail.hpp
++++ b/src/gui/screen/filament/screen_filament_detail.hpp
+@@ -217,6 +217,11 @@ class MI_DRYING_TIME final : public WiSpin {
+ public:
+     MI_DRYING_TIME();
+ };
++
++class MI_DRYING_FAN final : public WiSpin {
++public:
++    MI_DRYING_FAN();
++};
+ #endif
+ 
+ /// Utility button, hidden by default, used for various purposes
+@@ -254,6 +259,7 @@ using ScreenFilamentDetail_ = ScreenMenu<EFooter::Off,
+ #endif
+ #if BUZA_DRYING()
+     MI_DRYING_TIME,
++    MI_DRYING_FAN,
+ #endif
+     MI_CALLBACK //
+     >;
+@@ -274,7 +280,7 @@ static_assert(
+ template <typename T>
+ inline constexpr bool is_utility_button = std::is_same_v<T, MI_RETURN> || std::is_same_v<T, MI_CALLBACK>
+ #if BUZA_DRYING()
+-    || std::is_same_v<T, MI_DRYING_TIME>
++    || std::is_same_v<T, MI_DRYING_TIME> || std::is_same_v<T, MI_DRYING_FAN>
+ #endif
+     ;
+ 
+@@ -295,7 +301,7 @@ public:
+     };
+ 
+ #if BUZA_DRYING()
+-    /// Preheat -> Dry filament is set like a filament, only without the nozzle and with the time
++    /// Preheat -> Filament drying is set like a filament, only without the nozzle, with the time and the fan
+     struct DryingMode {};
+ 
+     static void open_drying();
+diff --git a/src/gui/screen/filament/screen_filament_management_list.cpp b/src/gui/screen/filament/screen_filament_management_list.cpp
+index d95d41f..d31f8f7 100644
+--- a/src/gui/screen/filament/screen_filament_management_list.cpp
++++ b/src/gui/screen/filament/screen_filament_management_list.cpp
+@@ -76,7 +76,7 @@ void WindowMenuFilamentManagementList::setup_item(ItemVariant &variant, int inde
+ 
+ #if BUZA_DRYING()
+     case Item::drying:
+-        variant.emplace<WindowMenuCallbackItem>(_("Dry filament"), ScreenFilamentDetail::open_drying).set_show_expand_icon();
++        variant.emplace<WindowMenuCallbackItem>(_("Filament drying"), ScreenFilamentDetail::open_drying).set_show_expand_icon();
+         break;
+ #endif
+     }
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index ef56d77..5e5326b 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -26,7 +26,8 @@
+ #include <option/buza_drying.h>
+ #if BUZA_DRYING()
+     #include <gui/standard_frame/frame_extensions/with_footer.hpp>
+-    #include <gui/standard_frame/frame_progress_prompt.hpp>
++    #include <screen_menu_temperature_and_fans.hpp>
++    #include <window_progress.hpp>
+ #endif
+ 
+ #if HAS_ANFC()
+@@ -149,7 +150,7 @@ private:
+ #if BUZA_DRYING()
+             { Item::drying, DynamicIndexMappingType::optional_item },
+ #endif
+-            { Item::adhoc_filament },
++            { Item::adhoc_filament, DynamicIndexMappingType::optional_item },
+             { Item::show_all, DynamicIndexMappingType::optional_item },
+             { Item::cooldown, DynamicIndexMappingType::optional_item },
+     });
+@@ -195,11 +196,14 @@ void MI_FILAMENT::click(IWindowMenu &) {
+ #if BUZA_DRYING()
+ // * MI_DRY_FILAMENT
+ MI_DRY_FILAMENT::MI_DRY_FILAMENT()
+-    : WiInfo(_("Dry filament")) {
++    : WiInfo(_("Filament drying")) {
+     const DryingSettings settings = config_store().buza_drying.get();
+     ArrayStringBuilder<GetInfoLen()> sb;
+     sb.append_printf("%u/%uh", settings.bed_temperature, settings.hours);
+     ChangeInformation(sb.str());
++    if (!settings.visible) {
++        set_color_scheme(&FilamentTypeGUI::hidden_color_scheme()); // it is in the list only under Other then
++    }
+ }
+ 
+ void MI_DRY_FILAMENT::click(IWindowMenu &) {
+@@ -295,6 +299,17 @@ void WindowMenuPreheat::open_filament_menu() {
+         return;
+     }
+ #endif
++    if (item == Item::adhoc_filament) {
++        const std::array custom_actions { return_, config_store().buza_custom_filament_visible.get() ? hide : show };
++        const auto action = buza_item_menu::exec(slot_rect(*slot), _("Custom"), UINT16_MAX, custom_actions);
++        if (action == hide || action == show) {
++            config_store().buza_custom_filament_visible.set(action == show);
++            update_list();
++        }
++        // under Other it stays where it is, in the short list the next row takes its place
++        move_focus_to_index(index_mapping.is_item_enabled<Item::adhoc_filament>() ? int(index_mapping.to_index<Item::adhoc_filament>()) : *index);
++        return;
++    }
+     if (item != Item::filament_section) {
+         return;
+     }
+@@ -386,6 +401,9 @@ void WindowMenuPreheat::update_list() {
+     index_mapping.set_item_enabled<Item::show_all>(!show_all_filaments_);
+ #if BUZA_DRYING()
+     index_mapping.set_item_enabled<Item::drying>(mode == PreheatMode::preheat && (show_all_filaments_ || config_store().buza_drying.get().visible));
++#endif
++#if BUZA_ROT90
++    index_mapping.set_item_enabled<Item::adhoc_filament>(show_all_filaments_ || config_store().buza_custom_filament_visible.get());
+ #endif
+     setup_items();
+ 
+@@ -463,7 +481,12 @@ void WindowMenuPreheat::setup_item(ItemVariant &variant, int index) {
+             };
+             Screens::Access()->Open(ScreenFactory::ScreenWithArg<ScreenFilamentDetail>(params));
+         };
+-        variant.emplace<WindowMenuCallbackItem>(_("Custom"), callback);
++        [[maybe_unused]] auto &custom = variant.emplace<WindowMenuCallbackItem>(_("Custom"), callback);
++#if BUZA_ROT90
++        if (!config_store().buza_custom_filament_visible.get()) {
++            custom.set_color_scheme(&FilamentTypeGUI::hidden_color_scheme()); // it is in the list only under Other then
++        }
++#endif
+         break;
+     }
+     }
+@@ -505,27 +528,45 @@ struct FrameFilamentSelection {
+ static_assert(common_frames::is_update_callable<FrameFilamentSelection>);
+ 
+ #if BUZA_DRYING()
+-/// The temperature and the fan are in the footer. Pepik Cajzl looks only at the time, he has socks on the bed.
+-class FrameDrying : public WithFooter<FrameProgressPrompt, { footer::Item::bed, footer::Item::print_fan }> {
++/// Looks like a dialog: the title, a picture on the left and the time right of it. The temperature and the fan are in the footer.
++/// Pepik Cajzl looks only at the time, he has socks on the bed.
++class FrameDrying : public WithFooter<FramePrompt, { footer::Item::bed, footer::Item::print_fan }> {
+ public:
+     FrameDrying(window_frame_t *parent)
+-        : WithFooter(parent, PhasesPreheat::drying, _("Dry filament"), string_view_utf8 {}, Align_t::CenterTop())
+-        , spool(parent, Rect16(parent->GetRect().Left() + 16, parent->GetRect().Top() + 12, 48, 48), &img::buza_home_spool_48x48) {
+-        info.set_font(Font::normal);
++        : WithFooter(parent, PhasesPreheat::drying, _("Filament drying"), string_view_utf8 {})
++        , spool(parent, Rect16(info.GetRect().Left(), info.GetRect().Top(), picture_size, picture_size), &img::buza_home_spool_48x48)
++        , progress(parent, Rect16(), COLOR_BRAND, COLOR_GRAY) {
++        // The spool fills rows 8..41 of its picture: the capitals of the text start at its top, the bar ends at its bottom
++        static constexpr int16_t gap = 16, spool_top = 8, spool_bottom = 42, capitals_top = 2, bar_height = 6;
++        const Rect16 frame = info.GetRect();
++        const Rect16 text(frame.Left() + picture_size + gap, frame.Top() + spool_top - capitals_top, frame.Width() - picture_size - gap, height(Font::normal));
++        info.SetRect(text);
++        progress.SetRect(Rect16(text.Left(), frame.Top() + spool_bottom - bar_height, text.Width(), bar_height));
++
++        radio.set_callback([](Response response) {
++            if (response == Response::Tune) {
++                Screens::Access()->Open(ScreenFactory::Screen<ScreenMenuTemperatureAndFans>);
++            } else {
++                marlin_client::FSM_response(PhasesPreheat::drying, response);
++            }
++        });
+     }
+ 
+     void update(const fsm::PhaseData &data) {
+         const uint32_t minutes = fsm::deserialize_data<uint32_t>(data);
+-        snprintf(text.data(), text.size(), "%u h %02u min", unsigned(minutes / 60), unsigned(minutes % 60));
+-        info.SetText(string_view_utf8::MakeRAM(text.data()));
++        snprintf(text_.data(), text_.size(), "%u h %02u min left", unsigned(minutes / 60), unsigned(minutes % 60));
++        info.SetText(string_view_utf8::MakeRAM(text_.data()));
+         info.Invalidate();
+         const uint32_t all_minutes = config_store().buza_drying.get().hours * 60;
+-        progress_bar.set_progress_percent(100.f * (all_minutes - minutes) / all_minutes);
++        progress.set_progress_percent(100.f * (all_minutes - minutes) / all_minutes);
+     }
+ 
+ private:
++    static constexpr int16_t picture_size = 48;
++
+     window_icon_t spool;
+-    std::array<char, sizeof("24 h 00 min")> text;
++    WindowProgressBar progress;
++    std::array<char, sizeof("24 h 00 min left")> text_;
+ };
+ static_assert(common_frames::is_update_callable<FrameDrying>);
+ #endif
+diff --git a/src/marlin_stubs/pause/M70X_preheat.cpp b/src/marlin_stubs/pause/M70X_preheat.cpp
+index d3f42eb..ed6838c 100644
+--- a/src/marlin_stubs/pause/M70X_preheat.cpp
++++ b/src/marlin_stubs/pause/M70X_preheat.cpp
+@@ -90,7 +90,7 @@ static void dry_filament(marlin_server::FSM_Holder &fsm) {
+ 
+     thermalManager.disable_all_heaters(); // the nozzle could be hot from before
+     thermalManager.setTargetBed(settings.bed_temperature);
+-    thermalManager.set_print_fan_speed(255);
++    thermalManager.set_print_fan_speed(settings.fan_percent * 255 / 100);
+ 
+     const uint32_t start_ms = ticks_ms();
+     const uint32_t minutes = settings.hours * 60;
+@@ -103,6 +103,9 @@ static void dry_filament(marlin_server::FSM_Holder &fsm) {
+         if (marlin_server::get_response_from_phase(PhasesPreheat::drying) == Response::Stop) {
+             break;
+         }
++        for (const PhysicalToolIndex tool : PhysicalToolIndex::all()) {
++            thermalManager.setTargetHotend(0, tool); // Tune offers the nozzle too, for so many hours it would only ooze
++        }
+         idle(true);
+     }
+ 
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 0b94964..1a41259 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -522,8 +522,10 @@ struct CurrentStore
+     StoreItem<std::array<EncodedFilamentType, max_total_filament_count>, EncodedFilamentType {}, ItemFlag::user_presets, journal::hash("Filament Order V2")> filament_order;
+ 
+ #if BUZA_DRYING()
+-    StoreItem<DryingSettings, DryingSettings {}, ItemFlag::user_presets, journal::hash("Buza Drying Settings")> buza_drying;
++    StoreItem<DryingSettings, DryingSettings {}, ItemFlag::user_presets, journal::hash("Buza Filament Drying")> buza_drying;
+ #endif
++    /// BUZA: Preheat -> Custom in the short list; hidden and shown like a filament (hold the knob on it), always under Other
++    StoreItem<bool, false, ItemFlag::user_presets, journal::hash("Buza Custom Filament Visible")> buza_custom_filament_visible;
+     StoreItem<EncodedBitset<max_preset_filament_type_count>, defaults::visible_preset_filament_types, ItemFlag::user_presets, journal::hash("Visible Preset Filament Types")> visible_preset_filament_types;
+ 
+     // We cannot use the constant in StoreItemArray, because it is scanned by a script and it would not be able to parse it
