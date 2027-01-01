@@ -17,7 +17,7 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-24 · **Only landscape builds from buzaR4** (all MK2.7 have the display landscape): 2 bbf per release; portrait ended with buza3.
 - 2026-12-24 · Palette: black bg, white text, #AAAAAA secondary, #3A3A3A tiles/buttons, focus #F8651B + white, disabled #8A8A8A, Stop #FF8A70; no blue.
 - 2026-12-24 · Back / Cancel / No LEFT, forward action RIGHT, in every button row; Prusa's safe default button stays.
-- 2026-12-24 · Two fonts (11×18, 7×13), 9×16 dropped; home header only "BUZA MK2.7".
+- 2026-12-24 · Two sizes of text, 18 and 13 px, no third one (proportional from b16, see 2027-01-01); home header only "BUZA MK2.7".
 - 2026-12-24 · Releases built with `DEVELOPMENT_ITEMS_ENABLED=NO` like Prusa's official builds; the Experimental menu stays.
 - 2026-12-24 · Thumbnails use the sizes the profiles already emit (16×16, 220×124, 240×240/200×240), drawn 1:1 and cropped; no slicer change required.
 - 2026-12-24 · No thumbnail → one of three placeholder pictures (sphere, box, B), stochastic dither, picked by file-name hash, same everywhere.
@@ -66,7 +66,7 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-30 · **Texts for people are short and structured, newest on top, history at the bottom** (owner): root README, README of the version, `docs/README.md`, ZMENY.md, TESTING, release notes. Safety warnings stay visible. Only texts for agents may be long (`docs/agent`, `docs/research`); details that leave a short text go to [`HISTORY.md`](HISTORY.md).
 - 2026-12-29 · **Milestone "vibecoded": the firmware code is written by AI since 9.2.0** (owner). 4.3.1–6.6.0 are written by hand. Look for AI mistakes from 9.2.0 on.
   Pepík Cajzl asked who wrote this code. Nobody put a hand up, only the PC fan spun faster.
-- Typography: Helvetica Neue only (licensed, never in git), Arial and its clones banned, proportions never distorted.
+- Typography: Helvetica only (drawings and logos Helvetica Neue), Arial and its clones banned, proportions never distorted. **Pictures of letters may be in git, the font files (.ttf, .otf) never** (owner, 2027-01-01).
 - Language: docs, READMEs, code comments, commits and chat in English Brno hantec (ZMENY.md in Czech); code comments and
   commits roast Pepík Cajzl, one line next to a real explanation; no jokes in safety text.
 - The owner reviews simulator screenshots; a printer bbf only after approval; printer tests (speed + whole UI) together at the end.
@@ -92,6 +92,14 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 - 2026-12-31 · buzaR4b13 · A crash of this firmware is nothing for Prusa: no reports@prusa3d.com, only a warning that the file may hold the Wi-Fi password (owner).
 - 2026-12-31 · buzaR4b13 · The slicer's data in names are darker grey everywhere (owner: "visual smog"). One constant, `GuiDefaults::ColorSlicerData`.
 - 2026-12-31 · buzaR4b13 · The Z probe is called PINDA in Sensor info (owner), the MK2.7 has a SuperPINDA, no M.I.N.D.A.
+- 2027-01-01 · buzaR4b16 · What Connect and PrusaLink are told is a switch, MINI by default (owner). Before: Connect always a MINI.
+- 2027-01-01 · buzaR4b16 · Screenshots are off by default, `BUZA_SCREENSHOT` (owner: nice, but not when the flash is full).
+- 2027-01-01 · buzaR4b16 · Drying is started from Preheat and it is set, hidden and shown like a filament (owner; not a G-code on the stick). Its name is **Filament drying**, the speed of the print fan can be set, 1 to 24 hours. No homing, nothing moves.
+- 2027-01-01 · buzaR4b16 · No row "Bed" in Control, no shorter Tune (owner).
+- 2027-01-01 · buzaR4b16 · **Helvetica from now on in all builds** (owner), still to be read on the real display. Big letters are Helvetica fitted to pixels, the small ones our own: smooth, l with a foot of one pixel, the percent sign of the old monospaced font, exactly one black pixel between small letters, every letter must be told apart.
+- 2027-01-01 · buzaR4b16 · What the README told people to set is the default of the firmware: hostname `buza-mk27`, G-code checks off, input shaper X MZV 50 Hz and Y MZV 39 Hz (owner). Who never changed them gets them with the update.
+- 2027-01-01 · buzaR4b16 · New GUI follows [`../design/GUI_GUIDELINES.md`](../design/GUI_GUIDELINES.md): one definition of sizes, colours and words for everything (owner).
+- 2027-01-01 · buzaR4b16 · Not now: Czech, Z motors always on, crash sensitivity in Tune, Sport mode as a button (owner).
 - 2026-12-31 · buzaR4b15 · The greeting of the first start introduces the Original Buza MK2.7, not a Prusa MINI (owner's text). No "0 = lowest" in Bed level map, it is obvious (owner).
 - 2026-12-31 · buzaR4b15 · Bed level map (owner's name) has three buttons Back · Rotate · Measure, no hold of the knob (owner). Words by the difference, limits 1, 2 and 4 mm: some printers have over 2 mm and are fine (owner).
 - 2026-12-31 · buzaR4b15 · Wide-angle lens (C of four pictures) for the turned bed, hills by the variance, so 0.4 mm does not look like 4 mm (owner). From the front with numbers the old lens.
