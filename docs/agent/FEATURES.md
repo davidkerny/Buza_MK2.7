@@ -15,6 +15,8 @@ Measured by builds without each one (`C:\buza\robot\uspory.ps1`), 2026-12-31, be
 | `BUZA_STALLGUARD_MENU` | sensitivity of homing and Crash Detection in Experimental | 1128 B |
 | `BUZA_QR_CODES` | all QR codes with their library, Connect shows only the code | 5032 B |
 | `BUZA_DRYING` | Preheat → Filament drying and its settings (b16) | b17: about 2080 B (−600 B: the standard frame, four plain stored items, no autoload lock). b16: 2680 B, RAM 8 B (measured 2027-01-01): its screen ~850, the settings as a mode of the filament screen ~800, the stored settings ~350, the loop in M1700 ~350, the row in Preheat ~320 (`sym_diff.py`); T89 would make it a print |
+| `BUZA_HOTEND_FAN` | Settings → Hardware → Hotend fan: 100 % by default (owner: Noctua), or 30 % (Prusa's PWM 80) / 50–90 % while the fan runs, MINI only (R6) | 368 B |
+| `BUZA_PID` | Settings → Hardware → PID: P/I/D of the nozzle and bed, stored (M500, start, M501), reset to the MK2.7 defaults, MINI only (R6) | 1760 B, RAM 4 B |
 | `BUZA_SCREENSHOT` | hold the knob and turn it left = the display is saved to the stick. **OFF by default from b16** (owner) | 456 B |
 
 The others are ON. A new extra function gets a switch, too: an option in `CMakeLists.txt`, its sources in `src/gui/CMakeLists.txt`, `#if` around its menu item.

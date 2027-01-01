@@ -4,6 +4,7 @@ Full history per version (Czech): [`../ZMENY.md`](../ZMENY.md).
 
 ## Firmware (6.4.2 … 9.2.0 buza3)
 - 2026-11 · 8.0.2 · Version string `<Prusa ver>+<official MINI build no>.buza…-<200|400>`; never a `-suffix` (Prusa Connect breaks).
+- 2027-01-01 · 9.2.0 · **Releases are numbered only R6, R7, …** (owner: "čísluj jen R*"): no `b` in published names, one number that only grows, also across new Prusa bases; not tried on a printer = GitHub pre-release; test builds stay local as `_TEST.bbf`. Version `9.2.0+17496.buzaR6-200`, tag `fw-9.2.0-buzaR6`. R5b1 was the last `b` release.
 - 2026-11 · 8.0.2 · Safety stays Prusa's (thermal, motion limits, selftest); Kerny's selftest force-pass and ±20 mm tolerance NOT taken.
 - 2026-11 · 8.0.2 · Motion limits follow MK3.5; the 400-step variant gets lower limits for all firmware moves.
 - 2026-11 · 8.0.2 · Crash detection default OFF (MINI stallguard false-triggers on the MK3 frame).
