@@ -2,7 +2,7 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Nejnovější: R6** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR6)), `-200` i `-400`, na tiskárně celý tisk ještě ne.
+- **Vydané: 9.2.0 buzaR3. Nejnovější: R7** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7)), `-200` i `-400`, na tiskárně celý tisk ještě ne.
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
@@ -11,6 +11,15 @@ Nejnovější nahoře.
 ---
 
 ## 9.2.0 (Prusa v9.2.0+17496)
+
+### R7 (buzaR7), 2. 1. 2027
+Běží na testovací desce s displejem, **celý tisk ještě ne**. `-200` i `-400`, verze `-400` je jen zkompilovaná. **V bbf je bootloader 2.6.53 s písmem Bůža Sans** (na přání majitele), instalace bootloaderu z bbf se ještě nezkoušela. Volných 14 kB flash. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7)
+
+<img src="../images/buzaR7/bed_map_rotate.gif" width="320"> <img src="../images/buzaR7/print_start.gif" width="320">
+
+- **Experimental:** řádek se jmenuje „Filament sensor logic“ (přepíná logiku signálu MINI / MK3S)
+- **Steel sheets:** přejmenovaný plech má v nadpisu jméno, jak ho napíšeš („Sheet: MyPEI“, dřív „Sheet: mypei“)
+- **Menu Control v novém pořadí:** Move axis, Steel sheet, Live adjust Z, Disable motors, Auto home, Align Z axis, Mesh bed leveling, pak Bed level map, Bed level correction, Calibrations & tests
 
 ### R6 (buzaR6), 1. 1. 2027
 Běží na testovací desce s displejem, sušení vyzkoušené na tiskárně, **celý tisk ještě ne**. `-200` i `-400`, verze `-400` je jen zkompilovaná. Volných 14,1 kB flash (R4 beta 14: 10,8 kB). [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR6)
