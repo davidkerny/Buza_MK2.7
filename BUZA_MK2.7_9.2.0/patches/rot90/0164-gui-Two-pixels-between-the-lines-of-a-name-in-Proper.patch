@@ -1,0 +1,47 @@
+From f8735c697972f33d95c8d4bc113a3d7ed2febca1 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 18:47:43 +0100
+Subject: [PATCH 164/165] gui: Two pixels between the lines of a name in
+ Properties
+
+The second line of a long file name (the slicer's data in the small
+font) started right under the first one and stuck to its p and g.
+Flash unchanged, 900288 B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/dialogs/buza_item_dialog.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/dialogs/buza_item_dialog.cpp b/src/gui/dialogs/buza_item_dialog.cpp
+index c3bb9bb..4d04169 100644
+--- a/src/gui/dialogs/buza_item_dialog.cpp
++++ b/src/gui/dialogs/buza_item_dialog.cpp
+@@ -77,7 +77,7 @@ public:
+         show(first_line, first_text.data(), is_small ? Font::small : first_font);
+         show(second_line, rest, is_small ? Font::small : second_font);
+ 
+-        const int16_t name_height = (rest[0] ? 2 : 1) * line_height;
++        const int16_t name_height = rest[0] ? 2 * line_height + line_gap : line_height;
+         Rect16 below = getTextRect();
+         below += Rect16::Top_t(name_height);
+         below -= Rect16::Height_t(name_height);
+@@ -88,13 +88,14 @@ public:
+ 
+ private:
+     static constexpr int16_t line_height = height(Font::normal);
++    static constexpr int16_t line_gap = 2; ///< the second line stuck to the p and g of the first one
+     static constexpr int16_t picture_size = 16;
+     static constexpr int16_t name_left = GuiDefaults::DialogMargin + picture_size + 6;
+     static constexpr uint16_t name_width = GuiDefaults::ScreenWidth - GuiDefaults::DialogMargin - name_left;
+ 
+     /// Both lines start right of the picture, so they read as one name
+     static constexpr Rect16 name_rect(int line) {
+-        return Rect16(name_left, GuiDefaults::DialogTextTop + line * line_height, name_width, line_height);
++        return Rect16(name_left, GuiDefaults::DialogTextTop + line * (line_height + line_gap), name_width, line_height);
+     }
+ 
+     /// The slicer's data have their own line. \returns the end of the name if there are none
+-- 
+2.56.1.windows.1
+

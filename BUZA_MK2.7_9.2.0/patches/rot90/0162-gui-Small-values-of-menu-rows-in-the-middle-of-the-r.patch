@@ -1,0 +1,85 @@
+From 06afd3a1a616d500a63e19d656f9df3b07b43115 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 17:52:52 +0100
+Subject: [PATCH 162/165] gui: Small values of menu rows in the middle of the
+ row, one padding
+
+WI_INFO_t and the colour swatch items (Hostname, Status, Loaded) drew
+their small value with MenuPaddingSpecial: 6 px at the top, 0 at the
+bottom, made for the rows of 30 px. In the rows of 27 px the value fell
+3 px under the middle, while WI_LAMBDA_LABEL_t (Signal, Sensor info)
+used MenuPaddingItems and sat in the middle, but ended 6 px left of the
+other values.
+
+MenuPaddingSpecial of the MINI now takes its top and bottom from
+MenuPaddingItems, and the lambda labels use it too (landscape): every
+small value is in the middle of the row and ends where the arrows end.
+Flash unchanged, 900304 B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ include/guiconfig/GuiDefaults.hpp                | 4 +++-
+ src/gui/screen_menu_steel_sheets.cpp             | 2 +-
+ src/guiapi/include/WindowItemFormatableLabel.hpp | 6 ++++++
+ src/guiapi/src/WindowItemFormatableLabel.cpp     | 2 +-
+ 4 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 6010aec..8c286a8 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -222,7 +222,9 @@ struct GuiDefaults {
+     static constexpr uint8_t MenuItemCornerRadius = 5;
+     static constexpr padding_ui8_t MenuItemDelimiterPadding = padding_ui8_t({ 6, 0, 6, 0 });
+     static constexpr padding_ui8_t MenuPaddingItems = padding_ui8_t({ 6, 5, 6, 4 }); // rows of 27 px: 7 above the footer, 8 without it
+-    static constexpr padding_ui8_t MenuPaddingSpecial = padding_ui8_t({ 0, 6, 0, 0 });
++    // Small values right of the name: in the middle of the row like the name, they end where the arrows end.
++    // Top 6 and bottom 0 were for the rows of 30 px, in the rows of 27 px they fell 3 px down.
++    static constexpr padding_ui8_t MenuPaddingSpecial = padding_ui8_t({ 0, MenuPaddingItems.top, 0, MenuPaddingItems.bottom });
+ #elif HAS_LARGE_DISPLAY()
+     static constexpr size_t MenuUseFixedUnitWidth = 0; // 0 == calculate in runtime
+     static constexpr Rect16::Width_t MenuScrollbarWidth = 8;
+diff --git a/src/gui/screen_menu_steel_sheets.cpp b/src/gui/screen_menu_steel_sheets.cpp
+index e89aaae..4eadef4 100644
+--- a/src/gui/screen_menu_steel_sheets.cpp
++++ b/src/gui/screen_menu_steel_sheets.cpp
+@@ -17,7 +17,7 @@ void MI_SHEET_OFFSET::printExtension(Rect16 extension_rect, Color color_text, Co
+ 
+         auto stringView = _(notCalibrated);
+         render_text_align(extension_rect, stringView, InfoFont, color_back,
+-            (IsFocused() && IsEnabled()) ? GuiDefaults::MenuColorFocusedValue : COLOR_SILVER, GuiDefaults::MenuPaddingItems, Align_t::RightCenter());
++            (IsFocused() && IsEnabled()) ? GuiDefaults::MenuColorFocusedValue : COLOR_SILVER, InfoPadding, Align_t::RightCenter());
+     }
+ }
+ 
+diff --git a/src/guiapi/include/WindowItemFormatableLabel.hpp b/src/guiapi/include/WindowItemFormatableLabel.hpp
+index e5baf8c..961fd7b 100644
+--- a/src/guiapi/include/WindowItemFormatableLabel.hpp
++++ b/src/guiapi/include/WindowItemFormatableLabel.hpp
+@@ -9,6 +9,12 @@
+ class WI_LAMBDA_LABEL_t : public IWindowMenuItem {
+ protected:
+     static constexpr Font InfoFont = GuiDefaults::FontMenuSpecial;
++#if BUZA_ROT90
++    // as WI_INFO_t: in the middle of the row and ending where the arrows end, not 6 px left of the other values
++    static constexpr padding_ui8_t InfoPadding = GuiDefaults::MenuPaddingSpecial;
++#else
++    static constexpr padding_ui8_t InfoPadding = GuiDefaults::MenuPaddingItems;
++#endif
+     static constexpr uint16_t icon_width = 16;
+ 
+     using PrintFunction = stdext::inplace_function<void(const std::span<char> &)>;
+diff --git a/src/guiapi/src/WindowItemFormatableLabel.cpp b/src/guiapi/src/WindowItemFormatableLabel.cpp
+index 52da619..49cd855 100644
+--- a/src/guiapi/src/WindowItemFormatableLabel.cpp
++++ b/src/guiapi/src/WindowItemFormatableLabel.cpp
+@@ -20,5 +20,5 @@ void WI_LAMBDA_LABEL_t::printExtension(Rect16 extension_rect, [[maybe_unused]] C
+     std::array<char, GuiDefaults::infoDefaultLen> text;
+     printAs(text);
+     render_text_align(extension_rect, string_view_utf8::MakeRAM(text.data()), InfoFont, color_back,
+-        (IsFocused() && IsEnabled()) ? GuiDefaults::MenuColorFocusedValue : COLOR_SILVER, GuiDefaults::MenuPaddingItems, Align_t::RightCenter(), false);
++        (IsFocused() && IsEnabled()) ? GuiDefaults::MenuColorFocusedValue : COLOR_SILVER, InfoPadding, Align_t::RightCenter(), false);
+ }
+-- 
+2.56.1.windows.1
+

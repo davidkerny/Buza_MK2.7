@@ -1,0 +1,54 @@
+From a0a04374db137868dc211c7c514b81fc784131fc Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 18:06:51 +0100
+Subject: [PATCH 163/165] gui: Control menu of the MINI in the owner's order
+
+Moving by hand first, then homing, the sheet and what needs them:
+Set ready, Temperature & fans, Move axis, Disable motors, Auto home,
+Steel sheet, Align Z axis, Live adjust Z, Mesh bed leveling, Bed level
+map, Bed level correction, Calibrations & tests. Other printers keep
+the order of Prusa. Flash 900288 B (-16 B).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_control.hpp | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/src/gui/screen_menu_control.hpp b/src/gui/screen_menu_control.hpp
+index 8b9f6fc..28aba76 100644
+--- a/src/gui/screen_menu_control.hpp
++++ b/src/gui/screen_menu_control.hpp
+@@ -33,17 +33,25 @@ using ScreenMenuControlSpec = ScreenMenu<EFooter::On,
+     MI_SET_READY,
+ #endif
+     MI_TEMPERATURE_AND_FANS,
+-    MI_AUTO_HOME,
+ #if PRINTER_IS_PRUSA_MINI()
++    // BUZA: the owner's order: moving by hand first, then homing, the sheet and what needs them
++    MI_MOVE_AXIS,
++    MI_DISABLE_MOTORS,
++    MI_AUTO_HOME,
++    #if HAS_SHEET_PROFILES()
++    MI_CURRENT_SHEET_PROFILE,
++    #endif
+     MI_ALIGN_Z,
+-#endif
+-#if HAS_TOOLCHANGER()
++#else
++    MI_AUTO_HOME,
++    #if HAS_TOOLCHANGER()
+     MI_PICK_PARK_TOOL,
+-#endif
++    #endif
+     MI_MOVE_AXIS,
+     MI_DISABLE_MOTORS,
+-#if HAS_SHEET_PROFILES()
++    #if HAS_SHEET_PROFILES()
+     MI_CURRENT_SHEET_PROFILE,
++    #endif
+ #endif
+ #if HAS_INDX()
+     MI_FIX_STUCK_NOZZLE,
+-- 
+2.56.1.windows.1
+

@@ -1,0 +1,62 @@
+From 91c727956da09666d0ae7f0717d369f0bf166d06 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 16:24:59 +0100
+Subject: [PATCH 161/165] gui: Center 123 on its key, the big 1 a pixel left in
+ its cell
+
+The digits of Buza Sans are 10 px wide and the narrow 1 stood a pixel
+right of the others, with a hole in front of it. 123 had 9 px left and
+6 px right on its 42 px key; with the 1 a pixel left and the key 41 px
+(the key with icons 35 px) it is 7 and 6. Flash unchanged, 900304 B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/dialogs/dialog_text_input.cpp          | 5 +++--
+ src/module/gui/font_data/buza_sans/generate.py | 2 ++
+ src/module/gui/font_data/buza_sans/letters.gen | 2 +-
+ 3 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/dialogs/dialog_text_input.cpp b/src/gui/dialogs/dialog_text_input.cpp
+index d516aff..d5cc219 100644
+--- a/src/gui/dialogs/dialog_text_input.cpp
++++ b/src/gui/dialogs/dialog_text_input.cpp
+@@ -78,8 +78,9 @@ constexpr Rect16 text_rect = Rect16::fromLTRB(prompt_rect.Left(), GuiDefaults::H
+ constexpr size_ui16_t button_grid_item_size = { buttons_rect.Width() / button_cols, buttons_rect.Height() / button_rows };
+ constexpr size_ui16_t button_size = { button_grid_item_size.w - button_padding * 2, button_grid_item_size.h - button_padding * 2 };
+ #if BUZA_ROT90
+-// Capitals of Buza Sans are wide, WXYZ is 52 px: the keys with letters take the room of the keys with icons at the sides
+-constexpr std::array<int16_t, button_cols> key_widths { 42, 53, 53, 53, 53, 34 };
++// Capitals of Buza Sans are wide, WXYZ is 52 px: the keys with letters take the room of the keys with icons at the sides.
++// 41 and not 42: 123 is 30 px with its empty pixels on the left, on an odd key it stands in the middle
++constexpr std::array<int16_t, button_cols> key_widths { 41, 53, 53, 53, 53, 35 };
+ static_assert(key_widths[0] + 4 * key_widths[1] + key_widths[5] + button_cols * 2 * button_padding == buttons_rect.Width());
+ #endif
+ 
+diff --git a/src/module/gui/font_data/buza_sans/generate.py b/src/module/gui/font_data/buza_sans/generate.py
+index a96c21b..1800d4f 100644
+--- a/src/module/gui/font_data/buza_sans/generate.py
++++ b/src/module/gui/font_data/buza_sans/generate.py
+@@ -46,5 +46,7 @@ if __name__ == "__main__":
+     normal["t"] = fit.strong_bar(normal["t"])
+     normal["ť"] = fit.with_caron(normal["t"], normal["ť"])
+     normal["|"] = fit.long_bar(normal["|"], NORMAL_LINES)
++    one = normal["1"]  # digits are 10 px wide: the narrow 1 stood a pixel right of the others, with a hole in front of it
++    normal["1"] = fit.Glyph(one.advance, one.left - 1, one.top, one.pixels)
+     text += font("buza_sans_small", pen.small(), SMALL_LINES) + font("buza_sans_normal", normal, NORMAL_LINES)
+     Path(__file__).with_name("letters.gen").write_bytes(text.encode("utf-8"))
+diff --git a/src/module/gui/font_data/buza_sans/letters.gen b/src/module/gui/font_data/buza_sans/letters.gen
+index 5d59893..3f5ffad 100644
+--- a/src/module/gui/font_data/buza_sans/letters.gen
++++ b/src/module/gui/font_data/buza_sans/letters.gen
+@@ -289,7 +289,7 @@ constinit const Glyph buza_sans_normal_glyphs[] = {
+     { 227, 2, 2, 13, 1, 2 }, // U+002E .
+     { 228, 6, 13, 2, 1, 1 }, // U+002F /
+     { 248, 9, 13, 2, 1, 0 }, // U+0030 0
+-    { 278, 5, 13, 2, 3, 2 }, // U+0031 1
++    { 278, 5, 13, 2, 2, 3 }, // U+0031 1
+     { 295, 9, 13, 2, 1, 0 }, // U+0032 2
+     { 325, 9, 13, 2, 1, 0 }, // U+0033 3
+     { 355, 10, 13, 2, 0, 0 }, // U+0034 4
+-- 
+2.56.1.windows.1
+

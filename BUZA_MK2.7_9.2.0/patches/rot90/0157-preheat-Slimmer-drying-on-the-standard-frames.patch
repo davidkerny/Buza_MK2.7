@@ -1,0 +1,240 @@
+From 246acd5f6b889b4a39f371e06b2573756e845d09 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 15:10:51 +0100
+Subject: [PATCH 157/165] preheat: Slimmer drying on the standard frames
+
+The drying screen is FrameProgressPrompt with the bed and the print fan
+in the footer (the spool picture and the own layout are gone), the
+settings are four plain store items instead of one struct, and the
+autoload lock is gone: M1700 already keeps autoload away
+(marlin_server::is_processing). Flash 900840 -> 900240 B (-600 B).
+The drying settings are stored anew, so they start at the defaults
+(65 degC, 8 h, fan 25 %, visible) once after the update.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/common/drying_settings.hpp                | 14 --------
+ .../filament/screen_filament_detail.cpp       | 33 +++++++++---------
+ src/gui/screen/screen_preheat.cpp             | 34 ++++++-------------
+ src/marlin_stubs/pause/M70X_preheat.cpp       | 12 +++----
+ .../config_store/store_definition.hpp         |  7 ++--
+ 5 files changed, 36 insertions(+), 64 deletions(-)
+ delete mode 100644 src/common/drying_settings.hpp
+
+diff --git a/src/common/drying_settings.hpp b/src/common/drying_settings.hpp
+deleted file mode 100644
+index 4090ee1..0000000
+--- a/src/common/drying_settings.hpp
++++ /dev/null
+@@ -1,14 +0,0 @@
+-/// @file
+-#pragma once
+-
+-#include <cstdint>
+-
+-/// Preheat -> Filament drying: the spool lies on the warm bed and the print fan blows on it. Set in the same place as the filaments.
+-struct DryingSettings {
+-    uint8_t bed_temperature = 65; ///< [degC], what every spool survives
+-    uint8_t hours = 8;
+-    uint8_t fan_percent = 25;
+-    bool visible = true; ///< in the list of Preheat
+-
+-    bool operator==(const DryingSettings &) const = default;
+-};
+diff --git a/src/gui/screen/filament/screen_filament_detail.cpp b/src/gui/screen/filament/screen_filament_detail.cpp
+index d7110f9..c6e1037 100644
+--- a/src/gui/screen/filament/screen_filament_detail.cpp
++++ b/src/gui/screen/filament/screen_filament_detail.cpp
+@@ -293,17 +293,18 @@ void ScreenFilamentDetail::open_drying() {
+ 
+ ScreenFilamentDetail::ScreenFilamentDetail(DryingMode)
+     : ScreenFilamentDetail(N_("Filament drying")) {
+-    const DryingSettings settings = config_store().buza_drying.get();
+-    stdext::visit_tuple(container.menu_items, [](IWindowMenuItem &item) { item.set_is_hidden(); });
++    for (int i = 0; i < container.GetRawCount(); i++) {
++        container.GetItemByRawIndex(i)->set_is_hidden(); // a loop, not a visit of every type of the rows
++    }
++    const auto show = [](auto &item, auto value) {
++        item.set_is_hidden(false);
++        item.set_value(value);
++    };
+     Item<MI_RETURN>().set_is_hidden(false);
+-    Item<MI_FILAMENT_VISIBLE>().set_is_hidden(false);
+-    Item<MI_FILAMENT_VISIBLE>().set_value(settings.visible);
+-    Item<MI_FILAMENT_BED_TEMPERATURE>().set_is_hidden(false);
+-    Item<MI_FILAMENT_BED_TEMPERATURE>().set_value(settings.bed_temperature);
+-    Item<MI_DRYING_TIME>().set_is_hidden(false);
+-    Item<MI_DRYING_TIME>().set_value(settings.hours);
+-    Item<MI_DRYING_FAN>().set_is_hidden(false);
+-    Item<MI_DRYING_FAN>().set_value(settings.fan_percent);
++    show(Item<MI_FILAMENT_VISIBLE>(), config_store().buza_drying_visible.get());
++    show(Item<MI_FILAMENT_BED_TEMPERATURE>(), config_store().buza_drying_bed_temperature.get());
++    show(Item<MI_DRYING_TIME>(), config_store().buza_drying_hours.get());
++    show(Item<MI_DRYING_FAN>(), config_store().buza_drying_fan_percent.get());
+ }
+ #endif
+ 
+@@ -317,13 +318,11 @@ ScreenFilamentDetail::~ScreenFilamentDetail() {
+         save_changes();
+     }
+ #if BUZA_DRYING()
+-    if (!Item<MI_DRYING_TIME>().IsHidden()) {
+-        config_store().buza_drying.set({
+-            .bed_temperature = static_cast<uint8_t>(Item<MI_FILAMENT_BED_TEMPERATURE>().value()),
+-            .hours = static_cast<uint8_t>(Item<MI_DRYING_TIME>().value()),
+-            .fan_percent = static_cast<uint8_t>(Item<MI_DRYING_FAN>().value()),
+-            .visible = Item<MI_FILAMENT_VISIBLE>().value(),
+-        });
++    if (!Item<MI_DRYING_TIME>().IsHidden()) { // DryingMode
++        config_store().buza_drying_bed_temperature.set(static_cast<uint8_t>(Item<MI_FILAMENT_BED_TEMPERATURE>().value()));
++        config_store().buza_drying_hours.set(static_cast<uint8_t>(Item<MI_DRYING_TIME>().value()));
++        config_store().buza_drying_fan_percent.set(static_cast<uint8_t>(Item<MI_DRYING_FAN>().value()));
++        config_store().buza_drying_visible.set(Item<MI_FILAMENT_VISIBLE>().value());
+     }
+ #endif
+ }
+diff --git a/src/gui/screen/screen_preheat.cpp b/src/gui/screen/screen_preheat.cpp
+index 5e5326b..02f4583 100644
+--- a/src/gui/screen/screen_preheat.cpp
++++ b/src/gui/screen/screen_preheat.cpp
+@@ -26,8 +26,8 @@
+ #include <option/buza_drying.h>
+ #if BUZA_DRYING()
+     #include <gui/standard_frame/frame_extensions/with_footer.hpp>
++    #include <gui/standard_frame/frame_progress_prompt.hpp>
+     #include <screen_menu_temperature_and_fans.hpp>
+-    #include <window_progress.hpp>
+ #endif
+ 
+ #if HAS_ANFC()
+@@ -197,11 +197,10 @@ void MI_FILAMENT::click(IWindowMenu &) {
+ // * MI_DRY_FILAMENT
+ MI_DRY_FILAMENT::MI_DRY_FILAMENT()
+     : WiInfo(_("Filament drying")) {
+-    const DryingSettings settings = config_store().buza_drying.get();
+     ArrayStringBuilder<GetInfoLen()> sb;
+-    sb.append_printf("%u/%uh", settings.bed_temperature, settings.hours);
++    sb.append_printf("%u/%uh", config_store().buza_drying_bed_temperature.get(), config_store().buza_drying_hours.get());
+     ChangeInformation(sb.str());
+-    if (!settings.visible) {
++    if (!config_store().buza_drying_visible.get()) {
+         set_color_scheme(&FilamentTypeGUI::hidden_color_scheme()); // it is in the list only under Other then
+     }
+ }
+@@ -400,7 +399,7 @@ void WindowMenuPreheat::update_list() {
+     index_mapping.set_section_size<Item::filament_section>(filament_list.size());
+     index_mapping.set_item_enabled<Item::show_all>(!show_all_filaments_);
+ #if BUZA_DRYING()
+-    index_mapping.set_item_enabled<Item::drying>(mode == PreheatMode::preheat && (show_all_filaments_ || config_store().buza_drying.get().visible));
++    index_mapping.set_item_enabled<Item::drying>(mode == PreheatMode::preheat && (show_all_filaments_ || config_store().buza_drying_visible.get()));
+ #endif
+ #if BUZA_ROT90
+     index_mapping.set_item_enabled<Item::adhoc_filament>(show_all_filaments_ || config_store().buza_custom_filament_visible.get());
+@@ -528,21 +527,12 @@ struct FrameFilamentSelection {
+ static_assert(common_frames::is_update_callable<FrameFilamentSelection>);
+ 
+ #if BUZA_DRYING()
+-/// Looks like a dialog: the title, a picture on the left and the time right of it. The temperature and the fan are in the footer.
+-/// Pepik Cajzl looks only at the time, he has socks on the bed.
+-class FrameDrying : public WithFooter<FramePrompt, { footer::Item::bed, footer::Item::print_fan }> {
++/// The standard frame of a progress, as Resuming temperatures of the safety timer: the title, the bar, the time left, Tune | Stop.
++/// The temperature and the fan are in the footer. Pepik Cajzl looks only at the time, he has socks on the bed.
++class FrameDrying : public WithFooter<FrameProgressPrompt, { footer::Item::bed, footer::Item::print_fan }> {
+ public:
+     FrameDrying(window_frame_t *parent)
+-        : WithFooter(parent, PhasesPreheat::drying, _("Filament drying"), string_view_utf8 {})
+-        , spool(parent, Rect16(info.GetRect().Left(), info.GetRect().Top(), picture_size, picture_size), &img::buza_home_spool_48x48)
+-        , progress(parent, Rect16(), COLOR_BRAND, COLOR_GRAY) {
+-        // The spool fills rows 8..41 of its picture: the capitals of the text start at its top, the bar ends at its bottom
+-        static constexpr int16_t gap = 16, spool_top = 8, spool_bottom = 42, capitals_top = 2, bar_height = 6;
+-        const Rect16 frame = info.GetRect();
+-        const Rect16 text(frame.Left() + picture_size + gap, frame.Top() + spool_top - capitals_top, frame.Width() - picture_size - gap, height(Font::normal));
+-        info.SetRect(text);
+-        progress.SetRect(Rect16(text.Left(), frame.Top() + spool_bottom - bar_height, text.Width(), bar_height));
+-
++        : WithFooter(parent, PhasesPreheat::drying, _("Filament drying"), string_view_utf8 {}) {
+         radio.set_callback([](Response response) {
+             if (response == Response::Tune) {
+                 Screens::Access()->Open(ScreenFactory::Screen<ScreenMenuTemperatureAndFans>);
+@@ -557,15 +547,11 @@ public:
+         snprintf(text_.data(), text_.size(), "%u h %02u min left", unsigned(minutes / 60), unsigned(minutes % 60));
+         info.SetText(string_view_utf8::MakeRAM(text_.data()));
+         info.Invalidate();
+-        const uint32_t all_minutes = config_store().buza_drying.get().hours * 60;
+-        progress.set_progress_percent(100.f * (all_minutes - minutes) / all_minutes);
++        const uint32_t all_minutes = config_store().buza_drying_hours.get() * 60;
++        progress_bar.set_progress_percent(100.f * (all_minutes - minutes) / all_minutes);
+     }
+ 
+ private:
+-    static constexpr int16_t picture_size = 48;
+-
+-    window_icon_t spool;
+-    WindowProgressBar progress;
+     std::array<char, sizeof("24 h 00 min left")> text_;
+ };
+ static_assert(common_frames::is_update_callable<FrameDrying>);
+diff --git a/src/marlin_stubs/pause/M70X_preheat.cpp b/src/marlin_stubs/pause/M70X_preheat.cpp
+index ed6838c..161ba24 100644
+--- a/src/marlin_stubs/pause/M70X_preheat.cpp
++++ b/src/marlin_stubs/pause/M70X_preheat.cpp
+@@ -26,7 +26,6 @@
+ #if BUZA_DRYING()
+     #include <common/timing.h>
+     #include <feature/safety_timer/safety_timer.hpp>
+-    #include <fs_autoload_autolock.hpp>
+ #endif
+ 
+ #include <option/has_ht_hotend.h>
+@@ -82,18 +81,17 @@ PreheatData filament_gcodes::FilamentSelectionArgs::fsm_data() const {
+ }
+ 
+ #if BUZA_DRYING()
+-/// No motion at all, the user has lifted the head above the spool. The printer is busy all the time, so nobody starts a print over the network.
++/// No motion at all, the user has lifted the head above the spool.
++/// It runs inside of M1700, so the printer is busy all the time: nobody starts a print over the network and no autoload comes.
+ static void dry_filament(marlin_server::FSM_Holder &fsm) {
+-    const DryingSettings settings = config_store().buza_drying.get();
+     const buddy::SafetyTimerBlocker keep_the_bed_on;
+-    const FS_AutoloadAutolock no_autoload;
+ 
+     thermalManager.disable_all_heaters(); // the nozzle could be hot from before
+-    thermalManager.setTargetBed(settings.bed_temperature);
+-    thermalManager.set_print_fan_speed(settings.fan_percent * 255 / 100);
++    thermalManager.setTargetBed(config_store().buza_drying_bed_temperature.get());
++    thermalManager.set_print_fan_speed(config_store().buza_drying_fan_percent.get() * 255 / 100);
+ 
+     const uint32_t start_ms = ticks_ms();
+-    const uint32_t minutes = settings.hours * 60;
++    const uint32_t minutes = config_store().buza_drying_hours.get() * 60;
+     while (!gcode_exceptions().is_unwinding()) {
+         const uint32_t elapsed_minutes = (ticks_ms() - start_ms) / 60'000;
+         if (elapsed_minutes >= minutes) {
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 1a41259..a54214c 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -23,7 +23,6 @@
+ #include <sound_enum.hpp>
+ #include <footer_eeprom.hpp>
+ #include <time_tools.hpp>
+-#include <drying_settings.hpp>
+ #include <encoded_filament.hpp>
+ #include <selftest_result.hpp>
+ #include <module/prusa/dock_position.hpp>
+@@ -522,7 +521,11 @@ struct CurrentStore
+     StoreItem<std::array<EncodedFilamentType, max_total_filament_count>, EncodedFilamentType {}, ItemFlag::user_presets, journal::hash("Filament Order V2")> filament_order;
+ 
+ #if BUZA_DRYING()
+-    StoreItem<DryingSettings, DryingSettings {}, ItemFlag::user_presets, journal::hash("Buza Filament Drying")> buza_drying;
++    /// BUZA: Preheat -> Filament drying, the spool lies on the warm bed and the print fan blows on it. Set like a filament.
++    StoreItem<uint8_t, 65, ItemFlag::user_presets, journal::hash("Buza Drying Bed Temperature")> buza_drying_bed_temperature; ///< [degC], what every spool survives
++    StoreItem<uint8_t, 8, ItemFlag::user_presets, journal::hash("Buza Drying Hours")> buza_drying_hours;
++    StoreItem<uint8_t, 25, ItemFlag::user_presets, journal::hash("Buza Drying Fan")> buza_drying_fan_percent;
++    StoreItem<bool, true, ItemFlag::user_presets, journal::hash("Buza Drying Visible")> buza_drying_visible; ///< in the short list of Preheat
+ #endif
+     /// BUZA: Preheat -> Custom in the short list; hidden and shown like a filament (hold the knob on it), always under Other
+     StoreItem<bool, false, ItemFlag::user_presets, journal::hash("Buza Custom Filament Visible")> buza_custom_filament_visible;
+-- 
+2.56.1.windows.1
+

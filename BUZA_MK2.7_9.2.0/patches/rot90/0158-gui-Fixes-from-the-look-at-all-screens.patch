@@ -1,0 +1,153 @@
+From d272015b5e8d6a6672a50e782c33a857e32f30a3 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 15:11:03 +0100
+Subject: [PATCH 158/165] gui: Fixes from the look at all screens
+
+- PrusaLink: the password beside its label, no empty row under it
+- Network status: "Ping / loss", the | of Buza Sans looked like an l
+- Titles keep INI and Connect? (a word with ? ! . , : at its end)
+- Factory reset: "Hard reset (FW on USB)", the long text was cut
+- Experimental: "Extruder steps/unit", the text ran under the value
+- Prusa Connect: "Report as" MINI / MK3.5 instead of a second
+  "Printer type" (Printer setup shows what the printer really is)
+
+Flash 900240 -> 900216 B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/MItem_experimental_tools.cpp    |  8 +++++++-
+ src/gui/buza_text_case.cpp              | 10 +++++++---
+ src/gui/screen/screen_factory_reset.cpp |  4 ++++
+ src/gui/screen_menu_connect.cpp         |  2 +-
+ src/gui/screen_menu_network_status.hpp  |  4 ++++
+ src/gui/screen_prusa_link.cpp           |  2 +-
+ src/gui/screen_prusa_link.hpp           |  2 +-
+ 7 files changed, 25 insertions(+), 7 deletions(-)
+
+diff --git a/src/gui/MItem_experimental_tools.cpp b/src/gui/MItem_experimental_tools.cpp
+index 66312db..080f13e 100644
+--- a/src/gui/MItem_experimental_tools.cpp
++++ b/src/gui/MItem_experimental_tools.cpp
+@@ -178,7 +178,13 @@ void MI_STEPS_PER_UNIT_Z::Store() {
+ /*****************************************************************************/
+ // MI_STEPS_PER_UNIT_E
+ MI_STEPS_PER_UNIT_E::MI_STEPS_PER_UNIT_E()
+-    : WiSpin(get_steps_per_unit_e(), steps_per_unit_spin_config, _("Extruder steps per unit")) {}
++    : WiSpin(get_steps_per_unit_e(), steps_per_unit_spin_config,
++#if BUZA_ROT90
++        string_view_utf8::MakeCPUFLASH("Extruder steps/unit") // BUZA: the long text ran under the value
++#else
++        _("Extruder steps per unit")
++#endif
++    ) {}
+ 
+ void MI_STEPS_PER_UNIT_E::Store() {
+     set_steps_per_unit_e(value());
+diff --git a/src/gui/buza_text_case.cpp b/src/gui/buza_text_case.cpp
+index 0b787f6..e686fd4 100644
+--- a/src/gui/buza_text_case.cpp
++++ b/src/gui/buza_text_case.cpp
+@@ -10,7 +10,7 @@
+ namespace {
+ /// Words kept as they are (acronyms) or written in a fixed way (brands).
+ constexpr const char *keep_words[] = {
+-    "MMU", "USB", "PID", "XYZ", "IS", "FW", "HW", "ID", "LAN", "SSID", "DNS", "NFC", "ESP", "BUZA", "OK", "FS",
++    "MMU", "USB", "PID", "XYZ", "IS", "FW", "HW", "ID", "LAN", "SSID", "DNS", "NFC", "ESP", "BUZA", "OK", "FS", "INI",
+     "Wi-Fi", "Prusa", "PrusaLink", "Connect", "OpenPrintTag", "G-code"
+ };
+ 
+@@ -44,14 +44,18 @@ void buza_sentence_case(char *s) {
+                 upper_after_first |= is_upper(c);
+             }
+         }
++        size_t word_len = len; // "Connect?" is still Connect
++        while (word_len > 1 && strchr("?!.,:", w[word_len - 1])) {
++            --word_len;
++        }
+         const char *keep = nullptr;
+         for (const char *k : keep_words) {
+-            if (word_eq_nocase(w, len, k)) {
++            if (word_eq_nocase(w, word_len, k)) {
+                 keep = k;
+             }
+         }
+         if (keep) {
+-            memcpy(w, keep, len);
++            memcpy(w, keep, word_len);
+         } else if (!digit && len > 1 && !(lower_after_first && upper_after_first)) {
+             for (size_t i = 0; i < len; ++i) {
+                 if (is_upper(w[i])) {
+diff --git a/src/gui/screen/screen_factory_reset.cpp b/src/gui/screen/screen_factory_reset.cpp
+index 56ca153..506570c 100644
+--- a/src/gui/screen/screen_factory_reset.cpp
++++ b/src/gui/screen/screen_factory_reset.cpp
+@@ -183,7 +183,11 @@ void WindowMenuFactoryReset::setup_item(ItemVariant &variant, int index) {
+                 FactoryReset::perform(true, {});
+             }
+         };
++#if BUZA_ROT90
++        variant.emplace<WindowMenuCallbackItem>(string_view_utf8::MakeCPUFLASH("Hard reset (FW on USB)"), callback); // BUZA: the long text did not fit the row
++#else
+         variant.emplace<WindowMenuCallbackItem>(_("Hard Reset (USB with FW needed)"), callback);
++#endif
+         break;
+     }
+ 
+diff --git a/src/gui/screen_menu_connect.cpp b/src/gui/screen_menu_connect.cpp
+index 92acd45..e2c894d 100644
+--- a/src/gui/screen_menu_connect.cpp
++++ b/src/gui/screen_menu_connect.cpp
+@@ -49,7 +49,7 @@ void MI_CONNECT_ENABLED::Loop() {
+ static constexpr const char *reported_models[] = { "MINI", "MK3.5" };
+ 
+ MI_BUZA_REPORTED_MODEL::MI_BUZA_REPORTED_MODEL()
+-    : MenuItemSwitch(_("Printer type"), reported_models, config_store().buza_reports_mk3_5.get()) {}
++    : MenuItemSwitch(_("Report as"), reported_models, config_store().buza_reports_mk3_5.get()) {} // not "Printer type": that one is in Printer setup and shows what the printer really is
+ 
+ void MI_BUZA_REPORTED_MODEL::OnChange(size_t) {
+     config_store().buza_reports_mk3_5.set(current_item() == 1);
+diff --git a/src/gui/screen_menu_network_status.hpp b/src/gui/screen_menu_network_status.hpp
+index dedf51b..4050013 100644
+--- a/src/gui/screen_menu_network_status.hpp
++++ b/src/gui/screen_menu_network_status.hpp
+@@ -18,7 +18,11 @@
+ namespace menu_network_status {
+ 
+ class MI_STATS_GROUP : public IWindowMenuItem {
++#if BUZA_ROT90
++    static constexpr const char *label = "Ping / loss"; ///< BUZA: the | of Buza Sans looks like an l
++#else
+     static constexpr const char *label = N_("Ping | Loss");
++#endif
+ 
+ public:
+     MI_STATS_GROUP();
+diff --git a/src/gui/screen_prusa_link.cpp b/src/gui/screen_prusa_link.cpp
+index 2d2aae7..76d24a1 100644
+--- a/src/gui/screen_prusa_link.cpp
++++ b/src/gui/screen_prusa_link.cpp
+@@ -45,7 +45,7 @@ MI_PL_PASSWORD_LABEL::MI_PL_PASSWORD_LABEL()
+ // ----------------------------------------------------------------
+ MI_PL_PASSWORD_VALUE::MI_PL_PASSWORD_VALUE()
+     : WiInfo {
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && !BUZA_ROT90
+     {},
+ #else
+     _("Password"),
+diff --git a/src/gui/screen_prusa_link.hpp b/src/gui/screen_prusa_link.hpp
+index 0edccfa..a38f61b 100644
+--- a/src/gui/screen_prusa_link.hpp
++++ b/src/gui/screen_prusa_link.hpp
+@@ -77,7 +77,7 @@ public:
+ using ScreenMenuPrusaLinkBase = BasicScreenMenu<
+     MI_PL_ENABLED,
+     MI_PL_USER,
+-#if HAS_MINI_DISPLAY()
++#if HAS_MINI_DISPLAY() && !BUZA_ROT90 // BUZA: 320 px wide, the password fits beside its label
+     MI_PL_PASSWORD_LABEL,
+ #endif
+     MI_PL_PASSWORD_VALUE,
+-- 
+2.56.1.windows.1
+
