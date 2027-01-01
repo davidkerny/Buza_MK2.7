@@ -1,0 +1,395 @@
+From 1bb74c87a1a4265c76cf762d787518ffae1ce0be Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 23:13:00 +0100
+Subject: [PATCH 169/169] temperature: PID of the nozzle and bed in the menu,
+ stored
+
+Settings -> Hardware -> PID: P, I, D of the nozzle and of the bed and
+"Reset to defaults" (asks first) back to the MK2.7 values of
+Configuration_MINI.h. A value confirmed in the menu is stored at once and
+sent to Marlin as M301/M304. M500 stores the PID the regulators use now,
+the start and M501 load it instead of the defaults, M502 gives the
+defaults in RAM only. Stored unscaled as M301/M304/M503 show it, under new
+names (6.x boards may still hold Prusa's old "PID Nozzle P"). A factory
+reset of calibrations or common misconfigurations returns the defaults.
+No autotune, thermal protections untouched. MINI only, CMake switch
+BUZA_PID (ON).
+
+Flash +1760 B (902416 B), RAM +4 B.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                                |  3 +-
+ .../Marlin/src/module/configuration_store.cpp | 25 +++++++
+ .../Marlin/src/module/configuration_store.h   | 15 ++++-
+ src/common/marlin_server.cpp                  | 10 ++-
+ src/gui/CMakeLists.txt                        |  4 ++
+ src/gui/MItem_menus.cpp                       |  6 ++
+ src/gui/MItem_menus.hpp                       |  7 ++
+ src/gui/screen_menu_buza_pid.cpp              | 66 +++++++++++++++++++
+ src/gui/screen_menu_buza_pid.hpp              | 43 ++++++++++++
+ src/gui/screen_menu_hardware.hpp              |  3 +
+ .../config_store/store_definition.hpp         |  9 +++
+ 11 files changed, 186 insertions(+), 5 deletions(-)
+ create mode 100644 src/gui/screen_menu_buza_pid.cpp
+ create mode 100644 src/gui/screen_menu_buza_pid.hpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5c4e673..89fc0f8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -57,10 +57,11 @@ cmake_dependent_option(BUZA_HOME_ICONS "Buza: the second look of the home screen
+ option(BUZA_STALLGUARD_MENU "Buza: sensitivity of homing and Crash Detection in Experimental (MINI)" ON)
+ cmake_dependent_option(BUZA_DRYING "Buza: Preheat -> Filament drying, the warm bed and the print fan" ON "BUZA_ROT90" OFF)
+ cmake_dependent_option(BUZA_HOTEND_FAN "Buza: Settings -> Hardware -> Hotend fan, faster than Prusa's 30 %" ON "PRINTER STREQUAL \"MINI\"" OFF)
++cmake_dependent_option(BUZA_PID "Buza: Settings -> Hardware -> PID of the nozzle and the bed, stored (also M500)" ON "PRINTER STREQUAL \"MINI\"" OFF)
+ option(BUZA_QR_CODES "Buza: all QR codes, without them only the texts stay" ON)
+ # The other way round: nice, but nobody needs it when the flash is full
+ cmake_dependent_option(BUZA_SCREENSHOT "Buza: hold the knob and turn it left = the display is saved to the USB stick" OFF "BUZA_ROT90" ON)
+-foreach(extra BUZA_SCREENSHOT BUZA_DRYING BUZA_HOTEND_FAN BUZA_BED_MAP BUZA_BED_MAP_PRINTING BUZA_GCODE_EDITOR BUZA_HOME_ICONS BUZA_STALLGUARD_MENU BUZA_QR_CODES)
++foreach(extra BUZA_SCREENSHOT BUZA_DRYING BUZA_HOTEND_FAN BUZA_PID BUZA_BED_MAP BUZA_BED_MAP_PRINTING BUZA_GCODE_EDITOR BUZA_HOME_ICONS BUZA_STALLGUARD_MENU BUZA_QR_CODES)
+   define_boolean_option(${extra} ${${extra}})
+ endforeach()
+ option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignores MADCTL)" OFF)
+diff --git a/lib/Marlin/Marlin/src/module/configuration_store.cpp b/lib/Marlin/Marlin/src/module/configuration_store.cpp
+index 4932310..935dc6e 100644
+--- a/lib/Marlin/Marlin/src/module/configuration_store.cpp
++++ b/lib/Marlin/Marlin/src/module/configuration_store.cpp
+@@ -63,6 +63,10 @@
+ 
+ #include "probe.h"
+ 
++#if BUZA_PID()
++  #include <config_store/store_instance.hpp>
++#endif
++
+ #if HAS_LEVELING
+   #include "../feature/bedlevel/bedlevel.h"
+ #endif
+@@ -166,10 +170,31 @@ void MarlinSettings::postprocess() {
+   #endif /* HAS_PLANNER() */
+ }
+ 
++#if BUZA_PID()
++// BUZA: M500 stores only the PID of the nozzle and the bed, unscaled as M301/M304/M503 show it. The rest stays in RAM only
++bool MarlinSettings::save() {
++  const auto unscaled = [](const PID_t &pid) {
++    return config_store_ns::CurrentStore::BuzaPID { pid.Kp, unscalePID_i(pid.Ki), unscalePID_d(pid.Kd) };
++  };
++  config_store().buza_pid_nozzle.set(unscaled(Hotend::for_tool(0).nozzle_pid_config_compat()));
++  config_store().buza_pid_bed.set(unscaled(thermalManager.temp_bed.pid));
++  return true;
++}
++
++void MarlinSettings::load_pid() {
++  const auto scaled = [](const config_store_ns::CurrentStore::BuzaPID &pid) {
++    return PID_t { .Kp = pid[0], .Ki = scalePID_i(pid[1]), .Kd = scalePID_d(pid[2]) };
++  };
++  // The Kc of the nozzle stays
++  Hotend::for_tool(0).set_nozzle_pid_config_compat(scaled(config_store().buza_pid_nozzle.get()));
++  thermalManager.temp_bed.pid = scaled(config_store().buza_pid_bed.get());
++}
++#else
+ bool MarlinSettings::save() {
+   // EEPROM disabled
+   return false;
+ }
++#endif
+ 
+ /**
+  * @brief Resets motion parameters only to defaults (speed, accel., etc.)
+diff --git a/lib/Marlin/Marlin/src/module/configuration_store.h b/lib/Marlin/Marlin/src/module/configuration_store.h
+index 9e76c76..918b2d5 100644
+--- a/lib/Marlin/Marlin/src/module/configuration_store.h
++++ b/lib/Marlin/Marlin/src/module/configuration_store.h
+@@ -22,6 +22,7 @@
+ #pragma once
+ 
+ #include "../inc/MarlinConfig.h"
++#include <option/buza_pid.h>
+ 
+ class MarlinSettings {
+   public:
+@@ -29,13 +30,25 @@ class MarlinSettings {
+     static void reset();
+     static bool save();    // Return 'true' if data was saved
+ 
++    #if BUZA_PID()
++      /// BUZA: the PID of the nozzle and the bed from the config store (M500, Settings -> Hardware -> PID)
++      static void load_pid();
++    #endif
++
+     FORCE_INLINE static bool init_eeprom() {
+       reset();
+       return true;
+     }
+ 
+     FORCE_INLINE
+-    static bool load() { reset(); report(); return true; }
++    static bool load() {
++      reset();
++      #if BUZA_PID()
++        load_pid(); // BUZA: M501 and the start = the stored PID, not the defaults
++      #endif
++      report();
++      return true;
++    }
+     FORCE_INLINE
+     static void first_load() { (void)load(); }
+ 
+diff --git a/src/common/marlin_server.cpp b/src/common/marlin_server.cpp
+index c2641e4..5485f3a 100644
+--- a/src/common/marlin_server.cpp
++++ b/src/common/marlin_server.cpp
+@@ -1466,15 +1466,19 @@ static void settings_load() {
+ #if HAS_SHEET_PROFILES()
+     probe_offset.z = SteelSheets::GetZOffset();
+ #endif
+-#if ENABLED(PIDTEMPBED)
++#if BUZA_PID()
++    settings.load_pid(); // BUZA: the stored PID instead of the defaults
++#else
++    #if ENABLED(PIDTEMPBED)
+     Temperature::temp_bed.pid.Kp = DEFAULT_bedKp;
+     Temperature::temp_bed.pid.Ki = scalePID_i(DEFAULT_bedKi);
+     Temperature::temp_bed.pid.Kd = scalePID_d(DEFAULT_bedKd);
+-#endif
+-#if ENABLED(PIDTEMP)
++    #endif
++    #if ENABLED(PIDTEMP)
+     for (auto tool : PhysicalToolIndex::all()) {
+         Hotend::for_tool(tool).set_nozzle_pid_config(HotendPIDConfig {});
+     }
++    #endif
+ #endif
+ 
+     marlin_vars().fan_check_enabled = config_store().fan_check_enabled.get();
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index 9c51b9b..ba9a7ce 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -160,6 +160,10 @@ if(BUZA_ROT90)
+   endif()
+ endif()
+ 
++if(BUZA_PID)
++  target_sources(firmware PRIVATE screen_menu_buza_pid.cpp)
++endif()
++
+ if(PRINTER STREQUAL "MK3.5")
+   target_sources(firmware PRIVATE MItem_MK3.5.cpp)
+ endif()
+diff --git a/src/gui/MItem_menus.cpp b/src/gui/MItem_menus.cpp
+index dc475af..2b00368 100644
+--- a/src/gui/MItem_menus.cpp
++++ b/src/gui/MItem_menus.cpp
+@@ -59,6 +59,9 @@
+         #include <screen_bed_map.hpp>
+     #endif
+ #endif
++#if BUZA_PID()
++    #include "screen_menu_buza_pid.hpp"
++#endif
+ 
+ #if HAS_SELFTEST()
+     #include "screen_menu_selftest_snake.hpp"
+@@ -197,6 +200,9 @@ template struct MI_SCREEN_CTOR<ScreenMenuBedLevelCorrection>;
+ template struct MI_SCREEN_CTOR<ScreenBedMap>;
+     #endif
+ #endif
++#if BUZA_PID()
++template struct MI_SCREEN_CTOR<ScreenMenuBuzaPID>;
++#endif
+ 
+ template struct MI_SCREEN_CTOR<ScreenMenuBoardInfo>;
+ 
+diff --git a/src/gui/MItem_menus.hpp b/src/gui/MItem_menus.hpp
+index 45c07ff..0463380 100644
+--- a/src/gui/MItem_menus.hpp
++++ b/src/gui/MItem_menus.hpp
+@@ -21,6 +21,7 @@
+ 
+ #include <option/has_esp.h>
+ #include <option/buza_bed_map.h>
++#include <option/buza_pid.h>
+ 
+ class MI_SCREEN_BASE : public IWindowMenuItem {
+ protected:
+@@ -154,6 +155,12 @@ using MI_INPUT_SHAPER
+ using MI_BUZA_EXPERIMENTAL_SETTINGS
+     = MI_SCREEN<N_("Experimental Settings"), class ScreenMenuExperimentalSettings>;
+ 
++#if BUZA_PID()
++// BUZA: Settings > Hardware > PID of the nozzle and the bed
++using MI_BUZA_PID
++    = MI_SCREEN<N_("PID"), class ScreenMenuBuzaPID>;
++#endif
++
+ #if DEVELOPMENT_ITEMS()
+ 
+ /// Like MI_SCREEN, but for development-only screens
+diff --git a/src/gui/screen_menu_buza_pid.cpp b/src/gui/screen_menu_buza_pid.cpp
+new file mode 100644
+index 0000000..a797f83
+--- /dev/null
++++ b/src/gui/screen_menu_buza_pid.cpp
+@@ -0,0 +1,66 @@
++/// @file
++#include "screen_menu_buza_pid.hpp"
++
++#include "ScreenHandler.hpp"
++#include "window_msgbox.hpp"
++#include <config_store/store_instance.hpp>
++#include <img_resources.hpp>
++#include <marlin_client.hpp>
++
++namespace {
++
++using PID = config_store_ns::CurrentStore::BuzaPID;
++
++PID stored(bool bed) {
++    return bed ? config_store().buza_pid_bed.get() : config_store().buza_pid_nozzle.get();
++}
++
++// Unscaled as M301/M304/M503 show them, the defaults fit in
++constexpr NumericInputConfig limits[] = {
++    { .max_value = 1000, .step = 0.1f, .max_decimal_places = 2 }, // P
++    { .max_value = 100, .step = 0.01f, .max_decimal_places = 2 }, // I
++    { .max_value = 5000, .step = 1, .max_decimal_places = 2 }, // D
++};
++
++constexpr const char *labels[] = { "Nozzle P", "Nozzle I", "Nozzle D", "Bed P", "Bed I", "Bed D" };
++
++/// The stored PID of the nozzle (M301) or of the bed (M304) to Marlin
++void send_pid(bool bed) {
++    const PID pid = stored(bed);
++    marlin_client::gcode_printf("M30%c P%f I%f D%f", bed ? '4' : '1', double(pid[0]), double(pid[1]), double(pid[2]));
++}
++
++} // namespace
++
++MI_BUZA_PID_VALUE::MI_BUZA_PID_VALUE(uint8_t row)
++    : WiSpin(stored(row >= 3)[row % 3], limits[row % 3], string_view_utf8::MakeCPUFLASH(labels[row]))
++    , row_(row) {}
++
++void MI_BUZA_PID_VALUE::OnClick() {
++    const bool bed = row_ >= 3;
++    PID pid = stored(bed);
++    pid[row_ % 3] = value();
++    if (bed) {
++        config_store().buza_pid_bed.set(pid);
++    } else {
++        config_store().buza_pid_nozzle.set(pid);
++    }
++    send_pid(bed);
++}
++
++MI_BUZA_PID_RESET::MI_BUZA_PID_RESET()
++    : IWindowMenuItem(_("Reset to defaults")) {}
++
++void MI_BUZA_PID_RESET::click([[maybe_unused]] IWindowMenu &window_menu) {
++    if (MsgBoxQuestion(_("Reset PID to defaults?"), Responses_YesNo, 1) != Response::Yes) {
++        return;
++    }
++    config_store().buza_pid_nozzle.set_to_default();
++    config_store().buza_pid_bed.set_to_default();
++    send_pid(false);
++    send_pid(true);
++    Screens::Access()->close_screen();
++}
++
++ScreenMenuBuzaPID::ScreenMenuBuzaPID()
++    : ScreenMenuBuzaPIDBase(_("PID"), &img::settings_16x16) {}
+diff --git a/src/gui/screen_menu_buza_pid.hpp b/src/gui/screen_menu_buza_pid.hpp
+new file mode 100644
+index 0000000..944faba
+--- /dev/null
++++ b/src/gui/screen_menu_buza_pid.hpp
+@@ -0,0 +1,43 @@
++/// @file
++/// BUZA: Settings -> Hardware -> PID, the PID of the nozzle and the bed (MINI). A confirmed value is stored and sent to Marlin at once
++#pragma once
++
++#include <basic_screen_menu.hpp>
++#include <WindowMenuSpin.hpp>
++
++/// One PID constant. Row 0, 1, 2 = P, I, D of the nozzle, 3, 4, 5 of the bed
++class MI_BUZA_PID_VALUE : public WiSpin {
++public:
++    explicit MI_BUZA_PID_VALUE(uint8_t row);
++
++protected:
++    void OnClick() override;
++
++private:
++    uint8_t row_;
++};
++
++template <uint8_t row>
++class MI_BUZA_PID_ROW final : public MI_BUZA_PID_VALUE {
++public:
++    MI_BUZA_PID_ROW()
++        : MI_BUZA_PID_VALUE(row) {}
++};
++
++/// All six to the MK2.7 defaults (Configuration_MINI.h), stored and sent. Then back to Hardware:
++/// a spin rounds a value it is given to its step, a new screen shows the exact 126.13 of the bed
++class MI_BUZA_PID_RESET final : public IWindowMenuItem {
++public:
++    MI_BUZA_PID_RESET();
++
++protected:
++    void click(IWindowMenu &window_menu) override;
++};
++
++using ScreenMenuBuzaPIDBase = BasicScreenMenu<MI_BUZA_PID_ROW<0>, MI_BUZA_PID_ROW<1>, MI_BUZA_PID_ROW<2>,
++    MI_BUZA_PID_ROW<3>, MI_BUZA_PID_ROW<4>, MI_BUZA_PID_ROW<5>, MI_BUZA_PID_RESET>;
++
++class ScreenMenuBuzaPID final : public ScreenMenuBuzaPIDBase {
++public:
++    ScreenMenuBuzaPID();
++};
+diff --git a/src/gui/screen_menu_hardware.hpp b/src/gui/screen_menu_hardware.hpp
+index 25d9e03..7939933 100644
+--- a/src/gui/screen_menu_hardware.hpp
++++ b/src/gui/screen_menu_hardware.hpp
+@@ -76,6 +76,9 @@ using ScreenMenuHardwareBase = BasicScreenMenu<
+ #if BUZA_HOTEND_FAN()
+     MI_BUZA_HOTEND_FAN_SPEED,
+ #endif
++#if BUZA_PID()
++    MI_BUZA_PID,
++#endif
+ #if HAS_PHASE_STEPPING()
+     MI_PHASE_STEPPING_SCREEN,
+ #endif
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 7cd8bd1..08ad43c 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -10,6 +10,7 @@
+ #include "defaults.hpp"
+ #include <option/buza_drying.h>
+ #include <option/buza_hotend_fan.h>
++#include <option/buza_pid.h>
+ #include <option/has_config_store_wo_backend.h>
+ #if HAS_CONFIG_STORE_WO_BACKEND()
+     // #error dead code found by automatic analyses (see BFW-5461)
+@@ -880,6 +881,14 @@ struct CurrentStore
+     /// 100 by default: the Noctua fans of the MK2.7 hardly turn at 30 % (owner)
+     StoreItem<uint8_t, 100, ItemFlag::hw_config, journal::hash("Buza Hotend Fan Percent")> buza_hotend_fan_percent;
+ #endif
++#if BUZA_PID()
++    /// BUZA: { P, I, D } of the nozzle and of the bed, unscaled as M301/M304/M503 show them, the MK2.7 defaults of Configuration_MINI.h.
++    /// Loaded at start, written by M500 and by Settings -> Hardware -> PID. New names: Prusa's 6.x "PID Nozzle P"... may still hold old values.
++    /// The flags of Prusa's old items (commented out at the end of this struct)
++    using BuzaPID = std::array<float, 3>;
++    StoreItem<BuzaPID, BuzaPID { float(DEFAULT_Kp), float(DEFAULT_Ki), float(DEFAULT_Kd) }, ItemFlag::calibrations | ItemFlag::common_misconfigurations, journal::hash("Buza PID Nozzle")> buza_pid_nozzle;
++    StoreItem<BuzaPID, BuzaPID { float(DEFAULT_bedKp), float(DEFAULT_bedKi), float(DEFAULT_bedKd) }, ItemFlag::calibrations | ItemFlag::common_misconfigurations, journal::hash("Buza PID Bed")> buza_pid_bed;
++#endif
+ 
+ #if HAS_PHASE_STEPPING()
+     static constexpr bool phase_stepping_ram_only = true;
+-- 
+2.56.1.windows.1
+

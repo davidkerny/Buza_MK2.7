@@ -1,0 +1,49 @@
+From 3f94198c95cc8524cf019bbf28e788702badf2c5 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 22:28:48 +0100
+Subject: [PATCH 168/169] fans: The hotend fan at 100 % by default
+
+The Noctua fans of the MK2.7 hardly turn at Prusa's 30 % (owner). Whoever
+never changed it, updates from R5b1 included, gets 100 %; the first choice
+is now called "30 %" instead of "Default", it is still Prusa's PWM 80.
+
+Flash +8 B (900656 B).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/MItem_hardware.cpp                                    | 4 ++--
+ .../store_instances/config_store/store_definition.hpp         | 3 ++-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/gui/MItem_hardware.cpp b/src/gui/MItem_hardware.cpp
+index 8bdb60e..e73df46 100644
+--- a/src/gui/MItem_hardware.cpp
++++ b/src/gui/MItem_hardware.cpp
+@@ -301,8 +301,8 @@ void MI_BELTS_15GT::OnChange([[maybe_unused]] size_t old_index) {
+ #endif
+ 
+ #if BUZA_HOTEND_FAN()
+-/// Item i > 0 is 40 + 10 * i percent, Default (0 in the store) is Prusa's 30 %
+-static constexpr const char *hotend_fan_items[] = { N_("Default"), "50 %", "60 %", "70 %", "80 %", "90 %", "100 %" };
++/// Item i > 0 is 40 + 10 * i percent, the first one (0 in the store) is Prusa's PWM 80/255
++static constexpr const char *hotend_fan_items[] = { "30 %", "50 %", "60 %", "70 %", "80 %", "90 %", "100 %" };
+ 
+ MI_BUZA_HOTEND_FAN_SPEED::MI_BUZA_HOTEND_FAN_SPEED()
+     : MenuItemSwitch(_("Hotend fan"), hotend_fan_items, std::clamp((config_store().buza_hotend_fan_percent.get() - 40) / 10, 0, int(std::size(hotend_fan_items)) - 1)) {}
+diff --git a/src/persistent_stores/store_instances/config_store/store_definition.hpp b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+index 4b4a2e3..7cd8bd1 100644
+--- a/src/persistent_stores/store_instances/config_store/store_definition.hpp
++++ b/src/persistent_stores/store_instances/config_store/store_definition.hpp
+@@ -877,7 +877,8 @@ struct CurrentStore
+ #endif
+ #if BUZA_HOTEND_FAN()
+     /// BUZA: [%] speed of the hotend fan while it runs, 0 = Prusa's PWM 80/255 (30 %). Settings -> Hardware -> Hotend fan
+-    StoreItem<uint8_t, 0, ItemFlag::hw_config, journal::hash("Buza Hotend Fan Percent")> buza_hotend_fan_percent;
++    /// 100 by default: the Noctua fans of the MK2.7 hardly turn at 30 % (owner)
++    StoreItem<uint8_t, 100, ItemFlag::hw_config, journal::hash("Buza Hotend Fan Percent")> buza_hotend_fan_percent;
+ #endif
+ 
+ #if HAS_PHASE_STEPPING()
+-- 
+2.56.1.windows.1
+
