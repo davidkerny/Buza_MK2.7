@@ -1,0 +1,29 @@
+From 031b5e316cff4b20bd25c1ae424b4a0b96cbbf58 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 23:58:47 +0100
+Subject: [PATCH 170/172] gui: Filament sensor logic in Experimental
+
+The switch chooses the logic of the signal (MINI or MK3S), not a type of
+sensor; the owner calls it so.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/MItem_experimental_tools.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/MItem_experimental_tools.cpp b/src/gui/MItem_experimental_tools.cpp
+index 080f13e..933d075 100644
+--- a/src/gui/MItem_experimental_tools.cpp
++++ b/src/gui/MItem_experimental_tools.cpp
+@@ -27,7 +27,7 @@ void MI_ALT_FAN::OnChange([[maybe_unused]] size_t old_index) {
+ static constexpr const char *fsensor_type_items[] = { "MINI", "MK3S" };
+ 
+ MI_BUZA_FSENSOR_TYPE::MI_BUZA_FSENSOR_TYPE()
+-    : MenuItemSwitch(_("Filament sensor type"), fsensor_type_items, config_store().buza_fsensor_inverted.get()) {
++    : MenuItemSwitch(_("Filament sensor logic"), fsensor_type_items, config_store().buza_fsensor_inverted.get()) {
+     set_translate_items(false);
+ }
+ 
+-- 
+2.56.1.windows.1
+

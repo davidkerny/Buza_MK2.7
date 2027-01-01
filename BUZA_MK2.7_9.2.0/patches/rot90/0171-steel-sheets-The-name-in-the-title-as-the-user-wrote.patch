@@ -1,0 +1,34 @@
+From 97e89ceba4408a025f6e53c7ca2a60e54a70e356 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Fri, 1 Jan 2027 23:58:47 +0100
+Subject: [PATCH 171/172] steel sheets: The name in the title as the user wrote
+ it
+
+The title of a sheet went through the sentence case of the headers, a
+renamed "MyPEI" showed as "Sheet: mypei". The name is the user's text,
+like the folders and the printed file it goes in raw.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_steel_sheets.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/gui/screen_menu_steel_sheets.cpp b/src/gui/screen_menu_steel_sheets.cpp
+index 4eadef4..c9df267 100644
+--- a/src/gui/screen_menu_steel_sheets.cpp
++++ b/src/gui/screen_menu_steel_sheets.cpp
+@@ -85,7 +85,11 @@ void SheetProfileMenuScreen::update_title() {
+     sb.append_string_view(_("Sheet: "));
+     SteelSheets::SheetName(value, std::span<char, SHEET_NAME_BUFFER_SIZE>(sb.alloc_chars(MAX_SHEET_NAME_LENGTH), SHEET_NAME_BUFFER_SIZE));
+ 
++#if BUZA_ROT90
++    header.buza_set_text_raw(string_view_utf8::MakeRAM(label_buffer.data())); // the name is the user's: "Sheet: MyPEI", not "Sheet: mypei"
++#else
+     header.SetText(string_view_utf8::MakeRAM(label_buffer.data()));
++#endif
+ }
+ 
+ void SheetProfileMenuScreen::windowEvent(window_t *sender, GUI_event_t ev, void *param) {
+-- 
+2.56.1.windows.1
+

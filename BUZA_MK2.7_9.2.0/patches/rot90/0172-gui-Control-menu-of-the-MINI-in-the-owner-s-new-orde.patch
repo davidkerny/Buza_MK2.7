@@ -1,0 +1,65 @@
+From e2c3fe6eba71c86f91b5fa166e6a42feacbcb756 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 00:11:16 +0100
+Subject: [PATCH 172/172] gui: Control menu of the MINI in the owner's new
+ order
+
+Move axis, Steel sheet, Live adjust Z, Disable motors, Auto home, Align Z
+axis, Mesh bed leveling, then Bed level map, Bed level correction and
+Calibrations & tests as before. Other printers keep Prusa's order.
+
+Flash -16 B (902400 B).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/screen_menu_control.hpp | 14 ++++++++++----
+ 1 file changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/src/gui/screen_menu_control.hpp b/src/gui/screen_menu_control.hpp
+index 28aba76..24ddc85 100644
+--- a/src/gui/screen_menu_control.hpp
++++ b/src/gui/screen_menu_control.hpp
+@@ -34,14 +34,16 @@ using ScreenMenuControlSpec = ScreenMenu<EFooter::On,
+ #endif
+     MI_TEMPERATURE_AND_FANS,
+ #if PRINTER_IS_PRUSA_MINI()
+-    // BUZA: the owner's order: moving by hand first, then homing, the sheet and what needs them
++    // BUZA: the owner's order: moving by hand, the sheet and its Z, then homing and the calibrations
+     MI_MOVE_AXIS,
+-    MI_DISABLE_MOTORS,
+-    MI_AUTO_HOME,
+     #if HAS_SHEET_PROFILES()
+     MI_CURRENT_SHEET_PROFILE,
+     #endif
++    MI_LIVE_ADJUST_Z,
++    MI_DISABLE_MOTORS,
++    MI_AUTO_HOME,
+     MI_ALIGN_Z,
++    MI_MESH_BED,
+ #else
+     MI_AUTO_HOME,
+     #if HAS_TOOLCHANGER()
+@@ -56,7 +58,9 @@ using ScreenMenuControlSpec = ScreenMenu<EFooter::On,
+ #if HAS_INDX()
+     MI_FIX_STUCK_NOZZLE,
+ #endif
++#if !PRINTER_IS_PRUSA_MINI()
+     MI_LIVE_ADJUST_Z,
++#endif
+ #if XL_ENCLOSURE_SUPPORT()
+     MI_ENCLOSURE_ENABLE,
+     MI_ENCLOSURE,
+@@ -68,7 +72,9 @@ using ScreenMenuControlSpec = ScreenMenu<EFooter::On,
+     MI_MMU_LOAD_TEST_FILAMENT,
+ #endif
+ #if PRINTER_IS_PRUSA_MK3_5() || PRINTER_IS_PRUSA_MINI()
+-    MI_MESH_BED,
++    #if PRINTER_IS_PRUSA_MK3_5()
++    MI_MESH_BED, // the MINI has it above
++    #endif
+     #if BUZA_BED_MAP()
+     MI_BED_MAP,
+     #endif
+-- 
+2.56.1.windows.1
+
