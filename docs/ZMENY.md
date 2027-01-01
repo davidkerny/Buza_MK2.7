@@ -2,7 +2,7 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Beta: buzaR4b14** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2)). Na zkoušku: **buzaR4b16** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16)).
+- **Vydané: 9.2.0 buzaR3. Beta: buzaR5b1** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR5b1-beta1)), `-200` i `-400`. Starší bety: [b16](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16), [b14](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2).
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
@@ -12,12 +12,31 @@ Nejnovější nahoře.
 
 ## 9.2.0 (Prusa v9.2.0+17496)
 
+### buzaR5b1 – R5 beta 1, 1. 1. 2027
+Běží na testovací desce s displejem, **celý tisk ještě ne**. `-200` i `-400`, verze `-400` je jen zkompilovaná. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR5b1-beta1)
+
+<img src="../images/buzaR5b1/home.png" width="260"> <img src="../images/buzaR5b1/control.png" width="260"> <img src="../images/buzaR5b1/drying.png" width="260">
+
+- **Písmo Bůža Sans doladěné podle majitele:** malé „i“ a „j“ s patkou nahoře vlevo jako kdysi Prusovo malé písmo · malá „7“ s rovnou nožičkou · velké „t“ a „ť“ s plnou čárkou · velké „T“ a „Y“ užší, bez zbytečné mezery vedle · „e“ a „é“ s plnou čárkou · rozdělovník „|“ přes celý řádek, nesplete se s „l“ · velká „1“ o pixel vlevo, „123“ sedí uprostřed klávesy · ostatní písmena na pixel stejná
+- **Na desce:** písmo na displeji sedí, Board temperature ukazuje 28,9 °C, čidlo tam je
+- **Sušení štíhlejší:** standardní obrazovka s pruhem, Tune a Stop, v patičce podložka a větrák · o 600 B menší · nastavení sušení se po aktualizaci jednou vrátí na výchozí 65 °C, 8 h, 25 %
+- **Klávesnice:** PQRS a WXYZ už nejsou useknuté · klávesy s písmeny širší (53 px), v G-kódu je zase vidět i GMSE
+- **Menu Control v novém pořadí:** Set Ready, Temperatures & Fans, Move axis, Disable motors, Auto home, Steel sheet, Align Z axis, Live adjust Z, Mesh bed leveling, Bed level map, Bed level correction, Calibrations & tests
+- **Malé hodnoty v řádcích menu** sedí uprostřed řádku (Loaded, Status, Hostname padaly o 3 px dolů) a končí vpravo na stejném pixelu (Sensor info, Signal byly o 6 px vlevo) · jedna společná definice
+- **Properties:** druhý řádek dlouhého názvu (údaje ze sliceru) o 2 px níž, nelepí se na první
+- **Opravy po prohlídce všech obrazovek:** heslo PrusaLinku vedle nápisu, žádný černý řádek · nadpisy ve Wi-Fi s INI a Prusa Connect · useknuté texty ve Factory reset a Experimental · v Prusa Connect „Report as“ místo druhého Printer type
+- **Paměť:** volných 15,8 kB flash (b16 15,6 kB)
+- **Knoflík:** cesta od knoflíku do menu je Prusova a od prvních bet se nezměnila · jestli reaguje hůř než dřív, se ještě zkoumá
+- **Bootloader 2.6.53 s písmem Bůža Sans** je zatím jen v testovací desce, v bbf je pořád 2.6.51
+
+*Cajzl si přečetl „R5“ a čekal pátou řadu šaliny na Královo Pole.*
+
 ### buzaR4b16 – beta 16 na zkoušku, 1. 1. 2027
 Jen emulátor, **na desce ani na tiskárně ještě neběžela**. Jen `-200`. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16)
 
 <img src="../images/buzaR4b16/preheat.png" width="260"> <img src="../images/buzaR4b16/drying.png" width="260">
 
-- **Nové písmo:** velké jako Helvetica, malé vlastní · na řádek se vejde asi o 20 % víc textu · o 16 kB menší · na opravdovém displeji ho ještě nikdo nečetl
+- **Nové písmo Bůža Sans:** úplně nově navržené, to nejlepší z Prusova DejaVu a z Helveticy · na řádek se vejde asi o 20 % víc textu · o 16 kB menší · na opravdovém displeji ho ještě nikdo nečetl
 - **Filament drying** (Preheat): vyhřátá podložka + větrák + odpočet 1 až 24 hodin, výchozí 65 °C, 8 h a větrák 25 % · za běhu Tune a Stop · nastavuje a skrývá se jako filament (podržet knob) · hlavu nad cívku zvedni předem, nic nehomuje · Connect a PrusaLink vidí tiskárnu jako zaneprázdněnou (Busy), po síti se mezitím tisk nespustí · doopravdy ještě nehřálo
 - **Nastavení z README je rovnou ve firmwaru:** hostname buza-mk27 · kontroly G-kódu vypnuté (kromě typu filamentu, ten vypnout nejde) · input shaper X 50 Hz, Y 39 Hz · kdo je nikdy neměnil, dostane je i s aktualizací
 - **Víc řádků v menu:** 7 s patičkou, 8 bez (řádky 27 px místo 30) · i v seznamu souborů
