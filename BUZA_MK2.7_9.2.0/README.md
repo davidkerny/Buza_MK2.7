@@ -8,6 +8,7 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 |---|---|---|
 | **`BUZA_MK27_9.2.0_buzaR3-200.bbf`** / `-400.bbf` | **everybody: the current release**, landscape | `-200` on a real printer |
 | **BETA** [`buzaR4b14-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2) | who wants the new GUI, landscape | on a bare board with the display, no whole print yet |
+| **BETA 16** [`buzaR4b16-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16) | who wants to try the newest: new font, Filament drying, Bed level map | emulator only, never on a board |
 | `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait display, the last one | compiled only |
 
 `-200` = X/Y motors 1.8°, `-400` = 0.9°. Do not use the old `_TEST` files.
