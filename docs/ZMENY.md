@@ -2,15 +2,27 @@
 
 Nejnovější nahoře.
 
-- **Vydané: 9.2.0 buzaR3. Nejnovější: R7** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7)), `-200` i `-400`, na tiskárně celý tisk ještě ne.
+- **Vydané: 9.2.0 buzaR3. Nejnovější: R8** ([stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR8)), 200 i 400 kroků, na tiskárně celý tisk ještě ne.
 - Od 9.2.0 je kód vibecoded (psaný AI), 4.3.1 až 6.6.0 jsou psané ručně.
 - Podrobnosti a měření: [`agent/HISTORY.md`](agent/HISTORY.md). Odladěné hodnoty: [`research/HODNOTY_VERZI.md`](research/HODNOTY_VERZI.md).
 
-`R` = displej na šířku, od R6 jen R6, R7… (dřív `b14` = testovací verze), `-200`/`-400` = motory X/Y 1,8°/0,9°.
+`R` = displej na šířku, od R6 jen R6, R7… (dřív `b14` = testovací verze). Motory X/Y 1,8° = bez přípony (do R7 `-200`), 0,9° = `-400`.
 
 ---
 
 ## 9.2.0 (Prusa v9.2.0+17496)
+
+### R8 (buzaR8), 2. 1. 2027
+Běží na testovací desce s displejem, **celý tisk ještě ne**. `buzaR8` (1,8°) i `buzaR8-400`, verze `-400` je jen zkompilovaná. V bbf bootloader 2.6.53. Volných 25 kB flash. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR8)
+
+<img src="../images/buzaR8/homing.gif" width="320"> <img src="../images/buzaR8/steel_hold_3_manage.png" width="320">
+
+- **Homing na tiskové obrazovce:** osy ve 3D nad podložkou, pak se podložka změří a otočí
+- **Steel sheet:** podržení knobu v Control → Steel sheet = Back / Manage (Settings → Hardware → Steel Sheets)
+- **Po změření podložky** dva řádky: „MBL Variance: 0.14mm“ a „Result: Flat“
+- **Úspory flash ~14 kB bez ztráty funkcí:** printf bez %e/%g, čas bez časových pásem newlibu, bez log10f a tanf. **Kdyby něco zlobilo, zkus R7**, poslední verzi bez nich
+- **Přepínače:** každá funkce navíc jde při sestavení vypnout, info logy a SEGGER taky (zapnuté jako u Prusy), tabulka v README
+- **Texty:** crash recovery bez věty o retry, kratší text testu os
 
 ### R7 (buzaR7), 2. 1. 2027
 Běží na testovací desce s displejem, **celý tisk ještě ne**. `-200` i `-400`, verze `-400` je jen zkompilovaná. **V bbf je bootloader 2.6.53 s písmem Bůža Sans** (na přání majitele), instalace bootloaderu z bbf se ještě nezkoušela. Volných 14 kB flash. [Stáhnout](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7)
