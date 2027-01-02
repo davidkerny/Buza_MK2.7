@@ -7,12 +7,13 @@ Prusa MK3 frame + Prusa MINI Buddy board, built on Prusa-Firmware-Buddy **v9.2.0
 | File | For whom | Tested |
 |---|---|---|
 | **`BUZA_MK27_9.2.0_buzaR3-200.bbf`** / `-400.bbf` | **everybody: the current release**, landscape | `-200` on a real printer |
-| **R7** [`buzaR7-200` / `-400`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7) | who wants the newest: hotend fan speed, PID, Bůža Sans font, Filament drying, Bed level map, new GUI | `-200` on a bare board with the display, drying on a printer, `-400` compiled only, no whole print yet |
+| **R8** [`buzaR8` / `buzaR8-400`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR8) | who wants the newest: homing in 3D, Steel sheet menu, hotend fan speed, PID, Bůža Sans font, Filament drying, Bed level map, new GUI | `buzaR8` on a bare board with the display, drying on a printer, `-400` compiled only, no whole print yet |
+| R7 [`buzaR7-200` / `-400`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7) | the last one without the flash savings of R8 | like R8 |
 | BETA [`buzaR4b14-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b14-beta2) | the older beta of the new GUI | on a bare board with the display, no whole print yet |
 | BETA 16 [`buzaR4b16-200`](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR4b16-beta16) | replaced by R5 BETA 1 | emulator only, never on a board |
 | `BUZA_MK27_9.2.0_buza3-200.bbf` / `-400.bbf` | portrait display, the last one | compiled only |
 
-`-200` = X/Y motors 1.8°, `-400` = 0.9°. Do not use the old `_TEST` files.
+X/Y motors 1.8° = no suffix (`-200` up to R7), 0.9° = `-400`. Do not use the old `_TEST` files.
 
 ## Flash it
 
@@ -77,11 +78,11 @@ The length is the **largest coordinate**, not the travel. A length that is too b
 git clone --depth 1 --branch v9.2.0 https://github.com/prusa3d/Prusa-Firmware-Buddy.git && cd Prusa-Firmware-Buddy
 git am ../patches/portrait/*.patch ../patches/rot90/*.patch     # paths relative to this folder
 python utils/build.py --preset mini --build-type release --bootloader yes \
-  --version-suffix=+17496.buzaR4-200 --version-suffix-short=+17496 \
-  -DBUZA_XY_MOTOR_STEPS:STRING=200 -DDEVELOPMENT_ITEMS_ENABLED:BOOL=NO     # or 400
+  --version-suffix=+17496.buzaR8 --version-suffix-short=+17496 \
+  -DBUZA_XY_MOTOR_STEPS:STRING=200 -DDEVELOPMENT_ITEMS_ENABLED:BOOL=NO     # or 400 with +17496.buzaR8-400
 ```
 
-[`patches/portrait/`](patches/portrait/) (13) is the base, [`patches/rot90/`](patches/rot90/) (120) the landscape GUI on top. `tools/init.sh` does the first two steps for you.
+[`patches/portrait/`](patches/portrait/) (13) is the base, [`patches/rot90/`](patches/rot90/) (189) the landscape GUI on top. Switches to leave functions out: [main README](../README.md). `tools/init.sh` does the first two steps for you.
 Never change `9.2.0+17496` in the version, Prusa Connect reads it.
 
 </details>
