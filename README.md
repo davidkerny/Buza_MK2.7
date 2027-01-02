@@ -62,7 +62,7 @@ All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md)
 * Crash Detection **off**: Settings → Printer Functions
 * X/Y axis length of your printer: [how](BUZA_MK2.7_9.2.0/README.md#axis-length)
 * Slicer: the MK2.7 bundle, or the stock **MK3.5** profile (printer: Settings → Network → Prusa Connect → Report as MK3.5). Bed levelling is part of `G28`.
-* MK3.5 profile: set G-code thumbnails to `16x16/QOI, 220x124/QOI, 240x240/QOI` (Printer Settings → General → Firmware), otherwise the pictures are cropped.
+* MK3.5 profile: set G-code thumbnails to `16x16/QOI, 220x124/QOI, 240x240/QOI, 380x285/PNG` (Printer Settings → General → Firmware), otherwise the pictures are cropped. The PNG is for Prusa Connect and PrusaLink.
 
 ## ⚙️ Switches (build options)
 
