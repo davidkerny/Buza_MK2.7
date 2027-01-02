@@ -14,23 +14,44 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 ⚠ Firmware older than 4.4 in the board: flash [Prusa's 4.4](https://help.prusa3d.com/downloads/mini-2?versions=all) first (bootloader 2.0), then ours.
 
-## 🆕 R8, new since R3
+## ✨ Features
 
-* Landscape GUI, two home screens, thumbnails everywhere
-* Bůža Sans® font, 7–8 menu rows
-* Boot 5 s instead of 13.5 s, file list in 0.2 s
-* File manager: properties, rename, move, copy, delete, folders
-* G-code editor on the printer
-* Filament drying on the bed, 1–24 h
-* 3D bed level map, live at the start of each print
-* Homing in 3D on the printing screen
-* Steel sheet: hold the knob for Back / Manage
-* Align Z against the top stops
-* Hotend fan speed, nozzle and bed PID in the menu
-* MK2.7 defaults built in: G-code checks off, input shaper X 50 Hz, Y 39 Hz
-* Bootloader 2.6.53 in landscape
-* Based on Prusa FW 9.2.0
-* … and so on
+**New since buzaR3**
+
+* Super-Speedy® GUI. Boot takes 5 seconds instead of 13.5, G-code opens in 0.3 instead of 1.3, file list in 0.2
+* New landscape interface. Two home screen layout options, G-code thumbnails everywhere, scroll bars and chlebíčky.
+* New Bůža Sans® font. About 20% more text fits. Menus show 7 rows with the footer, 8 without, + it saves flash.
+* Binder® File manager. Properties, rename, move, copy, delete, folders and sorting.
+* Bim® Text editor for G-codes on the printer. New file, ready-made commands, search, go to line, undo and exit.
+* Preheat filament presets can be moved, hidden and edited using a context menu (long click)
+* Filament drying on the bed. Set the temperature, fan and time from 1 to 24 hours, and change them while it runs.
+* 3D bed level map. Shows the 49 measured heights, and the live measurement at the start of each print.
+* Homing visualization in 3D on the printing screen, then the bed map.
+* Align Z axis against the top stops, like on the MK3.
+* Steel sheet context menu (hold the knob): Back or Manage.
+* Hotend fan speed can be set. 100% by default, 30 to 90% if you want it slower. It still turns off once the nozzle is cold.
+* Nozzle and bed PID can be set in the menu. Reset brings back the MK2.7 values.
+* MK2.7 defaults built in: hostname buza-mk27, G-code checks off, input shaper X 50 Hz and Y 39 Hz etc.
+* Control menu is in a more sensible order.
+* QR code for signing in to PrusaLink. In Prusa Connect the printer can report either as a MINI or an MK3.5.
+* Sensor info also shows fan speeds and board temperature. Network transfers show a percentage in the header.
+* Experimental menu can now also switch the filament sensor logic, set StallGuard sensitivity and crash detection thresholds.
+* X and Y axis length can be set from 100 to 600 mm.
+* New Bůža 2.6.53 bootloader, in landscape. Ignores firmware signature by default.
+* Builds for both 200 and 400 step X/Y motors in one release.
+* Every extra function can be switched off when building.
+* Based on Prusa FW 9.2.0, so Printer Functions, faster Connect, and the Wi-Fi and USB fixes.
+* Fixed Prusa memory bugs
+
+**Up to buzaR3**
+
+* MK2.7 settings built in. 248 × 212 × 210 mm bed, direct drive extruder, PINDA position, 21 × 21 mesh, MK52 bed up to 125 °C.
+* Experimental menu: Steps, directions and motor currents for X, Y, Z, E and the Z length.
+* MK3.5 G-codes accepted alongside the MINI ones.
+* Ignore Calibration button. Calibration wizard not obligatory, no "Please complete Calibrations".
+* No BSOD on virgin boards without a serial number.
+* Bůža boot logo, BUZA MK2.7 instead of PRUSA MINI.
+* 0.9° motors get lower speed limits for all moves.
 
 All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md)
 
