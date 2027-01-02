@@ -1,0 +1,56 @@
+From f1afa71517b863b0b35d2e5abce3cfa2e692dc04 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 12:52:07 +0100
+Subject: [PATCH 179/189] printf: No %e and %g in the firmware of the MINI
+
+PRINTF_DISABLE_SUPPORT_EXPONENTIAL for lib/printf when PRINTER is MINI.
+No compiled source of the MINI build formats with %e, %E, %g or %G (all
+2014 compiled sources and all headers of src/ and lib/ searched; the only
+uses are under XBUDDY/CAN options that the MINI does not build), and
+the .rodata and .data of the firmware contain no such format either
+(only the locale formats of newlib's strftime, not printf).
+
+%f of a number beyond +-1e9 used to switch to %e. Without it the library
+returned 0 as the position and the rest of the text was written over the
+start of the buffer; now it returns the position and the number is just
+left out. No value on the MINI gets there (temperatures, positions, sizes).
+
+Flash: _etoa 890 B (together with the previous commit -1744 B).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/AddPrintf.cmake | 4 ++++
+ lib/printf/printf.c | 2 +-
+ 2 files changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/lib/AddPrintf.cmake b/lib/AddPrintf.cmake
+index 145a70c..bb76a61 100644
+--- a/lib/AddPrintf.cmake
++++ b/lib/AddPrintf.cmake
+@@ -2,6 +2,10 @@ add_library(printf printf/printf.c)
+ target_include_directories(printf PUBLIC printf)
+ # Can't compile with LTO, because linker can't keep __putc syscall even with __attribute((used))
+ set_property(TARGET printf PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
++if(PRINTER STREQUAL "MINI")
++  # BUZA: nothing in the firmware of the MINI formats with %e or %g (checked in all compiled sources), 1 kB of flash
++  target_compile_definitions(printf PRIVATE PRINTF_DISABLE_SUPPORT_EXPONENTIAL)
++endif()
+ target_link_options(
+   printf
+   PUBLIC
+diff --git a/lib/printf/printf.c b/lib/printf/printf.c
+index 7693cc5..dbb9720 100644
+--- a/lib/printf/printf.c
++++ b/lib/printf/printf.c
+@@ -359,7 +359,7 @@ static size_t _ftoa(out_fct_type out, char* buffer, size_t idx, size_t maxlen, d
+ #if defined(PRINTF_SUPPORT_EXPONENTIAL)
+     return _etoa(out, buffer, idx, maxlen, value, prec, width, flags);
+ #else
+-    return 0U;
++    return idx; // BUZA: the number is left out; 0U started the whole output again from its beginning
+ #endif
+   }
+ 
+-- 
+2.56.1.windows.1
+

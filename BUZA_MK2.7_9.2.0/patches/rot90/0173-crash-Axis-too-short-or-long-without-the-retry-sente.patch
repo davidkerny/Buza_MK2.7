@@ -1,0 +1,38 @@
+From 262c6aebd319cc0edf476d609e425ba45b2ae150 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 11:19:09 +0100
+Subject: [PATCH 173/189] crash: Axis too short or long without the retry
+ sentence
+
+The Y-axis row was hidden under the buttons in landscape. The buttons
+already say Pause, Retry and Resume.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml b/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
+index df919cd..128e865 100644
+--- a/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
++++ b/lib/Prusa-Error-Codes/yaml/buddy-error-codes.yaml
+@@ -1705,14 +1705,14 @@ Errors:
+ 
+   - code: "XX809"
+     title: "CRASH DETECTED"
+-    text: "Length of an axis is too long.\nMotor current is too low, probably.\nRetry check, pause or resume the print?"
++    text: "Length of an axis is too long.\nMotor current is too low, probably."
+     id: "CRASH_RECOVERY_AXIS_LONG"
+     type: "CONNECT"
+     approved: true
+ 
+   - code: "XX810"
+     title: "CRASH DETECTED"
+-    text: "Length of an axis is too short.\nThere's an obstacle or bearing issue.\nRetry check, pause or resume the print?"
++    text: "Length of an axis is too short.\nThere's an obstacle or bearing issue."
+     id: "CRASH_RECOVERY_AXIS_SHORT"
+     type: "CONNECT"
+     approved: true
+-- 
+2.56.1.windows.1
+

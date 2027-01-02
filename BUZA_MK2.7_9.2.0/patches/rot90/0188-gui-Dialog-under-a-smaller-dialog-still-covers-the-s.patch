@@ -1,0 +1,57 @@
+From bc335cd9a31ee99111cadc54da78522bf74e4576 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 13:30:00 +0100
+Subject: [PATCH 188/189] gui: Dialog under a smaller dialog still covers the
+ screen
+
+A smaller dialog over a full screen one hid the one below as behind it and
+stopped covering the screen with it, so the header and footer of the screen
+were drawn over the dialog below. Dialogs are now looked up by their own
+visible flag, a dialog hidden behind a later one keeps hiding the windows
+under it. Only nested dialogs that do not cover each other whole change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/guiapi/include/window_filter.hpp | 8 ++++++++
+ src/guiapi/src/screen.cpp            | 5 +++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/src/guiapi/include/window_filter.hpp b/src/guiapi/include/window_filter.hpp
+index a3a060b..35e82ed 100644
+--- a/src/guiapi/include/window_filter.hpp
++++ b/src/guiapi/include/window_filter.hpp
+@@ -63,6 +63,14 @@ public:
+     virtual bool operator()(const window_t &win) const override { return win.IsVisible(); };
+ };
+ 
++#if BUZA_ROT90
++/// Visible even when a later dialog hides it: a dialog under another one still covers what is behind it
++class WinFilterHasVisibleFlag : public WinFilter {
++public:
++    virtual bool operator()(const window_t &win) const override { return win.HasVisibleFlag(); };
++};
++#endif
++
+ class WinFilterIntersectingVisible : public WinFilter {
+     Rect16 rect;
+ 
+diff --git a/src/guiapi/src/screen.cpp b/src/guiapi/src/screen.cpp
+index ba02256..871e553 100644
+--- a/src/guiapi/src/screen.cpp
++++ b/src/guiapi/src/screen.cpp
+@@ -63,7 +63,12 @@ void screen_t::hideSubwinsBehindDialogs() {
+     window_t *pEndAbnormal = nullptr;
+ 
+     // find last_normal visible dialog
++#if BUZA_ROT90
++    // also one hidden behind a later smaller dialog (the bubble of buza_item_menu over a list): it still covers the screen
++    WinFilterHasVisibleFlag filter_visible;
++#else
+     WinFilterVisible filter_visible;
++#endif
+     window_t *pLastVisibleDialog;
+     while ((pLastVisibleDialog = findLast(pBeginAbnormal, pEndAbnormal, filter_visible)) != pEndAbnormal) {
+         // hide all conflicting windows
+-- 
+2.56.1.windows.1
+

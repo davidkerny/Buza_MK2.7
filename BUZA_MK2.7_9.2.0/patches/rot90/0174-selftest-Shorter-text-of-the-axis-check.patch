@@ -1,0 +1,28 @@
+From 285556d7fa11a9591e760eaa6d5aeb16d8e95c13 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 11:21:58 +0100
+Subject: [PATCH 174/189] selftest: Shorter text of the axis check
+
+Printer will move in full range. It may vibrate and be noisy.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/wizard/selftest_frame_axis.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/gui/wizard/selftest_frame_axis.cpp b/src/gui/wizard/selftest_frame_axis.cpp
+index 5a624d9..3985041 100644
+--- a/src/gui/wizard/selftest_frame_axis.cpp
++++ b/src/gui/wizard/selftest_frame_axis.cpp
+@@ -29,7 +29,7 @@ static constexpr const char *en_text_axis_test = N_("Checking axes");
+ static constexpr const char *en_text_X_axis = N_("axis");
+ static constexpr const char *en_text_Y_axis = N_("axis");
+ static constexpr const char *en_text_Z_axis = N_("axis");
+-static constexpr const char *en_text_info = N_("During the test, the heatbed, and extruder will move in full range.\n\nPrinter may vibrate and be noisier during homing.");
++static constexpr const char *en_text_info = N_("Printer will move in full range. It may vibrate and be noisy.");
+ 
+ SelftestFrametAxis::SelftestFrametAxis(window_t *parent, PhasesSelftest ph, fsm::PhaseData data)
+     : SelftestFrameNamed(parent, ph, data, _(en_text_axis_test))
+-- 
+2.56.1.windows.1
+

@@ -1,0 +1,159 @@
+From 2df9d4b6d1e523d578df76b7aa2222449b046146 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 13:32:38 +0100
+Subject: [PATCH 182/189] time: hh:mm without strftime, the transfer index
+ without fprintf
+
+strftime() was used only for "%H:%M", "%I:%M %p" (time_tools, the
+clock of Language & time) and " %I:%M %p" (the end of the print on the
+printing screen), and brought newlib's whole second printf (sniprintf,
+_svfprintf_r, _printf_i, ...) and its locale. format_time_of_day() (new,
+src/lang/time_of_day.cpp) writes the same with snprintf of the firmware:
+hours 01-12 / 00-23 with leading zero, AM/PM, the leading space, and
+returns 0 when it does not fit, as strftime. time_tools also takes
+gmtime_r() instead of localtime_r() (see the previous commit).
+
+Proved equal in the emulator (robot/test_uspory.py cas): every minute
+of the day, the four formats, buffer sizes 1-15 = 86 400 cases, the same
+text and return value. Only when the text does not fit (both return 0)
+the rest of the buffer differs: newlib leaves it without the closing
+zero, now it is closed. The firmware's buffers are always big enough.
+
+Transfer::store_transfer_index() wrote the path with fprintf("%s\n"),
+the only fiprintf of the firmware; now two fwrite(), the same bytes.
+
+With the previous commit -8752 B of flash (884712 -> 875960). Gone:
+strftime, __strftime, _C_time_locale, iso_year_adjust, sniprintf,
+_svfiprintf_r, _svfprintf_r, _vfiprintf_r, _vfprintf_r, _printf_i,
+_printf_common, fiprintf.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/time_tools.cpp             |  7 ++++---
+ src/lang/CMakeLists.txt            |  2 +-
+ src/lang/format_print_will_end.cpp |  3 ++-
+ src/lang/time_of_day.cpp           | 16 ++++++++++++++++
+ src/lang/time_of_day.hpp           | 10 ++++++++++
+ src/transfers/transfer.cpp         |  4 +++-
+ 6 files changed, 36 insertions(+), 6 deletions(-)
+ create mode 100644 src/lang/time_of_day.cpp
+ create mode 100644 src/lang/time_of_day.hpp
+
+diff --git a/src/gui/time_tools.cpp b/src/gui/time_tools.cpp
+index 3c4463c..13edd3d 100644
+--- a/src/gui/time_tools.cpp
++++ b/src/gui/time_tools.cpp
+@@ -1,5 +1,6 @@
+ #include "time_tools.hpp"
+ #include <config_store/store_instance.hpp>
++#include <time_of_day.hpp>
+ 
+ namespace time_tools {
+ 
+@@ -74,7 +75,7 @@ bool update_time() {
+     time_t t = get_local_time();
+     struct tm now;
+     if (t != invalid_time) {
+-        localtime_r(&t, &now);
++        gmtime_r(&t, &now); // t already has the offset; TZ is never set, so localtime_r() gave the same
+         new_time.hour = now.tm_hour;
+         new_time.minute = now.tm_min;
+     }
+@@ -89,8 +90,8 @@ bool update_time() {
+         const char *fmt = cached_time.format == TimeFormat::_12h ? "--:-- --" : "--:--";
+         strlcpy(text_buffer, fmt, sizeof(text_buffer));
+     } else {
+-        const char *format_str = (cached_time.format == TimeFormat::_24h) ? "%H:%M" : "%I:%M %p";
+-        strftime(text_buffer, std::size(text_buffer), format_str, &now);
++        // "%H:%M" or "%I:%M %p" as strftime() wrote it
++        format_time_of_day(text_buffer, std::size(text_buffer), now, cached_time.format == TimeFormat::_24h);
+     }
+ 
+     // Time changed and was printed
+diff --git a/src/lang/CMakeLists.txt b/src/lang/CMakeLists.txt
+index 0ad4b19..c559483 100644
+--- a/src/lang/CMakeLists.txt
++++ b/src/lang/CMakeLists.txt
+@@ -1,6 +1,6 @@
+ add_library(
+   lang OBJECT translator.cpp translation_provider_FILE.cpp gettext_string_hash.cpp
+-              format_print_will_end.cpp string_view_utf8.cpp
++              format_print_will_end.cpp string_view_utf8.cpp time_of_day.cpp
+   )
+ 
+ target_link_libraries(lang sysbase::sysbase bsod)
+diff --git a/src/lang/format_print_will_end.cpp b/src/lang/format_print_will_end.cpp
+index 0a1f154..187e561 100644
+--- a/src/lang/format_print_will_end.cpp
++++ b/src/lang/format_print_will_end.cpp
+@@ -1,5 +1,6 @@
+ #include "format_print_will_end.hpp"
+ #include "i18n.h"
++#include "time_of_day.hpp"
+ 
+ // chci, aby fungovalo neco jako:
+ // strftime(pw->text_etime.data(), MAX_END_TIMESTAMP_SIZE, "Today at %H:%M?", &print_end); //@@TODO translate somehow
+@@ -19,7 +20,7 @@ size_t FormatMsgPrintWillEnd::AppendStrftime(char *ptr, size_t maxsize, const tm
+     if (hours24) {
+         return snprintf(ptr, maxsize, " %02d:%02d", timeptr->tm_hour, timeptr->tm_min);
+     } else {
+-        return strftime(ptr, maxsize, " %I:%M %p", timeptr);
++        return format_time_of_day(ptr, maxsize, *timeptr, false, true); // strftime(" %I:%M %p")
+     }
+ }
+ 
+diff --git a/src/lang/time_of_day.cpp b/src/lang/time_of_day.cpp
+new file mode 100644
+index 0000000..54a56bb
+--- /dev/null
++++ b/src/lang/time_of_day.cpp
+@@ -0,0 +1,16 @@
++/// @file
++#include "time_of_day.hpp"
++
++#include <stdio.h>
++
++size_t format_time_of_day(char *buffer, size_t size, const struct tm &tm, bool hours24, bool lead) {
++    const char *const space = lead ? " " : "";
++    int length;
++    if (hours24) {
++        length = snprintf(buffer, size, "%s%02d:%02d", space, tm.tm_hour, tm.tm_min);
++    } else {
++        const int hour12 = (tm.tm_hour == 0 || tm.tm_hour == 12) ? 12 : tm.tm_hour % 12;
++        length = snprintf(buffer, size, "%s%02d:%02d %s", space, hour12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
++    }
++    return (length > 0 && static_cast<size_t>(length) < size) ? length : 0;
++}
+diff --git a/src/lang/time_of_day.hpp b/src/lang/time_of_day.hpp
+new file mode 100644
+index 0000000..80e1b2d
+--- /dev/null
++++ b/src/lang/time_of_day.hpp
+@@ -0,0 +1,10 @@
++/// @file
++#pragma once
++
++#include <stddef.h>
++#include <time.h>
++
++/// The time of day as strftime() writes "%H:%M" (hours24) or "%I:%M %p", with a space in front when lead is set, without
++/// strftime() of newlib. Returns the length, or 0 when it does not fit into size, as strftime().
++/// tm_hour 0..23 and tm_min 0..59, as gmtime_r() gives them.
++size_t format_time_of_day(char *buffer, size_t size, const struct tm &tm, bool hours24, bool lead = false);
+diff --git a/src/transfers/transfer.cpp b/src/transfers/transfer.cpp
+index ba56dc7..a9863fe 100644
+--- a/src/transfers/transfer.cpp
++++ b/src/transfers/transfer.cpp
+@@ -611,6 +611,8 @@ bool Transfer::store_transfer_index(const char *path) {
+         return false;
+     }
+ 
+-    return fprintf(index.get(), "%s\n", path) > 0; // Returns negative on error
++    // The path and a new line, as fprintf(index, "%s\n", path) wrote them, without the printf of newlib
++    const size_t length = strlen(path);
++    return fwrite(path, 1, length, index.get()) == length && fwrite("\n", 1, 1, index.get()) == 1;
+     // auto-closed by unique_file_ptr
+ }
+-- 
+2.56.1.windows.1
+

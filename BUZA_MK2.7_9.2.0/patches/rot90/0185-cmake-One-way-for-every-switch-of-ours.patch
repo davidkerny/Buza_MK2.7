@@ -1,0 +1,468 @@
+From ca71d9e2fc3e42b36b9133c5538cea033eefea49 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 12:52:43 +0100
+Subject: [PATCH 185/189] cmake: One way for every switch of ours
+
+Every on/off BUZA_* switch is now a define_boolean_option read by
+#include <option/buza_x.h> and #if BUZA_X(), like the HAS_* of Prusa,
+also QUIET, DRAW_TIMING, ROT90_SWEMU and SIM_SKIP_INIT. A forgotten
+include is an error instead of a silent 0. BUZA_XY_MOTOR_STEPS is an
+int option. BUZA_FOOTER_1X4 was always BUZA_ROT90 and is gone.
+
+buza_gcode_text.cpp is built with the landscape GUI, Files -> Copy
+here needs it, so BUZA_GCODE_EDITOR=OFF links again.
+
+The default build is byte-identical when the line numbers are kept
+(only __LINE__ of bsod_system() in hal_msp.cpp moves by one).
+
+On master BUZA_SYSVIEW joins the list; BUZA_LOG_INFO stays a define for
+every file, it sets Prusa's LOG_LOWEST_SEVERITY.
+
+(cherry picked from commit 8ae5c9ece7ee338c58336a63415b4d06349f5838)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                               | 56 +++++++++++---------
+ include/guiconfig/GuiDefaults.hpp            |  5 +-
+ include/marlin/Configuration_MINI.h          | 10 ++--
+ src/common/footer_def.hpp                    |  8 +--
+ src/common/footer_eeprom.cpp                 |  2 +-
+ src/device/stm32f4/CMakeLists.txt            |  6 ---
+ src/device/stm32f4/hal_msp.cpp               |  3 +-
+ src/gui/CMakeLists.txt                       |  5 +-
+ src/gui/ScreenFactory.hpp                    |  2 +-
+ src/gui/footer/CMakeLists.txt                |  2 +-
+ src/gui/footer/status_footer.hpp             |  2 +-
+ src/gui/guimain.cpp                          |  3 +-
+ src/gui/screen_menu_footer_settings.cpp      |  2 +-
+ src/gui/wizard/selftest_frame_firstlayer.cpp |  2 +-
+ src/guiapi/src/gui.cpp                       |  3 +-
+ src/guiapi/src/st7789v.cpp                   | 20 ++++---
+ 16 files changed, 64 insertions(+), 67 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index cf537c4..6909294 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -37,18 +37,16 @@ set(BUZA_XY_MOTOR_STEPS "200" CACHE STRING "Buza MK2.7 X/Y motor steps per revol
+ if(NOT BUZA_XY_MOTOR_STEPS MATCHES "^(200|400)$")
+   message(FATAL_ERROR "BUZA_XY_MOTOR_STEPS must be 200 or 400")
+ endif()
+-add_compile_definitions(BUZA_XY_MOTOR_STEPS=${BUZA_XY_MOTOR_STEPS})
++define_int_option(NAME BUZA_XY_MOTOR_STEPS VALUE ${BUZA_XY_MOTOR_STEPS})
+ # BUZA MK2.7: landscape 320x240 GUI, the display of the MINI turned by 90 deg
+ if(PRINTER STREQUAL "MINI")
+   option(BUZA_ROT90 "Buza: rotate MINI display by 90 deg (landscape)" ON)
+ endif()
++# The only global one: the whole GUI is built on it (~440 places). The footer with one line belongs to it, too.
+ add_compile_definitions(BUZA_ROT90=$<BOOL:${BUZA_ROT90}>)
+-if(BUZA_ROT90)
+-  # GUI v2: one footer line, 4 items (nozzle, bed fixed + 2 user slots)
+-  add_compile_definitions(BUZA_FOOTER_1X4=1)
+-endif()
+-# Extra functions, they can be left out when the flash is needed for something else (cmake -DBUZA_BED_MAP=OFF). In the code
+-# #include <option/buza_bed_map.h> and #if BUZA_BED_MAP()
++# Every on/off switch of ours works like the HAS_* ones of Prusa: cmake -DBUZA_BED_MAP=OFF, in the code
++# #include <option/buza_bed_map.h> and #if BUZA_BED_MAP(). A forgotten include is an error, not a silent 0.
++# Extra functions, they can be left out when the flash is needed for something else:
+ include(CMakeDependentOption)
+ cmake_dependent_option(BUZA_BED_MAP "Buza: the measured bed in 3D, Control -> Bed level map" ON "BUZA_ROT90" OFF)
+ cmake_dependent_option(BUZA_BED_MAP_PRINTING "Buza: the same on the printing screen while the bed is measured" ON "BUZA_BED_MAP" OFF)
+@@ -59,28 +57,36 @@ cmake_dependent_option(BUZA_DRYING "Buza: Preheat -> Filament drying, the warm b
+ cmake_dependent_option(BUZA_HOTEND_FAN "Buza: Settings -> Hardware -> Hotend fan, faster than Prusa's 30 %" ON "PRINTER STREQUAL \"MINI\"" OFF)
+ cmake_dependent_option(BUZA_PID "Buza: Settings -> Hardware -> PID of the nozzle and the bed, stored (also M500)" ON "PRINTER STREQUAL \"MINI\"" OFF)
+ option(BUZA_QR_CODES "Buza: all QR codes, without them only the texts stay" ON)
++# SEGGER SystemView and the RTT log are read only by a debugger on the board, as Prusa has them. OFF frees ~4.8 kB of flash,
++# ~2.7 kB of RAM and the hook at every switch of the task.
++option(BUZA_SYSVIEW "Buza: SEGGER SystemView and the RTT log for a debugger, OFF = ~4.8 kB less" ON)
+ # The other way round: nice, but nobody needs it when the flash is full
+ cmake_dependent_option(BUZA_SCREENSHOT "Buza: hold the knob and turn it left = the display is saved to the USB stick" OFF "BUZA_ROT90" ON)
+-foreach(extra BUZA_SCREENSHOT BUZA_DRYING BUZA_HOTEND_FAN BUZA_PID BUZA_BED_MAP BUZA_BED_MAP_PRINTING BUZA_GCODE_EDITOR BUZA_HOME_ICONS BUZA_STALLGUARD_MENU BUZA_QR_CODES)
+-  define_boolean_option(${extra} ${${extra}})
+-endforeach()
+-option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignores MADCTL)" OFF)
+-if(BUZA_ROT90_SWEMU)
+-  add_compile_definitions(BUZA_ROT90_SWEMU=1)
+-endif()
+-option(BUZA_DRAW_TIMING "Buza TEST builds: show redraw time (last/max ms) in the header corner" OFF)
+-if(BUZA_DRAW_TIMING)
+-  add_compile_definitions(BUZA_DRAW_TIMING=1)
+-endif()
++# Only for tests and the simulator, never in a release:
+ option(BUZA_QUIET "Buza TEST builds: the buzzer is disconnected, for testing at night" OFF)
++option(BUZA_DRAW_TIMING "Buza TEST builds: show redraw time (last/max ms) in the header corner" OFF)
++option(BUZA_ROT90_SWEMU "Buza: simulator-only software transpose (MINI404 ignores MADCTL)" OFF)
+ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+-if(BUZA_SIM_SKIP_INIT)
+-  add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+-endif()
+-# SEGGER SystemView and the RTT log are read only by a debugger on the board, as Prusa has them. OFF frees ~4.8 kB of flash,
+-# ~2.7 kB of RAM and the hook at every switch of the task.
+-option(BUZA_SYSVIEW "Buza: SEGGER SystemView and the RTT log for a debugger, OFF = ~4.8 kB less" ON)
+-define_boolean_option(BUZA_SYSVIEW ${BUZA_SYSVIEW})
++foreach(
++  switch
++  BUZA_SCREENSHOT
++  BUZA_DRYING
++  BUZA_HOTEND_FAN
++  BUZA_PID
++  BUZA_BED_MAP
++  BUZA_BED_MAP_PRINTING
++  BUZA_GCODE_EDITOR
++  BUZA_HOME_ICONS
++  BUZA_STALLGUARD_MENU
++  BUZA_QR_CODES
++  BUZA_SYSVIEW
++  BUZA_QUIET
++  BUZA_DRAW_TIMING
++  BUZA_ROT90_SWEMU
++  BUZA_SIM_SKIP_INIT
++  )
++  define_boolean_option(${switch} ${${switch}})
++endforeach()
+ # Info logs of Prusa (serial line, syslog, Save Logs To File, RTT) help hunting bugs, OFF frees ~7.8 kB. It sets Prusa's own
+ # LOG_LOWEST_SEVERITY (logging/log.hpp), so it is a define for every file and not an option header.
+ option(BUZA_LOG_INFO "Buza: info logs of Prusa, OFF = only warnings and errors, ~7.8 kB less" ON)
+diff --git a/include/guiconfig/GuiDefaults.hpp b/include/guiconfig/GuiDefaults.hpp
+index 8c286a8..969c5da 100644
+--- a/include/guiconfig/GuiDefaults.hpp
++++ b/include/guiconfig/GuiDefaults.hpp
+@@ -14,12 +14,9 @@ struct GuiDefaults {
+     // Footer settings
+     static constexpr size_t FooterLines = FOOTER_LINES__;
+     static constexpr size_t FooterIconTextSpace = 3; // space between icon and text of footer item in px
+-#if BUZA_ROT90 && defined(BUZA_FOOTER_1X4)
++#if BUZA_ROT90
+     static constexpr padding_ui8_t FooterPadding = { 4, 6, 4, 2 }; // GUI v2 1x4: one 24 px line, top at y216 (8 px grid), body 24..216
+     static constexpr size_t FooterLinesSpace = 2;
+-#elif BUZA_ROT90
+-    static constexpr padding_ui8_t FooterPadding = { 4, 2, 4, 0 }; // BUZA_ROT90: compact footer, 36 px instead of 48 -> menus show 6 rows; items down to the bottom edge
+-    static constexpr size_t FooterLinesSpace = 2;
+ #else
+     static constexpr padding_ui8_t FooterPadding = { 4, 4, 4, 4 }; // number of edge pixels that will remain black in all cases
+     static constexpr size_t FooterLinesSpace = 8; // space between footer lines
+diff --git a/include/marlin/Configuration_MINI.h b/include/marlin/Configuration_MINI.h
+index 242ee17..691c4e1 100644
+--- a/include/marlin/Configuration_MINI.h
++++ b/include/marlin/Configuration_MINI.h
+@@ -410,18 +410,16 @@
+  */
+ // BUZA: varianta motoru X/Y. 200 = 1.8 deg (puvodni MK3), 400 = 0.9 deg. Nastavuje se z CMake (-DBUZA_XY_MOTOR_STEPS=400).
+ // GT2 remen, 16T reminice (32 mm/ot), X/Y_MICROSTEPS 16 -> 200 krok -> 100 krok/mm, 400 krok -> 200 krok/mm.
+-#ifndef BUZA_XY_MOTOR_STEPS
+-    #define BUZA_XY_MOTOR_STEPS 200
+-#endif
+-#if BUZA_XY_MOTOR_STEPS == 200
++#include <option/buza_xy_motor_steps.h>
++#if BUZA_XY_MOTOR_STEPS() == 200
+     #define BUZA_XY_STEPS_PER_MM 100
+-#elif BUZA_XY_MOTOR_STEPS == 400
++#elif BUZA_XY_MOTOR_STEPS() == 400
+     #define BUZA_XY_STEPS_PER_MM 200
+ #else
+     #error "BUZA_XY_MOTOR_STEPS must be 200 or 400"
+ #endif
+ // BUZA: 0.9 deg motory maji pri vyssich otackach mene momentu -> nizsi limity pro VSECHNY pohyby (i parkovani, sondovani, homing)
+-#if BUZA_XY_MOTOR_STEPS == 400
++#if BUZA_XY_MOTOR_STEPS() == 400
+     #define BUZA_XY_MAX_FEEDRATE 150   // mm/s
+     #define BUZA_XY_ACCEL 1000         // mm/s^2
+     #define BUZA_XY_PROBE_SPEED 6000   // mm/min
+diff --git a/src/common/footer_def.hpp b/src/common/footer_def.hpp
+index cd90471..467d239 100644
+--- a/src/common/footer_def.hpp
++++ b/src/common/footer_def.hpp
+@@ -25,7 +25,7 @@
+ // sadly this must be macros, it is used in preprocessor
+ #if (defined(PRINTER_TYPE) && PRINTER_IS_PRUSA_MINI()) || HAS_MOCK_DISPLAY()
+     #define FOOTER_HAS_LIVE_Z
+-    #if defined(BUZA_FOOTER_1X4) // BUZA_ROT90 GUI v2: one line (nozzle, bed fixed + user slots), 5 of them fit with a proportional font
++    #if BUZA_ROT90 // GUI v2: one line (nozzle, bed fixed + user slots), 5 of them fit with a proportional font
+         #define FOOTER_LINES__          1
+         #define FOOTER_ITEMS_PER_LINE__ 5
+     #else
+@@ -40,7 +40,7 @@
+ #define FOOTER_HAS_TOOL_NR() (EXTRUDERS > 1)
+ 
+ namespace footer {
+-#if defined(BUZA_FOOTER_1X4)
++#if BUZA_ROT90
+ inline constexpr uint8_t default_center_n_and_fewer = 3; // four items go from edge to edge
+ #else
+ inline constexpr uint8_t default_center_n_and_fewer = FOOTER_ITEMS_PER_LINE__ - 1;
+@@ -179,12 +179,12 @@ inline constexpr Record default_items = { { Item::speed,
+     Item::filament } };
+ #endif // FOOTER_LINES__ == 2 && FOOTER_ITEMS_PER_LINE__ == 3
+ 
+-#if defined(BUZA_FOOTER_1X4) // slots 0, 1 are fixed (buza_footer_fixed_slots), the last one is empty until somebody wants it
++#if BUZA_ROT90 // slots 0, 1 are fixed (buza_footer_fixed_slots), the last one is empty until somebody wants it
+ inline constexpr Record default_items = { { Item::nozzle, Item::bed, Item::filament, Item::speed, Item::none } };
+ inline constexpr size_t buza_footer_fixed_slots = 2;
+ #endif
+ 
+-#if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 5 && !defined(BUZA_FOOTER_1X4)
++#if FOOTER_LINES__ == 1 && FOOTER_ITEMS_PER_LINE__ == 5 && !BUZA_ROT90
+ inline constexpr Record default_items = { { Item::nozzle,
+     Item::bed,
+     Item::filament,
+diff --git a/src/common/footer_eeprom.cpp b/src/common/footer_eeprom.cpp
+index 5ea2c5f..fa6357d 100644
+--- a/src/common/footer_eeprom.cpp
++++ b/src/common/footer_eeprom.cpp
+@@ -11,7 +11,7 @@
+ namespace footer::eeprom {
+ 
+ Record stored_settings_as_record() {
+-#if defined(BUZA_FOOTER_1X4)
++#if BUZA_ROT90
+     // owners' rule: nozzle and bed temperature always first, whatever the store says (old 2x3 values sit in slots 0, 1)
+     Record r = config_store().footer_setting.get_all();
+     for (size_t i = 0; i < buza_footer_fixed_slots; ++i) {
+diff --git a/src/device/stm32f4/CMakeLists.txt b/src/device/stm32f4/CMakeLists.txt
+index d147ba3..8a1debe 100644
+--- a/src/device/stm32f4/CMakeLists.txt
++++ b/src/device/stm32f4/CMakeLists.txt
+@@ -4,12 +4,6 @@ target_sources(
+   firmware PRIVATE core_init.cpp hal_msp.cpp interrupts_common.cpp interrupts_helper.cpp
+                    peripherals.cpp peripherals_uart.cpp
+   )
+-if(BUZA_QUIET)
+-  set_source_files_properties(
+-    hal_msp.cpp TARGET_DIRECTORY firmware PROPERTIES COMPILE_DEFINITIONS BUZA_QUIET=1
+-    )
+-endif()
+-
+ if(BOARD STREQUAL "BUDDY")
+   target_sources(firmware PRIVATE interrupts_BUDDY.cpp)
+ elseif(BOARD STREQUAL "XBUDDY")
+diff --git a/src/device/stm32f4/hal_msp.cpp b/src/device/stm32f4/hal_msp.cpp
+index c87bb1b..5464305 100644
+--- a/src/device/stm32f4/hal_msp.cpp
++++ b/src/device/stm32f4/hal_msp.cpp
+@@ -6,6 +6,7 @@
+ #include <device/peripherals.hpp>
+ #include <buddy/priorities_config.h>
+ #include <option/has_burst_stepping.h>
++#include <option/buza_quiet.h>
+ #include <bsod/bsod.h>
+ 
+ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
+@@ -920,7 +921,7 @@ void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim) {
+          * PA0-WKUP     ------> TIM2_CH1
+          */
+         GPIO_InitStruct.Pin = BUZZER_Pin;
+-#if BUZA_QUIET
++#if BUZA_QUIET()
+         GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+         GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+ #else
+diff --git a/src/gui/CMakeLists.txt b/src/gui/CMakeLists.txt
+index ba9a7ce..0d37aab 100644
+--- a/src/gui/CMakeLists.txt
++++ b/src/gui/CMakeLists.txt
+@@ -151,9 +151,10 @@ if(PRINTER STREQUAL "MINI")
+ endif()
+ 
+ if(BUZA_ROT90)
+-  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_titled_screen.cpp buza_info_screens.cpp dialogs/buza_item_dialog.cpp)
++  target_sources(firmware PRIVATE buza_text_button.cpp buza_printing_widgets.cpp buza_text_case.cpp buza_big_thumb.cpp buza_item_menu.cpp buza_file_thumbs.cpp buza_file_title.cpp buza_titled_screen.cpp buza_info_screens.cpp dialogs/buza_item_dialog.cpp
++    buza_gcode_text.cpp) # the editor and Files -> Copy here
+   if(BUZA_GCODE_EDITOR)
+-    target_sources(firmware PRIVATE buza_gcode_text.cpp buza_gcode_commands.cpp buza_pick_list.cpp screen_gcode_editor.cpp)
++    target_sources(firmware PRIVATE buza_gcode_commands.cpp buza_pick_list.cpp screen_gcode_editor.cpp)
+   endif()
+   if(BUZA_BED_MAP)
+     target_sources(firmware PRIVATE buza_bed_view.cpp screen_bed_map.cpp)
+diff --git a/src/gui/ScreenFactory.hpp b/src/gui/ScreenFactory.hpp
+index f153ef6..c2120f3 100644
+--- a/src/gui/ScreenFactory.hpp
++++ b/src/gui/ScreenFactory.hpp
+@@ -13,7 +13,7 @@ class ScreenFactory {
+ 
+ #if PRINTER_IS_PRUSA_XL()
+     using Storage = std::array<uint8_t, 4280>;
+-#elif PRINTER_IS_PRUSA_MINI() && defined(BUZA_FOOTER_1X4)
++#elif PRINTER_IS_PRUSA_MINI() && BUZA_ROT90
+     using Storage = std::array<uint8_t, 4240>; // BUZA: the biggest ones are menus with five items in the footer
+ #elif PRINTER_IS_PRUSA_MINI()
+     using Storage = std::array<uint8_t, 3368>;
+diff --git a/src/gui/footer/CMakeLists.txt b/src/gui/footer/CMakeLists.txt
+index 738dfc3..6b56681 100644
+--- a/src/gui/footer/CMakeLists.txt
++++ b/src/gui/footer/CMakeLists.txt
+@@ -21,7 +21,7 @@ target_sources(
+           ifooter_string_item.cpp
+   )
+ 
+-if(BUZA_ROT90) # BUZA_FOOTER_1X4
++if(BUZA_ROT90) # one footer line
+   target_sources(firmware PRIVATE footer_singleline.cpp)
+ elseif(BOARD IN_LIST BOARDS_WITH_ILI9488)
+   target_sources(firmware PRIVATE footer_singleline.cpp)
+diff --git a/src/gui/footer/status_footer.hpp b/src/gui/footer/status_footer.hpp
+index 5fb32c1..33032f9 100644
+--- a/src/gui/footer/status_footer.hpp
++++ b/src/gui/footer/status_footer.hpp
+@@ -3,7 +3,7 @@
+ #include "gui.hpp"
+ #include <guiconfig/guiconfig.h>
+ 
+-#if HAS_MINI_DISPLAY() && !defined(BUZA_FOOTER_1X4)
++#if HAS_MINI_DISPLAY() && !BUZA_ROT90
+     #include "footer_doubleline.hpp"
+ using StatusFooter = FooterDoubleLine;
+ #else
+diff --git a/src/gui/guimain.cpp b/src/gui/guimain.cpp
+index 98affcd..26c0517 100644
+--- a/src/gui/guimain.cpp
++++ b/src/gui/guimain.cpp
+@@ -1,4 +1,5 @@
+ #include <option/buza_screenshot.h>
++#include <option/buza_sim_skip_init.h>
+ #include "DialogHandler.hpp"
+ #include "display.hpp"
+ #include "gui_time.hpp"
+@@ -165,7 +166,7 @@ void queue_initial_screens() {
+     }
+ #endif
+ 
+-#if BUZA_SIM_SKIP_INIT
++#if BUZA_SIM_SKIP_INIT()
+     // BUZA simulator-only build: skip first-run wizard/network/printer setup to reach the home screen
+     return;
+ #endif
+diff --git a/src/gui/screen_menu_footer_settings.cpp b/src/gui/screen_menu_footer_settings.cpp
+index 76dd28a..01e971a 100644
+--- a/src/gui/screen_menu_footer_settings.cpp
++++ b/src/gui/screen_menu_footer_settings.cpp
+@@ -14,7 +14,7 @@
+ static_assert(std::to_underlying(footer::Item::none) == 0, "Current implementation relies on none being 0");
+ 
+ namespace {
+-#if defined(BUZA_FOOTER_1X4)
++#if BUZA_ROT90
+ // nozzle and bed are fixed in slots 1, 2 (shown grey) -> not offered again for slots 3, 4
+ constexpr bool buza_offered(footer::Item i) { return i != footer::Item::nozzle && i != footer::Item::bed; }
+ constexpr auto menu_item_list = [] {
+diff --git a/src/gui/wizard/selftest_frame_firstlayer.cpp b/src/gui/wizard/selftest_frame_firstlayer.cpp
+index 0f3c22e..49ccf62 100644
+--- a/src/gui/wizard/selftest_frame_firstlayer.cpp
++++ b/src/gui/wizard/selftest_frame_firstlayer.cpp
+@@ -18,7 +18,7 @@ SelftestFrameFirstLayer::SelftestFrameFirstLayer(window_t *parent, PhasesSelftes
+           ,
+           footer::Item::live_z
+ #endif
+-#if HAS_SHEET_PROFILES() && !defined(BUZA_FOOTER_1X4) // BUZA 1x4 footer: only 4 slots
++#if HAS_SHEET_PROFILES() && !BUZA_ROT90 // BUZA: the footer has only 4 slots
+           ,
+           footer::Item::sheets
+ #endif
+diff --git a/src/guiapi/src/gui.cpp b/src/guiapi/src/gui.cpp
+index 2b9f073..5eec368 100644
+--- a/src/guiapi/src/gui.cpp
++++ b/src/guiapi/src/gui.cpp
+@@ -18,6 +18,7 @@
+ #include <timing.h>
+ #include <utils/timing/rate_limiter.hpp>
+ #include <logging/log.hpp>
++#include <option/buza_draw_timing.h>
+ #include "display_hw_checks.hpp"
+ 
+ #include <option/has_anfc.h>
+@@ -163,7 +164,7 @@ void gui_redraw(void) {
+     bool should_sleep = true;
+     if (gui_invalid) {
+         if (gui_redraw_timer.check(now)) {
+-#if BUZA_DRAW_TIMING
++#if BUZA_DRAW_TIMING()
+             // TEST builds only: how long one redraw takes on the real panel, printed in the header corner.
+             // Pepík Cajzl times his šalina rides with a sundial; we use ticks_us like civilised Brno people.
+             static uint32_t buza_max_us, buza_window_ms;
+diff --git a/src/guiapi/src/st7789v.cpp b/src/guiapi/src/st7789v.cpp
+index 0e97082..a18c5e7 100644
+--- a/src/guiapi/src/st7789v.cpp
++++ b/src/guiapi/src/st7789v.cpp
+@@ -1,7 +1,5 @@
+ #include "st7789v.hpp"
+-#ifndef BUZA_ROT90_SWEMU
+-    #define BUZA_ROT90_SWEMU 0
+-#endif
++#include <option/buza_rot90_swemu.h>
+ 
+ #include <common/sys.hpp>
+ #include "cmath_ext.h"
+@@ -25,7 +23,7 @@
+ #define ST7789V_FLG_DMA  0x08 // DMA enabled
+ #define ST7789V_FLG_SAFE 0x20 // SAFE mode (no DMA and safe delay)
+ 
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU()
+     // MV (row/column exchange) + one mirror = 90 deg. 0xA0 = MY|MV, 0x60 = MX|MV (the other direction)
+     #ifndef BUZA_ROT90_MADCTL
+         #define BUZA_ROT90_MADCTL 0xA0 // knob on the RIGHT (verified on printer: 0x60 = knob on the LEFT)
+@@ -34,7 +32,7 @@ constexpr static uint8_t ST7789V_DEF_MADCTL = BUZA_ROT90_MADCTL;
+ #else
+ constexpr static uint8_t ST7789V_DEF_MADCTL = 0xC0; // memory data access control (mirror XY)
+ #endif
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU()
+ static void buza_rot90_learn_madctl();
+ #endif
+ constexpr static uint8_t ST7789V_DEF_COLMOD = 0x05; // interface pixel format (5-6-5, hi-color)
+@@ -279,7 +277,7 @@ void st7789v_cmd_rd(uint8_t cmd, uint8_t *pdata) {
+ }
+ #pragma GCC pop_options
+ 
+-#if BUZA_ROT90_SWEMU
++#if BUZA_ROT90_SWEMU()
+ namespace {
+ extern bool emu_streaming;
+ void emu_feed(const uint8_t *pdata, uint32_t size);
+@@ -290,7 +288,7 @@ void st7789v_wr(uint8_t *pdata, uint16_t size) {
+     if (!(pdata && size)) {
+         return; // null or empty data - return
+     }
+-#if BUZA_ROT90_SWEMU
++#if BUZA_ROT90_SWEMU()
+     if (emu_streaming) {
+         emu_feed(pdata, size);
+         return;
+@@ -352,7 +350,7 @@ static void st7789v_native_raset(uint16_t y, uint16_t cy) {
+     st7789v_cmd(CMD_RASET, data, sizeof(data));
+ }
+ 
+-#if BUZA_ROT90_SWEMU
++#if BUZA_ROT90_SWEMU()
+ // BUZA_ROT90_SWEMU: simulator-only. MINI404 ignores MADCTL (no MV), so the landscape (320x240) frame is
+ // transposed in software onto the native 240x320 panel: logical (x, y) -> native (col = y, row = x).
+ // Each logical row becomes one native column. The screenshot is transposed back on the PC.
+@@ -429,7 +427,7 @@ void st7789v_cmd_ramrd(uint8_t *pdata, uint16_t size) {
+     st7789v_rd(pdata, size);
+ }
+ 
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU()
+ // BUZA_ROT90: the MADCTL readback is unreliable (shifted by a few bits, 1s shifted in - Prusa's accepted values
+ // 0xE0/0xF0/0xF8 are 0xC0 shifted by 1/2/3). The original check knew only 0xC0, so the rotated display was
+ // re-initialised every 2 s (white flash). We accept our value shifted by 0..4 bits plus whatever we actually read
+@@ -486,7 +484,7 @@ static void buza_rot90_learn_madctl() {
+ bool st7789v_is_reset_required() {
+     uint8_t pdata[ST7789V_MAX_COMMAND_READ_LENGHT] = { 0x00 };
+     st7789v_cmd_rd(CMD_MADCTLRD, pdata);
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU()
+     return !buza_known_good(pdata[1]);
+ #else
+     return pdata[1] != 0xE0 && pdata[1] != 0xF0 && pdata[1] != 0xF8;
+@@ -520,7 +518,7 @@ void st7789v_init(void) {
+     st7789v_cmd_madctl(ST7789V_DEF_MADCTL); // memory data access control
+     st7789v_cmd_colmod(ST7789V_DEF_COLMOD); // interface pixel format
+     st7789v_cmd_dispon(); // display on
+-#if BUZA_ROT90 && !BUZA_ROT90_SWEMU
++#if BUZA_ROT90 && !BUZA_ROT90_SWEMU()
+     buza_rot90_learn_madctl();
+ #endif
+     st7789v_delay_ms(10); // 10ms wait
+-- 
+2.56.1.windows.1
+

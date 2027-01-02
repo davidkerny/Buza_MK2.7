@@ -1,0 +1,269 @@
+From 79e12955495a90db3a15af82173e20f2226fd441 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 13:24:01 +0100
+Subject: [PATCH 180/189] segger: SystemView and the RTT log only with
+ BUZA_SYSVIEW
+
+Prusa links SEGGER SystemView and RTT always: FreeRTOSConfig.h calls
+SystemView at every switch of the task, at every creation of a task, in
+~25 trace points of the kernel and around every traced interrupt, and
+all logs went also to an RTT buffer. Only a debugger on the board reads
+any of it.
+
+New option BUZA_SYSVIEW (default OFF, ON brings all of it back):
+- FreeRTOSConfig.h: without it the trace hooks are empty and
+  SEGGER_SYSVIEW_FreeRTOS.h is not included; traceTASK_CREATE still
+  numbers the tasks (uxTaskNumber) as before.
+- TRACED_ISR is BARE_ISR without it (the same handler, no trace calls).
+- main.cpp keeps the DWT cycle counter on, only SEGGER_SYSVIEW_Conf()
+  goes.
+- The RTT log destination and src/segger are built only with it.
+Nothing else in the firmware uses RTT (checked: the other destinations,
+crash dump and heap instrumentation, which is off).
+
+Flash -4816 B (889528 -> 884712), RAM -2768 B (RTT and SystemView
+buffers), and no work at every task switch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                           |  4 ++
+ include/stm32f4_hal/FreeRTOSConfig.h     | 54 +++++++++++++++---------
+ src/CMakeLists.txt                       |  8 +++-
+ src/buddy/logging.cpp                    |  7 ++-
+ src/buddy/main.cpp                       |  5 ++-
+ src/device/stm32f4/interrupts_helper.hpp | 21 ++++++---
+ src/logging/CMakeLists.txt               |  4 +-
+ 7 files changed, 70 insertions(+), 33 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f9a407a..6a3f6b9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,6 +77,10 @@ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+ if(BUZA_SIM_SKIP_INIT)
+   add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+ endif()
++# SEGGER SystemView and the RTT log are read only by a debugger on the board; Prusa links them always (2 kB of flash and a
++# hook at every switch of the task). ON brings them back for debugging.
++option(BUZA_SYSVIEW "Buza: SEGGER SystemView and the RTT log for a debugger" OFF)
++define_boolean_option(BUZA_SYSVIEW ${BUZA_SYSVIEW})
+ # Logs below warning are left out of the firmware for the printer (Prusa keeps info), 8 kB of flash. Warnings and errors
+ # still go to the USB log, syslog and Save Logs To File.
+ if(CMAKE_CROSSCOMPILING AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+diff --git a/include/stm32f4_hal/FreeRTOSConfig.h b/include/stm32f4_hal/FreeRTOSConfig.h
+index 317e5a1..b46f17d 100644
+--- a/include/stm32f4_hal/FreeRTOSConfig.h
++++ b/include/stm32f4_hal/FreeRTOSConfig.h
+@@ -73,6 +73,7 @@
+ #include <device/mcu.h>
+ #include "../include/device/board.h"
+ #include <option/developer_mode.h>
++#include <option/buza_sysview.h>
+ 
+ /*-----------------------------------------------------------
+  * Application specific definitions.
+@@ -87,28 +88,39 @@
+  *----------------------------------------------------------*/
+ 
+ /* Section where include file can be added */
+-#define traceTASK_SWITCHED_IN()                            \
+-                                                           \
+-    if (prvGetTCBFromHandle(NULL) == xIdleTaskHandle) {    \
+-        SEGGER_SYSVIEW_OnIdle();                           \
+-    } else {                                               \
+-        SEGGER_SYSVIEW_OnTaskStartExec((U32)pxCurrentTCB); \
+-    }
++#if BUZA_SYSVIEW()
++    #define traceTASK_SWITCHED_IN()                            \
++                                                               \
++        if (prvGetTCBFromHandle(NULL) == xIdleTaskHandle) {    \
++            SEGGER_SYSVIEW_OnIdle();                           \
++        } else {                                               \
++            SEGGER_SYSVIEW_OnTaskStartExec((U32)pxCurrentTCB); \
++        }
++#endif
+ 
+ #define traceTASK_SWITCHED_OUT()
+ 
+-#define traceTASK_CREATE(tcb)                              \
+-    static int __task_counter = 0;                         \
+-    (tcb)->uxTaskNumber = __task_counter++;                \
+-                                                           \
+-    if (tcb != NULL) {                                     \
+-        SEGGER_SYSVIEW_OnTaskCreate((U32)tcb);             \
+-        SYSVIEW_AddTask((U32)tcb,                          \
+-            &(tcb->pcTaskName[0]),                         \
+-            tcb->uxPriority,                               \
+-            (U32)tcb->pxStack,                             \
+-            ((U32)tcb->pxTopOfStack - (U32)tcb->pxStack)); \
+-    }
++#if BUZA_SYSVIEW()
++    #define traceTASK_CREATE(tcb)                              \
++        static int __task_counter = 0;                         \
++        (tcb)->uxTaskNumber = __task_counter++;                \
++                                                               \
++        if (tcb != NULL) {                                     \
++            SEGGER_SYSVIEW_OnTaskCreate((U32)tcb);             \
++            SYSVIEW_AddTask((U32)tcb,                          \
++                &(tcb->pcTaskName[0]),                         \
++                tcb->uxPriority,                               \
++                (U32)tcb->pxStack,                             \
++                ((U32)tcb->pxTopOfStack - (U32)tcb->pxStack)); \
++        }
++#else
++    /* Without SystemView: the tasks keep their numbers, nothing is traced */
++    #define traceTASK_CREATE(tcb)      \
++        static int __task_counter = 0; \
++        (tcb)->uxTaskNumber = __task_counter++;
++    #define traceISR_ENTER()
++    #define traceISR_EXIT()
++#endif
+ 
+ /* Ensure stdint is only used by the compiler, and not the assembler. */
+ #if defined(__ICCARM__) || defined(__CC_ARM) || defined(__GNUC__)
+@@ -215,6 +227,8 @@ standard names. */
+               to prevent overwriting SysTick_Handler defined within STM32Cube HAL */
+ // #define xPortSysTickHandler SysTick_Handler
+ 
+-#include "SEGGER_SYSVIEW_FreeRTOS.h"
++#if BUZA_SYSVIEW()
++    #include "SEGGER_SYSVIEW_FreeRTOS.h"
++#endif
+ 
+ #endif /* FREERTOS_CONFIG_H */
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 2110e0b..af9d0a0 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -5,7 +5,9 @@ if(BOARD IN_LIST BUDDY_BOARDS)
+   target_include_directories(firmware PRIVATE .)
+ 
+   add_subdirectory(device)
+-  add_subdirectory(segger)
++  if(BUZA_SYSVIEW)
++    add_subdirectory(segger)
++  endif()
+   add_subdirectory(hw)
+   add_subdirectory(logging)
+   add_subdirectory(common)
+@@ -147,7 +149,9 @@ elseif(BOARD STREQUAL "XL_DEV_KIT_XLB")
+   target_include_directories(firmware PRIVATE .)
+ 
+   add_subdirectory(device)
+-  add_subdirectory(segger)
++  if(BUZA_SYSVIEW)
++    add_subdirectory(segger)
++  endif()
+   add_subdirectory(hw)
+   add_subdirectory(logging)
+   add_subdirectory(common)
+diff --git a/src/buddy/logging.cpp b/src/buddy/logging.cpp
+index 8a8bca9..47d085d 100644
+--- a/src/buddy/logging.cpp
++++ b/src/buddy/logging.cpp
+@@ -1,7 +1,10 @@
+ /// @file
+ #include <buddy/logging.hpp>
+ 
+-#include <logging/log_dest_rtt.hpp>
++#include <option/buza_sysview.h>
++#if BUZA_SYSVIEW()
++    #include <logging/log_dest_rtt.hpp>
++#endif
+ #include <logging/log_dest_syslog.hpp>
+ #include <logging/log_dest_usb.hpp>
+ #include <logging/log_dest_file.hpp>
+@@ -10,12 +13,14 @@
+ namespace buddy {
+ 
+ void logging_init() {
++#if BUZA_SYSVIEW() // RTT is read only by a debugger on the board
+     static logging::Destination log_destination_rtt = {
+         .lowest_severity = logging::Severity::debug,
+         .log_event_fn = logging::rtt_log_event,
+         .next = nullptr,
+     };
+     log_destination_register(&log_destination_rtt);
++#endif
+ 
+     static logging::Destination log_destination_syslog = {
+         .lowest_severity = logging::Severity::info,
+diff --git a/src/buddy/main.cpp b/src/buddy/main.cpp
+index f6f385b..207152b 100644
+--- a/src/buddy/main.cpp
++++ b/src/buddy/main.cpp
+@@ -91,6 +91,7 @@
+ #if RTT_METRICS_ENABLED()
+     #include <rtt_metrics_task/rtt_metrics_task.hpp>
+ #endif
++#include <option/buza_sysview.h>
+ 
+ #if BUDDY_ENABLE_CONNECT()
+     #include "connect/run.hpp"
+@@ -723,11 +724,13 @@ static void enable_backup_domain() {
+ }
+ 
+ static void enable_segger_sysview() {
+-    // enable the cycle counter for correct time reporting
++    // enable the cycle counter for correct time reporting (it runs also without SystemView, as it always did)
+     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+ 
++#if BUZA_SYSVIEW()
+     SEGGER_SYSVIEW_Conf();
++#endif
+ }
+ 
+ extern "C" void __libc_init_array(void);
+diff --git a/src/device/stm32f4/interrupts_helper.hpp b/src/device/stm32f4/interrupts_helper.hpp
+index 41f75d4..4c4fe9f 100644
+--- a/src/device/stm32f4/interrupts_helper.hpp
++++ b/src/device/stm32f4/interrupts_helper.hpp
+@@ -1,15 +1,22 @@
+ #pragma once
+ 
+-#include <segger/SEGGER_SYSVIEW_FreeRTOS.h>
++#include <option/buza_sysview.h>
+ #include <stm32f4xx_hal_dma.h>
+ #include <stm32f4xx_hal_uart.h>
+ 
+-#define TRACED_ISR(name, impl, ...) \
+-    extern "C" void name() {        \
+-        traceISR_ENTER();           \
+-        impl(__VA_ARGS__);          \
+-        traceISR_EXIT();            \
+-    }
++#if BUZA_SYSVIEW()
++    #include <segger/SEGGER_SYSVIEW_FreeRTOS.h>
++
++    #define TRACED_ISR(name, impl, ...) \
++        extern "C" void name() {        \
++            traceISR_ENTER();           \
++            impl(__VA_ARGS__);          \
++            traceISR_EXIT();            \
++        }
++#else
++    // Without SystemView nothing traces the interrupts
++    #define TRACED_ISR(name, impl, ...) BARE_ISR(name, impl, __VA_ARGS__)
++#endif
+ 
+ #define BARE_ISR(name, impl, ...) \
+     extern "C" void name() {      \
+diff --git a/src/logging/CMakeLists.txt b/src/logging/CMakeLists.txt
+index d945d17..82226e5 100644
+--- a/src/logging/CMakeLists.txt
++++ b/src/logging/CMakeLists.txt
+@@ -3,8 +3,8 @@ target_include_directories(log_interface INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/i
+ 
+ add_library(logging OBJECT log.cpp log_dest_shared.cpp log_platform.cpp)
+ 
+-# Only these boards register the RTT sink
+-if(BOARD_IS_MASTER_BOARD OR BOARD STREQUAL "DWARF")
++# Only these boards register the RTT sink (BUZA: the master boards only with SystemView, BUZA_SYSVIEW)
++if((BOARD_IS_MASTER_BOARD AND BUZA_SYSVIEW) OR BOARD STREQUAL "DWARF")
+   target_sources(logging PRIVATE log_dest_rtt.cpp)
+   target_link_libraries(logging PRIVATE Segger)
+ endif()
+-- 
+2.56.1.windows.1
+

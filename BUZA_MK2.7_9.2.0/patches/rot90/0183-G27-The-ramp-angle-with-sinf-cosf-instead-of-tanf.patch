@@ -1,0 +1,37 @@
+From 756a9a3dea80e86f8fb2db80907a8d192bcdc4b4 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 13:40:32 +0100
+Subject: [PATCH 183/189] G27: The ramp angle with sinf/cosf instead of tanf
+
+G27 A<angle> was the only user of tanf (with __kernel_tanf 532 B); sinf
+and cosf are in the firmware anyway (G2/G3, the bed view). The slope
+is sin/cos of the same angle. Checked in the emulator against tanf for
+144 020 angles between 0 and 90 degrees: 73 % give the same float, the
+others differ by 1-3 ulp (at most 3.6e-7 of the slope), far below
+anything the Z ramp of the parking move can show.
+
+Flash -512 B (875960 -> 875448).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/marlin_stubs/pause/G27.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/marlin_stubs/pause/G27.cpp b/src/marlin_stubs/pause/G27.cpp
+index 0d3bee6..c49bbc6 100644
+--- a/src/marlin_stubs/pause/G27.cpp
++++ b/src/marlin_stubs/pause/G27.cpp
+@@ -124,7 +124,9 @@ void GcodeSuite::G27() {
+     }
+ 
+     if (auto a = parser.option<float>('A'); a > 0 && a < 90) {
+-        args.z_ramp_slope = tanf(*a * float(M_PI / 180));
++        // tan as sin / cos: sinf and cosf are in the firmware anyway, tanf would add 1 kB (differs by at most 3 ulp)
++        const float angle = *a * float(M_PI / 180);
++        args.z_ramp_slope = sinf(angle) / cosf(angle);
+     }
+ 
+     mapi::home_if_needed_and_park(parking_position, args);
+-- 
+2.56.1.windows.1
+

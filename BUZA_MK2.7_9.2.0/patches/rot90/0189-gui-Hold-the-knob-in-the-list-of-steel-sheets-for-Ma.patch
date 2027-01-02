@@ -1,0 +1,224 @@
+From c494dd047e15e03897316390f3724ed7120de4b1 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 13:30:02 +0100
+Subject: [PATCH 189/189] gui: Hold the knob in the list of steel sheets for
+ Manage
+
+Control > Steel Sheet: holding the knob anywhere in the list opens the same
+bubble as in the file list, with Back and Manage. Manage closes the list and
+opens Settings > Hardware > Steel Sheets. Other select lists keep the hold
+as before (has_hold_menu_ off).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/gui/MItem_steel_sheets.cpp                | 19 +++++++++++++++++++
+ src/gui/MItem_steel_sheets.hpp                |  4 ++++
+ src/gui/buza_item_menu.cpp                    |  2 ++
+ src/gui/buza_item_menu.hpp                    |  5 ++++-
+ src/gui/dialogs/dialog_menu_virtual.cpp       | 17 +++++++++++++++++
+ src/gui/dialogs/dialog_menu_virtual.hpp       |  5 +++++
+ src/gui/menu_item/menu_item_select_menu.cpp   |  7 ++++++-
+ src/gui/menu_item/menu_item_select_menu.hpp   | 10 ++++++++++
+ .../menu_item/menu_item_virtual_submenu.hpp   |  5 +++++
+ 9 files changed, 72 insertions(+), 2 deletions(-)
+
+diff --git a/src/gui/MItem_steel_sheets.cpp b/src/gui/MItem_steel_sheets.cpp
+index cb345dd..f4e3d07 100644
+--- a/src/gui/MItem_steel_sheets.cpp
++++ b/src/gui/MItem_steel_sheets.cpp
+@@ -2,6 +2,10 @@
+ 
+ #include <common/SteelSheets.hpp>
+ #include <common/utils/algorithm_extensions.hpp>
++#if BUZA_ROT90
++    #include <buza_item_menu.hpp>
++    #include <screen_menu_steel_sheets.hpp>
++#endif
+ 
+ /*****************************************************************************/
+ // MI_CURRENT_PROFILE
+@@ -18,6 +22,9 @@ MI_CURRENT_SHEET_PROFILE::MI_CURRENT_SHEET_PROFILE()
+     }
+ 
+     set_current_item(stdext::index_of(items_, SteelSheets::GetActiveSheetIndex()));
++#if BUZA_ROT90
++    has_hold_menu_ = true;
++#endif
+ }
+ 
+ int MI_CURRENT_SHEET_PROFILE::item_count() const {
+@@ -34,3 +41,15 @@ bool MI_CURRENT_SHEET_PROFILE::on_item_selected(const OnItemSelectedArgs &args)
+     SteelSheets::SelectSheet(items_[args.new_index]);
+     return true;
+ }
++
++#if BUZA_ROT90
++bool MI_CURRENT_SHEET_PROFILE::on_hold(Rect16 row) {
++    using enum buza_item_menu::Action;
++    static constexpr std::array actions { return_, manage };
++    if (buza_item_menu::exec(row, GetLabel(), UINT16_MAX, actions) != manage) {
++        return false;
++    }
++    MI_STEEL_SHEETS::open(); // the screen opens when the list is closed
++    return true;
++}
++#endif
+diff --git a/src/gui/MItem_steel_sheets.hpp b/src/gui/MItem_steel_sheets.hpp
+index 2f0456b..c22ea6d 100644
+--- a/src/gui/MItem_steel_sheets.hpp
++++ b/src/gui/MItem_steel_sheets.hpp
+@@ -11,6 +11,10 @@ public:
+ 
+ protected:
+     bool on_item_selected(const OnItemSelectedArgs &args) override;
++#if BUZA_ROT90
++    /// Back, or Manage = Settings > Hardware > Steel Sheets
++    bool on_hold(Rect16 row) override;
++#endif
+ 
+ protected:
+     int item_count_ = 0;
+diff --git a/src/gui/buza_item_menu.cpp b/src/gui/buza_item_menu.cpp
+index 1a0bb02..4de7074 100644
+--- a/src/gui/buza_item_menu.cpp
++++ b/src/gui/buza_item_menu.cpp
+@@ -88,6 +88,8 @@ namespace {
+             return N_("Hide");
+         case Action::show:
+             return N_("Show");
++        case Action::manage:
++            return N_("Manage");
+         case Action::return_:
+             return N_("Back");
+         case Action::sort: // has its own item
+diff --git a/src/gui/buza_item_menu.hpp b/src/gui/buza_item_menu.hpp
+index 38a2db0..a54df09 100644
+--- a/src/gui/buza_item_menu.hpp
++++ b/src/gui/buza_item_menu.hpp
+@@ -1,6 +1,6 @@
+ /// @file
+ /// BUZA_ROT90 landscape GUI v2: menu of one row of a list, a bubble over the list (hold the knob on the row).
+-/// Files: WindowFileBrowser, filaments: screen_preheat.cpp, lines of a G-code: ScreenGcodeEditor.
++/// Files: WindowFileBrowser, filaments: screen_preheat.cpp, lines of a G-code: ScreenGcodeEditor, steel sheets: MI_CURRENT_SHEET_PROFILE.
+ ///
+ /// The display keeps what was drawn on it and the list is not drawn while a dialog is open, so the rows and pictures
+ /// around the bubble simply stay there. No pixels are saved or restored.
+@@ -47,6 +47,9 @@ enum class Action : uint8_t {
+     reorder,
+     hide,
+     show,
++
++    // list of the steel sheets
++    manage, ///< Settings > Hardware > Steel Sheets
+ };
+ 
+ /// At most this many actions fit in the bubble
+diff --git a/src/gui/dialogs/dialog_menu_virtual.cpp b/src/gui/dialogs/dialog_menu_virtual.cpp
+index 0af3794..b227495 100644
+--- a/src/gui/dialogs/dialog_menu_virtual.cpp
++++ b/src/gui/dialogs/dialog_menu_virtual.cpp
+@@ -42,6 +42,23 @@ protected:
+         config.setup_f(index, variant);
+     }
+ 
++#if BUZA_ROT90
++    void windowEvent(window_t *sender, GUI_event_t event, void *param) final {
++        const auto index = focused_item_index();
++        const auto slot = focused_slot();
++        if (event == GUI_event_t::HOLD && config.on_hold && index && slot) {
++            static_cast<GuiEventContext *>(param)->accept();
++            if (config.on_hold(slot_rect(*slot))) {
++                Screens::Access()->close_dialog();
++            } else {
++                move_focus_to_index(*index); // the bubble took it
++            }
++            return;
++        }
++        MenuBase::windowEvent(sender, event, param);
++    }
++#endif
++
+ public:
+     const Config &config;
+     std::optional<int> result;
+diff --git a/src/gui/dialogs/dialog_menu_virtual.hpp b/src/gui/dialogs/dialog_menu_virtual.hpp
+index 6fa6211..2db8d8e 100644
+--- a/src/gui/dialogs/dialog_menu_virtual.hpp
++++ b/src/gui/dialogs/dialog_menu_virtual.hpp
+@@ -29,6 +29,11 @@ struct Config {
+     int item_count;
+     int focused_item = -1;
+     stdext::inplace_function<void(int item_index, ItemVariant &)> setup_f;
++#if BUZA_ROT90
++    /// The knob held anywhere in the menu, \p row = the focused one. Empty = the hold does what it does on the screen.
++    /// \returns true = the menu closes without a choice
++    stdext::inplace_function<bool(Rect16 row)> on_hold = {};
++#endif
+ };
+ 
+ /// Blockingly executes a dialog that shows a menu (WindowMenuVirtual) based on the provided @p configF
+diff --git a/src/gui/menu_item/menu_item_select_menu.cpp b/src/gui/menu_item/menu_item_select_menu.cpp
+index 9b4b54b..d1370df 100644
+--- a/src/gui/menu_item/menu_item_select_menu.cpp
++++ b/src/gui/menu_item/menu_item_select_menu.cpp
+@@ -111,7 +111,7 @@ void MenuItemSelectMenu::click(IWindowMenu &menu) {
+ 
+     case Behavior::select_only:
+     case Behavior::submenu: {
+-        const dialog_menu_virtual::Config cfg {
++        dialog_menu_virtual::Config cfg {
+             .title = GetLabel(),
+             .item_count = item_count() + 1, // + return
+             .focused_item = current_item_ + 1, // + return
+@@ -124,6 +124,11 @@ void MenuItemSelectMenu::click(IWindowMenu &menu) {
+                 }
+             },
+         };
++#if BUZA_ROT90
++        if (has_hold_menu_) {
++            cfg.on_hold = [this](Rect16 row) { return on_hold(row); };
++        }
++#endif
+ 
+         const auto result = dialog_menu_virtual::execute(cfg);
+         if (result.has_value() && result > 0) {
+diff --git a/src/gui/menu_item/menu_item_select_menu.hpp b/src/gui/menu_item/menu_item_select_menu.hpp
+index ae69e02..eb924a0 100644
+--- a/src/gui/menu_item/menu_item_select_menu.hpp
++++ b/src/gui/menu_item/menu_item_select_menu.hpp
+@@ -65,6 +65,16 @@ protected:
+     /// If set, on_item_selected will not be emitted when the already selected item is selected again
+     bool deduplicate_on_item_selected_ : 1 = true;
+ 
++#if BUZA_ROT90
++    /// If set, holding the knob in the list of the items calls on_hold()
++    bool has_hold_menu_ : 1 = false;
++
++    /// The knob held in the list of the items, \p row = the focused one. \returns true = the list closes without a choice
++    virtual bool on_hold([[maybe_unused]] Rect16 row) {
++        return false;
++    }
++#endif
++
+ protected:
+     /// Resolves the value text color (base highlights the focused & enabled item).
+     /// @param base_color color used when the item is not focused & enabled
+diff --git a/src/gui/menu_item/menu_item_virtual_submenu.hpp b/src/gui/menu_item/menu_item_virtual_submenu.hpp
+index 9f2f5ba..97ec6ce 100644
+--- a/src/gui/menu_item/menu_item_virtual_submenu.hpp
++++ b/src/gui/menu_item/menu_item_virtual_submenu.hpp
+@@ -20,6 +20,11 @@ public:
+     }
+ 
+     void click(IWindowMenu &) override {
++        open();
++    }
++
++    /// Opens the same menu as a click on this item
++    static void open() {
+         Screens::Access()->Open(ScreenFactory::ScreenWithArg<ScreenMenuVirtual>(&menu_config));
+     }
+ 
+-- 
+2.56.1.windows.1
+

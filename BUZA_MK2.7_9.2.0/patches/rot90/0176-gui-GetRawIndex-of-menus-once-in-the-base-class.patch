@@ -1,0 +1,77 @@
+From b62de741c3a3a9b12692ee2d7faec5213ceea0ae Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 12:39:48 +0100
+Subject: [PATCH 176/189] gui: GetRawIndex of menus once in the base class
+
+WinMenuContainer<...>::GetRawIndex() was a virtual copy in each of the 35
+menus, byte for byte the same, only calling the virtual GetRawCount() and
+GetItemByRawIndex(). Now it is one non-virtual function of
+IWinMenuContainer with the same loop; the only implementation of the
+interface was WinMenuContainer.
+
+Flash together with the next commit -3208 B (894480 -> 891272); this
+one: 35 x 42 B of code -> 42 B, and a vtable slot less in 35 menus.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/guiapi/include/WinMenuContainer.hpp        | 10 ----------
+ src/guiapi/include/i_window_menu_container.hpp |  2 +-
+ src/guiapi/src/i_window_menu_container.cpp     | 10 ++++++++++
+ 3 files changed, 11 insertions(+), 11 deletions(-)
+
+diff --git a/src/guiapi/include/WinMenuContainer.hpp b/src/guiapi/include/WinMenuContainer.hpp
+index 78ba501..3b9fc55 100644
+--- a/src/guiapi/include/WinMenuContainer.hpp
++++ b/src/guiapi/include/WinMenuContainer.hpp
+@@ -40,14 +40,4 @@ public:
+         }(std::make_index_sequence<sizeof...(T)>());
+         return result;
+     }
+-
+-    virtual int GetRawIndex(IWindowMenuItem &item) const override {
+-        int pos = 0;
+-        for (; pos < GetRawCount(); ++pos) {
+-            if (GetItemByRawIndex(pos) == &item) {
+-                break;
+-            }
+-        }
+-        return pos;
+-    }
+ };
+diff --git a/src/guiapi/include/i_window_menu_container.hpp b/src/guiapi/include/i_window_menu_container.hpp
+index dd6994f..2374f0d 100644
+--- a/src/guiapi/include/i_window_menu_container.hpp
++++ b/src/guiapi/include/i_window_menu_container.hpp
+@@ -27,7 +27,7 @@ public:
+ public:
+     virtual int GetRawCount() const = 0;
+     virtual IWindowMenuItem *GetItemByRawIndex(int pos) const = 0;
+-    virtual int GetRawIndex(IWindowMenuItem &item) const = 0; // returns count if item is not member of container
++    int GetRawIndex(IWindowMenuItem &item) const; // returns count if item is not member of container
+ 
+     Node FindFirstVisible() const;
+     Node FindNextVisible(Node prev) const;
+diff --git a/src/guiapi/src/i_window_menu_container.cpp b/src/guiapi/src/i_window_menu_container.cpp
+index 66776d2..cf38896 100644
+--- a/src/guiapi/src/i_window_menu_container.cpp
++++ b/src/guiapi/src/i_window_menu_container.cpp
+@@ -43,6 +43,16 @@ IWinMenuContainer::Node IWinMenuContainer::FindNextVisible(Node prev) const {
+     return Node::Empty();
+ }
+ 
++int IWinMenuContainer::GetRawIndex(IWindowMenuItem &item) const {
++    int pos = 0;
++    for (; pos < GetRawCount(); ++pos) {
++        if (GetItemByRawIndex(pos) == &item) {
++            break;
++        }
++    }
++    return pos;
++}
++
+ IWindowMenuItem *IWinMenuContainer::GetItemByVisibleIndex(int pos) const {
+     for (Node i = FindFirstVisible(); i.HasValue(); i = FindNextVisible(i)) {
+         if (i.visible_index == pos) {
+-- 
+2.56.1.windows.1
+

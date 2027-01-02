@@ -1,0 +1,674 @@
+From eb307bbe2408e5c1a7dfc7cd7b97674983ebea36 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 12:42:57 +0100
+Subject: [PATCH 187/189] gui: Axes in 3D on the printing screen while the
+ printer homes
+
+G28 draws the empty bed with its cage and the homed axis as a band that
+shrinks towards the endstop, a retry in another colour, homed axes white.
+The probing of G29 that follows flashes each new point on the same bed.
+Marlin reports the axis, attempt and touches in buza_homing (motion.cpp).
+BUZA_HOMING_VIEW, ON with BUZA_BED_MAP_PRINTING, no menu item.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                          |   2 +
+ lib/Marlin/Marlin/src/module/motion.cpp |  26 ++++
+ src/common/buza_bed_heights.hpp         |   4 +-
+ src/common/buza_homing.hpp              |  19 +++
+ src/gui/buza_bed_view.cpp               | 158 ++++++++++++++++++++++--
+ src/gui/buza_bed_view.hpp               |  51 +++++++-
+ src/gui/screen_bed_map.cpp              | 109 +++++++++++++++-
+ src/gui/screen_bed_map.hpp              |  16 +++
+ 8 files changed, 368 insertions(+), 17 deletions(-)
+ create mode 100644 src/common/buza_homing.hpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6909294..69c3de1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -50,6 +50,7 @@ add_compile_definitions(BUZA_ROT90=$<BOOL:${BUZA_ROT90}>)
+ include(CMakeDependentOption)
+ cmake_dependent_option(BUZA_BED_MAP "Buza: the measured bed in 3D, Control -> Bed level map" ON "BUZA_ROT90" OFF)
+ cmake_dependent_option(BUZA_BED_MAP_PRINTING "Buza: the same on the printing screen while the bed is measured" ON "BUZA_BED_MAP" OFF)
++cmake_dependent_option(BUZA_HOMING_VIEW "Buza: the axes in 3D on the printing screen while the printer homes, on the same bed" ON "BUZA_BED_MAP_PRINTING" OFF)
+ cmake_dependent_option(BUZA_GCODE_EDITOR "Buza: editor of G-codes on the printer" ON "BUZA_ROT90" OFF)
+ cmake_dependent_option(BUZA_HOME_ICONS "Buza: the second look of the home screen, Icons" ON "BUZA_ROT90" OFF)
+ option(BUZA_STALLGUARD_MENU "Buza: sensitivity of homing and Crash Detection in Experimental (MINI)" ON)
+@@ -75,6 +76,7 @@ foreach(
+   BUZA_PID
+   BUZA_BED_MAP
+   BUZA_BED_MAP_PRINTING
++  BUZA_HOMING_VIEW
+   BUZA_GCODE_EDITOR
+   BUZA_HOME_ICONS
+   BUZA_STALLGUARD_MENU
+diff --git a/lib/Marlin/Marlin/src/module/motion.cpp b/lib/Marlin/Marlin/src/module/motion.cpp
+index 3ab6676..159a08e 100644
+--- a/lib/Marlin/Marlin/src/module/motion.cpp
++++ b/lib/Marlin/Marlin/src/module/motion.cpp
+@@ -97,6 +97,10 @@
+ 
+ #include <serial_logging_disabler.hpp>
+ #include <raii/auto_restore.hpp>
++#include <option/buza_homing_view.h>
++#if BUZA_HOMING_VIEW()
++  #include <buza_homing.hpp>
++#endif
+ 
+ #define XYZ_CONSTS(T, NAME, OPT) const PROGMEM XYZval<T> NAME##_P = { X_##OPT, Y_##OPT, Z_##OPT }
+ 
+@@ -1119,6 +1123,15 @@ bool homeaxis(const AxisEnum axis, const feedRate_t fr_mm_s, bool invert_home_di
+   // clear the axis state while running
+   axes_home_level[axis] = AxisHomeLevel::not_homed;
+ 
++  #if BUZA_HOMING_VIEW()
++    // The printing screen draws the axes while they home, see buza_homing.hpp
++    buza_homing.axis = axis;
++    buza_homing.active = true;
++    struct BuzaHomingEnd {
++      ~BuzaHomingEnd() { buza_homing.active = false; }
++    } buza_homing_end;
++  #endif
++
+   #if HAS_CRASH_DETECTION()
+     crash_s.not_for_replay();
+     Crash_Temporary_Deactivate ctd;
+@@ -1175,6 +1188,10 @@ bool homeaxis(const AxisEnum axis, const feedRate_t fr_mm_s, bool invert_home_di
+           planner.synchronize();
+         }
+ 
++        #if BUZA_HOMING_VIEW()
++          buza_homing.attempt = attempt;
++          buza_homing.touches = 0;
++        #endif
+         probe_offset = homeaxis_single_run(axis, axis_home_dir, fr_mm_s, invert_home_dir, homing_z_with_probe, attempt) * static_cast<float>(axis_home_dir);
+       }
+     if (planner.draining()) {
+@@ -1288,7 +1305,13 @@ float homeaxis_single_run(const HomeAxisSingleRunArgs &args) {
+     }
+   #endif // ENABLED(MOVE_BACK_BEFORE_HOMING)
+ 
++  #if BUZA_HOMING_VIEW()
++    buza_homing.start = planner.get_axis_position_mm(axis);
++  #endif
+   do_homing_move(axis, 1.5f * max_length(axis) * axis_home_dir, real_fr_mm_s, false, homing_z_with_probe);
++  #if BUZA_HOMING_VIEW()
++    ++buza_homing.touches;
++  #endif
+ 
+   // When homing Z with probe respect probe clearance
+   float bump = axis_home_dir * (
+@@ -1345,6 +1368,9 @@ float homeaxis_single_run(const HomeAxisSingleRunArgs &args) {
+     }
+ 
+     do_homing_move(axis, 2 * bump, bump_feedrate, false, homing_z_with_probe);
++    #if BUZA_HOMING_VIEW()
++      ++buza_homing.touches;
++    #endif
+ 
+     steps_after_bump[i] = stepper.position_from_startup(axis);
+   }
+diff --git a/src/common/buza_bed_heights.hpp b/src/common/buza_bed_heights.hpp
+index 2a86170..a9c24e4 100644
+--- a/src/common/buza_bed_heights.hpp
++++ b/src/common/buza_bed_heights.hpp
+@@ -16,6 +16,7 @@ struct BuzaBedHeights {
+ 
+     std::array<int16_t, points * points> um; ///< [y * points + x], the first one is front left
+     uint8_t changes; ///< another number = something has changed
++    uint8_t last_point; ///< index of \p um the probe measured last, it flashes white on the printing screen
+ 
+     void forget() {
+         um.fill(unknown);
+@@ -23,7 +24,8 @@ struct BuzaBedHeights {
+     }
+ 
+     void set(int x, int y, float mm) {
+-        um[y * points + x] = std::clamp<long>(lroundf(mm * 1000), unknown + 1, INT16_MAX);
++        last_point = y * points + x;
++        um[last_point] = std::clamp<long>(lroundf(mm * 1000), unknown + 1, INT16_MAX);
+         ++changes;
+     }
+ 
+diff --git a/src/common/buza_homing.hpp b/src/common/buza_homing.hpp
+new file mode 100644
+index 0000000..d881f2b
+--- /dev/null
++++ b/src/common/buza_homing.hpp
+@@ -0,0 +1,19 @@
++/// @file
++/// What the homing of Marlin is doing, for the axes in 3D on the printing screen (BUZA_HOMING_VIEW).
++///
++/// Marlin writes it in homeaxis(), the GUI only reads it. Bytes and one float, no lock: a torn read shows one wrong frame.
++/// Where the head started is known only when the endstop stops it, until then the GUI draws where it can be.
++/// Pepik Cajzl homes the same way: he walks until he hits the door of the pub, only then he knows where he was.
++#pragma once
++
++#include <cstdint>
++
++struct BuzaHoming {
++    float start = 0; ///< [mm] native position of the axis when its fast move towards the endstop began
++    uint8_t axis = 0; ///< X 0, Y 1, Z 2
++    uint8_t attempt = 0; ///< 0 = the first one
++    uint8_t touches = 0; ///< the endstop or PINDA switched so many times in this attempt
++    bool active = false; ///< homeaxis() runs
++};
++
++inline BuzaHoming buza_homing;
+diff --git a/src/gui/buza_bed_view.cpp b/src/gui/buza_bed_view.cpp
+index 1a0efca..25e4eef 100644
+--- a/src/gui/buza_bed_view.cpp
++++ b/src/gui/buza_bed_view.cpp
+@@ -80,6 +80,7 @@ public:
+         top,
+         side, ///< darker
+         unmeasured,
++        flash, ///< white, the probe has just touched it
+     };
+ 
+     Canvas(Columns columns, int top, uint16_t *pixels)
+@@ -117,7 +118,8 @@ public:
+                 if (x >= left_) {
+                     const uint16_t top = colours[colour >> 16];
+                     at(x, y) = kind == Kind::top ? top : kind == Kind::side ? half_as_bright(top)
+-                                                                            : unmeasured_colour;
++                        : kind == Kind::unmeasured                          ? unmeasured_colour
++                                                                            : white;
+                 }
+             }
+         }
+@@ -160,6 +162,48 @@ public:
+         }
+     }
+ 
++#if BUZA_HOMING_VIEW()
++    /// A line \p width px wide. With \p dash a dash and a gap of so many px, moved by \p phase towards \p a.
++    /// \param fade towards black at \p b
++    void stroke(Point a, Point b, uint16_t colour, int width = 1, int dash = 0, int phase = 0, bool fade = false) {
++        if (misses(std::min(a.y, b.y) - width, std::max(a.y, b.y) + width)) {
++            return;
++        }
++        const int dx = b.x - a.x, dy = b.y - a.y;
++        const int steps = std::max({ std::abs(dx), std::abs(dy), 1 });
++        const bool is_flat = std::abs(dx) >= std::abs(dy); // the width goes across
++        for (int i = 0; i <= steps; ++i) {
++            if (dash && (i + phase) / dash % 2) {
++                continue;
++            }
++            const uint16_t ink = fade ? mix(colour, black, i * 32 / steps) : colour;
++            const int x = a.x + dx * i / steps, y = a.y + dy * i / steps;
++            for (int w = -width / 2; w <= (width - 1) / 2; ++w) {
++                if (uint16_t *pixel = find(is_flat ? x : x + w, is_flat ? y + w : y)) {
++                    *pixel = ink;
++                }
++            }
++        }
++    }
++
++    /// A round dot, or only its edge
++    void circle(Point middle, int radius, uint16_t colour, bool is_filled) {
++        if (misses(middle.y - radius, middle.y + radius)) {
++            return;
++        }
++        for (int y = -radius; y <= radius; ++y) {
++            for (int x = -radius; x <= radius; ++x) {
++                const int distance = x * x + y * y;
++                if (distance <= radius * radius + radius && (is_filled || distance >= radius * radius - radius)) {
++                    if (uint16_t *pixel = find(middle.x + x, middle.y + y)) {
++                        *pixel = colour;
++                    }
++                }
++            }
++        }
++    }
++#endif
++
+     /// The display wants the other byte first
+     void finish() {
+         for (int i = 0; i < rows * (right_ - left_); ++i) {
+@@ -187,14 +231,14 @@ private:
+ };
+ 
+ BuzaBedView::BuzaBedView(int16_t width, int16_t height, const BuzaBedHeights &heights, const font_data::Font *font)
+-    : heights_(heights)
++    : heights_(&heights)
+     , font_(font)
+     , width_(width)
+     , height_(height) {
+ }
+ 
+ void BuzaBedView::update() {
+-    range_ = heights_.range();
++    range_ = heights_->range();
+     place();
+ }
+ 
+@@ -207,7 +251,18 @@ void BuzaBedView::turn(int steps) {
+ }
+ 
+ int BuzaBedView::height_of(int x, int y) const {
+-    return is_measured(x, y) ? heights_.um[y * points + x] - range_.lowest : (range_.highest - range_.lowest) / 2;
++    return is_measured(x, y) ? heights_->um[y * points + x] - range_.lowest : (range_.highest - range_.lowest) / 2;
++}
++
++BuzaBedView::Point BuzaBedView::project(float right, float back, float up) const {
++    const float eye_distance = (is_from_front() ? from_front : from_side).eye_distance;
++    const float turned_right = right * cosine_ - back * sine_;
++    const float turned_back = right * sine_ + back * cosine_;
++    const float zoom = scale_ * eye_distance / (eye_distance + turned_back * tilt_cosine - up * tilt_sine);
++    return {
++        static_cast<int16_t>(width_ / 2 + lroundf(zoom * turned_right)),
++        static_cast<int16_t>(lroundf(middle_ - zoom * (turned_back * tilt_sine + up * tilt_cosine))),
++    };
+ }
+ 
+ void BuzaBedView::place() {
+@@ -217,7 +272,7 @@ void BuzaBedView::place() {
+     eye_x_ = vertices / 2 + lroundf(eye * sine_ / half_width);
+     eye_y_ = vertices / 2 + lroundf(eye * cosine_ / half_depth);
+     scale_ = std::min((width_ / 2 - margin) / look.side, (height_ - 2 * margin) / (look.top + look.bottom));
+-    const float middle = height_ / 2 + scale_ * (look.top - look.bottom) / 2;
++    middle_ = height_ / 2 + scale_ * (look.top - look.bottom) / 2;
+     const int difference = range_.highest - range_.lowest;
+     const int range = std::max(difference, full_range);
+     const float lift = look.flat_lift + (look.hilly_lift - look.flat_lift) * std::min(range, hilly_range) / hilly_range;
+@@ -236,15 +291,11 @@ void BuzaBedView::place() {
+         const Along x = along(i % vertices), y = along(i / vertices);
+ 
+         const int height = (height_of(x.before, y.before) + height_of(x.behind, y.before) + height_of(x.before, y.behind) + height_of(x.behind, y.behind)) / 4;
+-        const float right = x.place * half_width, back = y.place * half_depth;
+         const float up = x.is_ground || y.is_ground ? -thickness : lift * height / range;
+-
+-        const float turned_right = right * cosine_ - back * sine_;
+-        const float turned_back = right * sine_ + back * cosine_;
+-        const float zoom = scale_ * look.eye_distance / (look.eye_distance + turned_back * tilt_cosine - up * tilt_sine);
++        const Point point = project(x.place * half_width, y.place * half_depth, up);
+         surface_[i] = {
+-            .x = static_cast<int16_t>(width_ / 2 + lroundf(zoom * turned_right)),
+-            .y = static_cast<uint8_t>(lroundf(middle - zoom * (turned_back * tilt_sine + up * tilt_cosine))),
++            .x = point.x,
++            .y = static_cast<uint8_t>(point.y),
+             .colour = static_cast<uint8_t>(std::clamp(32 + (height - difference / 2) * high / range, low, high)),
+         };
+     }
+@@ -262,6 +313,11 @@ void BuzaBedView::draw(Columns columns, int top, uint16_t *pixels) const {
+     if (font_) {
+         draw_numbers(canvas);
+     }
++#if BUZA_HOMING_VIEW()
++    if (homing_) {
++        draw_homing(canvas);
++    }
++#endif
+     canvas.finish();
+ }
+ 
+@@ -282,7 +338,9 @@ void BuzaBedView::draw_surface(Canvas &canvas) const {
+             // There is a measured point inside of four fields, the ones around the edge are the sides
+             const auto point_at = [](int field) { return std::clamp((field - 1) / 2, 0, points - 1); };
+             const bool is_side = i == 0 || j == 0 || i == last || j == last;
++            const int point = point_at(j) * points + point_at(i);
+             const auto kind = !is_measured(point_at(i), point_at(j)) ? Canvas::Kind::unmeasured : is_side ? Canvas::Kind::side
++                : point == flash_                                                                         ? Canvas::Kind::flash
+                                                                                                           : Canvas::Kind::top;
+             canvas.triangle(a, b, c, kind);
+             canvas.triangle(a, c, d, kind);
+@@ -309,7 +367,7 @@ void BuzaBedView::draw_numbers(Canvas &canvas) const {
+         canvas.text(ground.x - text_width / 2 + static_cast<int>(30 * sine_), bottom - font.h, front_text, light, font);
+     }
+     for (int i = 0; i < points * points; ++i) {
+-        const int height = heights_.um[i];
++        const int height = heights_->um[i];
+         if (height == BuzaBedHeights::unknown || !(is_from_front() || i == range_.lowest_point || i == range_.highest_point)) {
+             continue;
+         }
+@@ -332,3 +390,77 @@ void BuzaBedView::draw_numbers(Canvas &canvas) const {
+         canvas.text(left, top, text, ink, font);
+     }
+ }
++
++#if BUZA_HOMING_VIEW()
++void BuzaBedView::draw_homing(Canvas &canvas) const {
++    const Homing &homing = *homing_;
++    constexpr uint16_t orange = rgb565(0xF8651B), stop = rgb565(0xFF8A70); // what is going on now, a retry
++    constexpr uint16_t cage = rgb565(0x343438), dim = rgb565(0x4A4A4E), dim_letter = rgb565(0x6A6A6E);
++    constexpr float z_height = 0.5f; ///< of the radius of the bed: Z at about a half of its length, the bed gets the pixels
++
++    // Parts of the axes, the endstops are in the front left corner of the bed
++    const auto at = [this](float x, float y, float z) {
++        return project((2 * x - 1) * 1.05f * half_width, (2 * y - 1) * 1.05f * half_depth, z * z_height);
++    };
++    const auto on_axis = [&at](int axis, float part) {
++        return at(axis == 0 ? part : 0, axis == 1 ? part : 0, axis == 2 ? part : 0);
++    };
++    const auto shifted = [](Point point, int x, int y) {
++        return Point { static_cast<int16_t>(point.x + x), static_cast<int16_t>(point.y + y) };
++    };
++
++    // The box the nozzle can reach, barely visible, only for the depth
++    for (int corner = 0; corner < 8; ++corner) {
++        for (int bit = 1; bit < 8; bit <<= 1) {
++            if (!(corner & bit)) {
++                const int other = corner | bit;
++                canvas.stroke(at(corner & 1, corner >> 1 & 1, corner >> 2), at(other & 1, other >> 1 & 1, other >> 2), cage);
++            }
++        }
++    }
++
++    const Point zero = at(0, 0, 0);
++    const uint16_t active = homing.retry ? stop : orange;
++    for (int axis = 0; axis < 3; ++axis) {
++        const Point end = on_axis(axis, 1);
++        const int dx = end.x - zero.x, dy = end.y - zero.y, length = std::max({ std::abs(dx), std::abs(dy), 1 });
++        const bool is_homed = (homing.homed >> axis & 1) || axis == homing.found;
++        uint16_t letter = is_homed ? white : dim_letter;
++        if (axis == homing.found && homing.grow < 1) {
++            // The axis grows white from the endstop, a ring pops out of it, a small one where the head started
++            canvas.stroke(zero, on_axis(axis, homing.grow), white);
++            canvas.circle(zero, 2 + static_cast<int>(8 * homing.grow), white, false);
++            canvas.circle(on_axis(axis, homing.start), 2, white, false);
++        } else if (axis == homing.axis && !is_homed) {
++            // The head is somewhere in the band, the dashes flow towards the endstop, the planned move goes on past it
++            const Point band = on_axis(axis, homing.band);
++            canvas.stroke(zero, band, mix(black, active, 10), 5);
++            canvas.stroke(zero, band, active, 1, 3, homing.dash);
++            canvas.circle(band, 1, active, true);
++            canvas.stroke(zero, on_axis(axis, -0.5f), active, 1, 2, homing.dash, true);
++            const int across_x = -dy * 5 / length, across_y = dx * 5 / length; // the endstop, a white bar across the axis
++            canvas.stroke(shifted(zero, -across_x, -across_y), shifted(zero, across_x, across_y), white, 2);
++            letter = active;
++        } else {
++            canvas.stroke(zero, end, is_homed ? white : dim, 1, is_homed ? 0 : 3);
++        }
++        if (letters_) {
++            const char name = "XYZ"[axis];
++            canvas.text(end.x + 8 * dx / length - letters_->w / 2, end.y + 8 * dy / length - letters_->h / 2, std::string_view(&name, 1), letter, *letters_);
++        }
++    }
++
++    // The nozzle, only where the printer knows it
++    if ((homing.homed & 3) == 3) {
++        const Point nozzle = at(homing.nozzle[0], homing.nozzle[1], 0);
++        canvas.stroke(shifted(nozzle, -3, 0), shifted(nozzle, 3, 0), white);
++        canvas.stroke(shifted(nozzle, 0, -2), shifted(nozzle, 0, 2), white);
++        if (homing.flash) {
++            canvas.circle(nozzle, 4, white, true); // PINDA has just switched
++        }
++        if (homing.homed & 4) {
++            canvas.circle(at(homing.nozzle[0], homing.nozzle[1], homing.nozzle[2]), 2, white, true);
++        }
++    }
++}
++#endif
+diff --git a/src/gui/buza_bed_view.hpp b/src/gui/buza_bed_view.hpp
+index 50c31de..8f53c31 100644
+--- a/src/gui/buza_bed_view.hpp
++++ b/src/gui/buza_bed_view.hpp
+@@ -11,6 +11,7 @@
+ 
+ #include <common/buza_bed_heights.hpp>
+ #include <font_data/font_data.hpp>
++#include <option/buza_homing_view.h>
+ 
+ class BuzaBedView {
+ public:
+@@ -23,6 +24,38 @@ public:
+     /// Needed before anything else
+     void update();
+ 
++    /// Another source of the heights, e.g. a bed nobody measured yet. Not copied.
++    void set_heights(const BuzaBedHeights &heights) {
++        heights_ = &heights;
++        update();
++    }
++
++    /// The field of this point is white, the probe has just touched it. -1 = none
++    void set_flash(int point) { flash_ = point; }
++
++#if BUZA_HOMING_VIEW()
++    /// The axes over the bed while the printer homes, see buza_homing.hpp. A position is a part of the axis, 0 = the endstop.
++    struct Homing {
++        float nozzle[3]; ///< valid on the homed axes
++        float band; ///< the head is somewhere in [0, band] of the homing axis
++        float start; ///< where the homing axis started, known once its endstop has switched
++        float grow; ///< 0 to 1, the axis just found grows white
++        uint8_t homed; ///< bit of each homed axis
++        int8_t axis; ///< homing now, -1 = none
++        int8_t found; ///< its endstop has switched in this attempt, it grows white; -1 = none
++        uint8_t dash; ///< phase of the dashes that flow towards the endstop [px]
++        bool retry; ///< another attempt, in the colour of Stop
++        bool flash; ///< PINDA has just switched
++    };
++
++    /// \param homing nullptr = only the bed. Not copied.
++    /// \param letters font of X Y Z
++    void set_homing(const Homing *homing, const font_data::Font *letters) {
++        homing_ = homing;
++        letters_ = letters;
++    }
++#endif
++
+     static constexpr int step = 2; ///< [degree]
+ 
+     /// Turns the bed
+@@ -58,7 +91,7 @@ private:
+     /// Seen from the front there is room for all heights, else only the highest and the lowest one are written on it
+     bool is_from_front() const { return font_ && angle_ == 0; }
+ 
+-    bool is_measured(int x, int y) const { return heights_.um[y * points + x] != BuzaBedHeights::unknown; }
++    bool is_measured(int x, int y) const { return heights_->um[y * points + x] != BuzaBedHeights::unknown; }
+ 
+     /// \returns the height above the lowest point [um]
+     int height_of(int x, int y) const;
+@@ -66,10 +99,22 @@ private:
+     /// Puts everything to its place in the picture
+     void place();
+ 
++    struct Point {
++        int16_t x, y;
++    };
++    /// Where a place of the 3D space is in the picture. The radius of the bed is 1, \p up 0 is its top.
++    Point project(float right, float back, float up) const;
++
+     void draw_surface(Canvas &canvas) const;
+     void draw_numbers(Canvas &canvas) const;
++#if BUZA_HOMING_VIEW()
++    void draw_homing(Canvas &canvas) const;
++
++    const Homing *homing_ = nullptr;
++    const font_data::Font *letters_ = nullptr;
++#endif
+ 
+-    const BuzaBedHeights &heights_;
++    const BuzaBedHeights *heights_;
+     const font_data::Font *const font_;
+     const int16_t width_;
+     const int16_t height_;
+@@ -77,9 +122,11 @@ private:
+     BuzaBedHeights::Range range_;
+ 
+     uint8_t angle_ = 0; ///< [step]
++    int8_t flash_ = -1; ///< point
+     float sine_ = 0;
+     float cosine_ = 1;
+     float scale_ = 0; ///< [px], of the radius of the bed
++    float middle_ = 0; ///< [px], row of the middle of the bed
+     int16_t eye_x_ = 0; ///< [vertex], it can be far away from the bed
+     int16_t eye_y_ = 0;
+ 
+diff --git a/src/gui/screen_bed_map.cpp b/src/gui/screen_bed_map.cpp
+index 1626d4c..b084ea8 100644
+--- a/src/gui/screen_bed_map.cpp
++++ b/src/gui/screen_bed_map.cpp
+@@ -19,6 +19,12 @@
+ 
+ #include "MItem_tools.hpp"
+ 
++#if BUZA_HOMING_VIEW()
++    #include <common/buza_homing.hpp>
++    #include <config_store/store_c_api.h>
++    #include <timing.h>
++#endif
++
+ namespace {
+ constexpr Rect16 bed_rect(6, GuiDefaults::HeaderHeight + 3, 308, 156);
+ constexpr int all_points = BuzaBedHeights::points * BuzaBedHeights::points;
+@@ -176,6 +182,86 @@ BuzaPrintPicture::BuzaPrintPicture(window_t *parent, Rect16 rect)
+     view_.turn(corner);
+ }
+ 
++#if BUZA_HOMING_VIEW()
++namespace {
++/// The bed before the probe touches it, the homing is drawn over it
++constexpr BuzaBedHeights nobody_measured = [] {
++    BuzaBedHeights heights {};
++    heights.um.fill(BuzaBedHeights::unknown);
++    return heights;
++}();
++constexpr uint32_t frame_ms = 80; ///< 12 pictures a second, one takes about 20 ms
++constexpr uint32_t grow_ms = 550;
++constexpr uint32_t flash_ms = 400; ///< white after PINDA switched
++} // namespace
++
++bool BuzaPrintPicture::update_homing(bool has_new_heights) {
++    const BuzaHoming homing = buza_homing; // a copy, Marlin changes it meanwhile
++    const auto command = marlin_vars().gcode_command.get();
++    const uint32_t now = ticks_ms();
++    if (!shows_homing_) {
++        if (command != marlin_server::Cmd::G28 || !homing.active) {
++            return false;
++        }
++        // A new G28: the empty bed seen from the same corner as the measuring that follows
++        shows_homing_ = true;
++        homing_ = { .axis = -1, .found = -1 };
++        was_active_ = false;
++        lengths_[0] = get_x_max_pos_mm();
++        lengths_[1] = get_y_max_pos_mm();
++        lengths_[2] = get_z_max_pos_mm();
++        view_.set_heights(nobody_measured);
++        view_.turn(corner - angle_);
++        angle_ = corner;
++        view_.set_homing(&homing_, resource_font(Font::small));
++    }
++    // It stays after the homing until the probe measures the first point of the same bed (G29 first forgets the old ones)
++    if ((has_new_heights && buza_bed_heights.range().measured_points) || (command != marlin_server::Cmd::G28 && command != marlin_server::Cmd::G29 && !homing.active)) {
++        shows_homing_ = false;
++        view_.set_homing(nullptr, nullptr);
++        view_.set_heights(buza_bed_heights);
++        return false;
++    }
++
++    if (was_active_ && (!homing.active || homing.axis != homing_.axis)) {
++        homing_.homed |= 1 << homing_.axis; // a failed axis ends on the red screen, it doesn't come here
++    }
++    if (homing.active) {
++        const int axis = homing.axis;
++        if (!was_active_ || axis != homing_.axis || homing.touches < touches_) {
++            homing_.axis = axis; // another axis, or another attempt
++            homing_.found = -1;
++            touches_ = 0;
++        }
++        homing_.retry = homing.attempt > 0;
++        if (homing.touches > touches_) {
++            if (touches_ == 0) {
++                // Only now it is known where the head started: as far from the endstop as it went
++                homing_.found = axis;
++                homing_.start = 1 - homing_.band;
++                found_ms_ = now;
++            }
++            touches_ = homing.touches;
++            touch_ms_ = now;
++        }
++        const float length = lengths_[axis];
++        homing_.band = std::clamp((length - std::abs(marlin_vars().native_pos[axis].get() - homing.start)) / length, 0.f, 1.f);
++    }
++    was_active_ = homing.active;
++    for (int axis = 0; axis < 3; ++axis) {
++        homing_.nozzle[axis] = std::clamp(marlin_vars().native_pos[axis].get() / lengths_[axis], 0.f, 1.f);
++    }
++    homing_.grow = std::min((now - found_ms_) / float(grow_ms), 1.f);
++    homing_.flash = now - touch_ms_ < flash_ms;
++    homing_.dash = now / 60 % 6;
++    if (now - frame_ms_ >= frame_ms) {
++        frame_ms_ = now;
++        Invalidate();
++    }
++    return true;
++}
++#endif
++
+ void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *param) {
+     if (event == GUI_event_t::LOOP) {
+         static constexpr float extruding = 0.5f; // [mm]
+@@ -185,6 +271,23 @@ void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *pa
+             changes_ = buza_bed_heights.changes;
+             view_.update();
+         }
++#if BUZA_HOMING_VIEW()
++        if (update_homing(has_new_heights)) {
++            BuzaPrintedThumb::windowEvent(sender, event, param);
++            return;
++        }
++        // The point the probe has just measured is white for a moment
++        if (has_new_heights) {
++            view_.set_flash(buza_bed_heights.last_point);
++            point_ms_ = ticks_ms() | 1;
++        } else if (point_ms_ && ticks_ms() - point_ms_ >= flash_ms) {
++            view_.set_flash(-1);
++            point_ms_ = 0;
++            if (shows_bed_) {
++                Invalidate();
++            }
++        }
++#endif
+         if (has_new_heights || extruder == 0) { // G92 E0 comes right after the measuring
+             extruder_ = extruder;
+         }
+@@ -203,7 +306,11 @@ void BuzaPrintPicture::windowEvent(window_t *sender, GUI_event_t event, void *pa
+ }
+ 
+ void BuzaPrintPicture::unconditionalDraw() {
+-    if (shows_bed_) {
++    if (shows_bed_
++#if BUZA_HOMING_VIEW()
++        || shows_homing_
++#endif
++    ) {
+         draw_bed(view_, GetRect(), { 0, static_cast<int16_t>(Width()) });
+     } else {
+         BuzaPrintedThumb::unconditionalDraw();
+diff --git a/src/gui/screen_bed_map.hpp b/src/gui/screen_bed_map.hpp
+index 24e9634..54dc6a1 100644
+--- a/src/gui/screen_bed_map.hpp
++++ b/src/gui/screen_bed_map.hpp
+@@ -74,10 +74,26 @@ protected:
+ private:
+     static constexpr int8_t corner = 40 / BuzaBedView::step; ///< the front looks to the right
+ 
++#if BUZA_HOMING_VIEW()
++    /// While the printer homes, the axes over the same bed that is measured next. \returns true when they are shown.
++    bool update_homing(bool has_new_heights);
++#endif
++
+     BuzaBedView view_;
+     uint8_t changes_;
+     int8_t angle_ = corner; ///< [step]
+     bool shows_bed_ = false;
+     float extruder_ = 0; ///< [mm], where it stands since the last point was measured
++#if BUZA_HOMING_VIEW()
++    BuzaBedView::Homing homing_ {};
++    float lengths_[3] {}; ///< [mm] of the axes
++    uint32_t frame_ms_ = 0; ///< last picture, the dashes flow only a few times a second: the knob must not wait
++    uint32_t found_ms_ = 0; ///< the endstop of the homing axis switched
++    uint32_t touch_ms_ = 0; ///< the endstop or PINDA switched
++    uint32_t point_ms_ = 0; ///< a point of the bed was measured, it is white for a moment; 0 = none
++    uint8_t touches_ = 0;
++    bool was_active_ = false;
++    bool shows_homing_ = false;
++#endif
+ };
+ #endif
+-- 
+2.56.1.windows.1
+

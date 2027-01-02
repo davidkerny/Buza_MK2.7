@@ -1,0 +1,342 @@
+From 7aa1baa14434c06853b95c808219bd6c78934925 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 13:32:24 +0100
+Subject: [PATCH 181/189] time: localtime_r and mktime without the time zone
+ code of newlib
+
+The firmware never sets TZ (checked: no setenv/putenv/tzset anywhere,
+environ of the ELF is empty) and time_tools adds the offset of the local
+time itself. newlib's localtime_r() is then gmtime_r() with tzset(),
+a lock and getenv() around it, and mktime() the same around a calendar
+computation.
+
+- localtime_r() -> gmtime_r() in print_time_module, the file browser
+  (Properties), fatfs (get_fattime), wui_api (SNTP) and
+  screen_printing_end_result.
+- mktime() -> utc_mktime() (new, src/common/utc_time.cpp) in time()
+  (sys_time.cpp), the FAT dates of files, wui_api and
+  screen_printing_end_result, which relies on it carrying tm_min over
+  into hours and days. utc_mktime() does what newlib's mktime() does
+  without TZ: the same validate_structure() carries in the same order,
+  tm_yday, tm_wday, tm_isdst = 0, -1 beyond +-10000 years; the years
+  in closed form instead of a loop.
+
+Proved equal in the emulator against newlib of the toolchain
+(robot/test_uspory.py cas): mktime every day 1960-2040 at 6 times and
+every day 1900-2199, 50000 random structures with fields out of range
+(also negative), 47547 inputs shaped as the RTC, FAT and timezone
+callers give them, far years: 390 403 cases, result and all fields of
+struct tm the same. localtime_r == gmtime_r for 76 589 times
+1901-2106 and random 64-bit ones.
+
+Flash together with the next commit -8752 B (884712 -> 875960),
+RAM -144 B: tzset, __tzcalc_limits, mktime, localtime_r, getenv and
+the locks are gone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/WUI/wui_api.cpp                    |   7 +-
+ src/buddy/fatfs.cpp                    |   2 +-
+ src/buddy/filesystem_fatfs.cpp         |   3 +-
+ src/common/CMakeLists.txt              |   1 +
+ src/common/sys_time.cpp                |   3 +-
+ src/common/utc_time.cpp                | 103 +++++++++++++++++++++++++
+ src/common/utc_time.hpp                |  11 +++
+ src/gui/print_time_module.cpp          |   7 +-
+ src/gui/screen_printing_end_result.cpp |   8 +-
+ src/gui/window_filebrowser.cpp         |   2 +-
+ 10 files changed, 134 insertions(+), 13 deletions(-)
+ create mode 100644 src/common/utc_time.cpp
+ create mode 100644 src/common/utc_time.hpp
+
+diff --git a/lib/WUI/wui_api.cpp b/lib/WUI/wui_api.cpp
+index bc775b4..4a3d055 100644
+--- a/lib/WUI/wui_api.cpp
++++ b/lib/WUI/wui_api.cpp
+@@ -25,6 +25,7 @@
+ #include <cstdio>
+ #include <atomic>
+ #include <span>
++#include <common/utc_time.hpp>
+ 
+ #include <lwip/netif.h>
+ #include <config_store/store_instance.hpp>
+@@ -252,7 +253,7 @@ void sntp_set_system_time(uint32_t sec) {
+     struct tm current_time_val;
+     time_t current_time = (time_t)sec;
+ 
+-    localtime_r(&current_time, &current_time_val);
++    gmtime_r(&current_time, &current_time_val); // TZ is never set: the same as localtime_r()
+ 
+     currTime.Seconds = current_time_val.tm_sec;
+     currTime.Minutes = current_time_val.tm_min;
+@@ -273,9 +274,9 @@ void add_time_to_timestamp(int32_t secs_to_add, struct tm *timestamp) {
+     if (secs_to_add == 0) {
+         return;
+     }
+-    time_t secs_from_epoch_start = mktime(timestamp);
++    time_t secs_from_epoch_start = utc_mktime(timestamp); // mktime() and localtime_r() of newlib without TZ
+     time_t current_time = secs_from_epoch_start + secs_to_add;
+-    localtime_r(&current_time, timestamp);
++    gmtime_r(&current_time, timestamp);
+ }
+ 
+ StartPrintResult wui_start_print(std::span<char> filename, bool autostart_if_able) {
+diff --git a/src/buddy/fatfs.cpp b/src/buddy/fatfs.cpp
+index 8ec1584..7f2df0d 100644
+--- a/src/buddy/fatfs.cpp
++++ b/src/buddy/fatfs.cpp
+@@ -19,7 +19,7 @@ void MX_FATFS_Init(void) {
+ DWORD get_fattime(void) {
+     time_t timestamp = time(NULL);
+     struct tm time;
+-    localtime_r(&timestamp, &time);
++    gmtime_r(&timestamp, &time); // TZ is never set: the same as localtime_r()
+ 
+     return ((time.tm_year - 80) << 25) | ((time.tm_mon + 1) << 21) | (time.tm_mday << 16) | (time.tm_hour << 11) | (time.tm_min << 5) | (time.tm_sec >> 1);
+ }
+diff --git a/src/buddy/filesystem_fatfs.cpp b/src/buddy/filesystem_fatfs.cpp
+index b3bcb76..edd35d9 100644
+--- a/src/buddy/filesystem_fatfs.cpp
++++ b/src/buddy/filesystem_fatfs.cpp
+@@ -11,6 +11,7 @@
+ #include <sys/syslimits.h>
+ #include <buddy/filesystem.hpp>
+ #include <buddy/filesystem_fatfs.hpp>
++#include <common/utc_time.hpp>
+ #include <logging/log.hpp>
+ #include <marlin_client.hpp>
+ #include <usb_host.h>
+@@ -161,7 +162,7 @@ static time_t get_posix_time(DWORD fdate, DWORD ftime) {
+     tm.tm_min = FF_VALUE(ftime, FF_MINUTE);
+     tm.tm_sec = FF_VALUE(ftime, FF_SECOND);
+ 
+-    return mktime(&tm);
++    return utc_mktime(&tm); // mktime() of newlib without TZ
+ }
+ 
+ #if FF_USE_CHMOD && !FF_FS_READONLY
+diff --git a/src/common/CMakeLists.txt b/src/common/CMakeLists.txt
+index 71653cc..67b5410 100644
+--- a/src/common/CMakeLists.txt
++++ b/src/common/CMakeLists.txt
+@@ -89,6 +89,7 @@ if(BOARD IN_LIST BUDDY_BOARDS)
+             tasks.cpp
+             tool_index.cpp
+             tools_mapping.cpp
++            utc_time.cpp
+             w25x.cpp
+             wdt.cpp
+     )
+diff --git a/src/common/sys_time.cpp b/src/common/sys_time.cpp
+index 1745026..3ac5f7f 100644
+--- a/src/common/sys_time.cpp
++++ b/src/common/sys_time.cpp
+@@ -1,6 +1,7 @@
+ #include <time.h>
+ #include "stm32f4xx_hal.h"
+ #include <device/peripherals.hpp>
++#include "utc_time.hpp"
+ 
+ clock_t clock(void) {
+     return HAL_GetTick() / CLOCKS_PER_SEC;
+@@ -31,7 +32,7 @@ time_t time(time_t *timer) {
+     system_time.tm_mon = curr_date.Month;
+     system_time.tm_year = curr_date.Year;
+     system_time.tm_wday = curr_date.WeekDay;
+-    secs = mktime(&system_time);
++    secs = utc_mktime(&system_time); // mktime() of newlib without TZ
+ 
+     if (timer) {
+         *timer = secs;
+diff --git a/src/common/utc_time.cpp b/src/common/utc_time.cpp
+new file mode 100644
+index 0000000..fe91111
+--- /dev/null
++++ b/src/common/utc_time.cpp
+@@ -0,0 +1,103 @@
++/// @file
++#include "utc_time.hpp"
++
++namespace {
++
++constexpr int month_length[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
++constexpr int days_before_month[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
++
++/// Leap year by the tm_year of newlib (years since 1900)
++constexpr bool is_leap(int tm_year) {
++    return tm_year % 4 == 0 && (tm_year % 100 != 0 || (tm_year + 1900) % 400 == 0);
++}
++
++/// Moves whole ranges of value into next so that value is 0..range-1, also from below (C division rounds towards zero)
++void carry(int &value, int &next, int range) {
++    if (value < 0 || value >= range) {
++        next += value / range;
++        value %= range;
++        if (value < 0) {
++            value += range;
++            --next;
++        }
++    }
++}
++
++constexpr long floor_div(long a, long b) {
++    return a / b - ((a % b != 0) && ((a < 0) != (b < 0)));
++}
++
++/// Leap years before the 1st January of the year (years AD); a difference of two gives the count between them
++constexpr long leap_years_before(long year) {
++    return floor_div(year - 1, 4) - floor_div(year - 1, 100) + floor_div(year - 1, 400);
++}
++
++/// Days from 1. 1. 1970 to 1. 1. of the year (tm_year), negative before
++constexpr long days_to_year(int tm_year) {
++    const long year = tm_year + 1900L;
++    return 365 * (year - 1970) + leap_years_before(year) - leap_years_before(1970);
++}
++
++static_assert(days_to_year(70) == 0 && days_to_year(71) == 365 && days_to_year(73) == 1096 && days_to_year(69) == -365);
++static_assert(days_to_year(130) == 21915 && days_to_year(0) == -25567 && days_to_year(101) == 11323);
++
++/// validate_structure() of newlib: the same carries in the same order
++void normalize(struct tm &tm) {
++    carry(tm.tm_sec, tm.tm_min, 60);
++    carry(tm.tm_min, tm.tm_hour, 60);
++    carry(tm.tm_hour, tm.tm_mday, 24);
++    carry(tm.tm_mon, tm.tm_year, 12);
++
++    int days_in_feb = is_leap(tm.tm_year) ? 29 : 28;
++    const auto days_in_month = [&](int month) {
++        return month == 1 ? days_in_feb : month_length[month];
++    };
++
++    if (tm.tm_mday <= 0) {
++        while (tm.tm_mday <= 0) {
++            if (--tm.tm_mon == -1) {
++                tm.tm_year--;
++                tm.tm_mon = 11;
++                days_in_feb = is_leap(tm.tm_year) ? 29 : 28;
++            }
++            tm.tm_mday += days_in_month(tm.tm_mon);
++        }
++    } else {
++        while (tm.tm_mday > days_in_month(tm.tm_mon)) {
++            tm.tm_mday -= days_in_month(tm.tm_mon);
++            if (++tm.tm_mon == 12) {
++                tm.tm_year++;
++                tm.tm_mon = 0;
++                days_in_feb = is_leap(tm.tm_year) ? 29 : 28;
++            }
++        }
++    }
++}
++
++} // namespace
++
++time_t utc_mktime(struct tm *tm) {
++    normalize(*tm);
++
++    time_t seconds = tm->tm_sec + tm->tm_min * 60L + tm->tm_hour * 3600L;
++
++    long days = tm->tm_mday - 1 + days_before_month[tm->tm_mon];
++    if (tm->tm_mon > 1 && is_leap(tm->tm_year)) {
++        days++;
++    }
++    tm->tm_yday = days;
++
++    if (tm->tm_year > 10000 || tm->tm_year < -10000) {
++        return -1;
++    }
++
++    days += days_to_year(tm->tm_year);
++    seconds += static_cast<time_t>(days) * 86400;
++
++    tm->tm_isdst = 0;
++    tm->tm_wday = (days + 4) % 7;
++    if (tm->tm_wday < 0) {
++        tm->tm_wday += 7;
++    }
++    return seconds;
++}
+diff --git a/src/common/utc_time.hpp b/src/common/utc_time.hpp
+new file mode 100644
+index 0000000..c921b42
+--- /dev/null
++++ b/src/common/utc_time.hpp
+@@ -0,0 +1,11 @@
++/// @file
++/// mktime() without the time zone code of newlib. The firmware never sets TZ and time_tools adds the offset of the local
++/// time itself, so newlib's mktime() only does this with tzset() around it (and localtime_r() is only gmtime_r()).
++#pragma once
++
++#include <time.h>
++
++/// mktime() as newlib computes it without TZ: fields out of range are carried over into the next one (61 s = 1 min 1 s,
++/// 32 January = 1 February), tm_yday and tm_wday are filled in, tm_isdst becomes 0. Returns seconds since 1970 UTC.
++/// Years beyond +-10000 give -1 and, as in newlib, leave tm_wday and tm_isdst as they were.
++time_t utc_mktime(struct tm *tm);
+diff --git a/src/gui/print_time_module.cpp b/src/gui/print_time_module.cpp
+index 0ba33ea..024f042 100644
+--- a/src/gui/print_time_module.cpp
++++ b/src/gui/print_time_module.cpp
+@@ -85,9 +85,10 @@ void PrintTime::print_timestamp_string_to_buffer(const time_t curr_sec, const ui
+     tomorrow_sec = curr_sec + FULL_DAY_SECONDS;
+ 
+     struct tm tomorrow, print_end, now;
+-    localtime_r(&curr_sec, &now);
+-    localtime_r(&tomorrow_sec, &tomorrow);
+-    localtime_r(&print_end_sec, &print_end);
++    // The times are local already (time_tools); TZ is never set, so localtime_r() gave the same
++    gmtime_r(&curr_sec, &now);
++    gmtime_r(&tomorrow_sec, &tomorrow);
++    gmtime_r(&print_end_sec, &print_end);
+ 
+     time_tools::TimeFormat time_format = time_tools::get_time_format();
+     if (now.tm_mday == print_end.tm_mday && // if print end is today
+diff --git a/src/gui/screen_printing_end_result.cpp b/src/gui/screen_printing_end_result.cpp
+index 2257e07..99c669a 100644
+--- a/src/gui/screen_printing_end_result.cpp
++++ b/src/gui/screen_printing_end_result.cpp
+@@ -1,6 +1,7 @@
+ #include "screen_printing_end_result.hpp"
+ 
+ #include <common/marlin_vars.hpp>
++#include <common/utc_time.hpp>
+ #include <gcode_info.hpp>
+ #include <format_print_will_end.hpp>
+ #include <img_resources.hpp>
+@@ -67,14 +68,15 @@ constexpr Rect16 arrow_right_rect { column_right + column_width, middle_of_butto
+ void handle_timestamp_text_item(MarlinVariableLocked<time_t> &time_holder, EndResultBody::DateBufferT &buffer, window_text_t &text_value) {
+     const auto time_format = time_tools::get_time_format();
+     struct tm print_tm;
++    // mktime() and localtime_r() of newlib without TZ (the firmware never sets it) are utc_mktime() and gmtime_r()
+     time_holder.execute_with([&](const time_t &print_time) {
+-        localtime_r(&print_time, &print_tm);
++        gmtime_r(&print_time, &print_tm);
+     });
+ 
+     print_tm.tm_min += time_tools::calculate_total_timezone_offset_minutes();
+ 
+-    const time_t adjusted_print_time = mktime(&print_tm);
+-    localtime_r(&adjusted_print_time, &print_tm);
++    const time_t adjusted_print_time = utc_mktime(&print_tm); // carries the minutes over into hours and days
++    gmtime_r(&adjusted_print_time, &print_tm);
+ 
+     FormatMsgPrintWillEnd::Date(buffer.data(), buffer.size(), &print_tm, time_format == time_tools::TimeFormat::_24h, FormatMsgPrintWillEnd::ISO);
+ 
+diff --git a/src/gui/window_filebrowser.cpp b/src/gui/window_filebrowser.cpp
+index ab1517d..e44735a 100644
+--- a/src/gui/window_filebrowser.cpp
++++ b/src/gui/window_filebrowser.cpp
+@@ -342,7 +342,7 @@ void WindowFileBrowser::open_menu() {
+ void WindowFileBrowser::show_properties(const char *path) {
+     struct stat st;
+     struct tm changed;
+-    if (stat(path, &st) != 0 || !localtime_r(&st.st_mtime, &changed)) {
++    if (stat(path, &st) != 0 || !gmtime_r(&st.st_mtime, &changed)) { // TZ is never set: the same as localtime_r()
+         MsgBoxError(_("It can't be read."), Responses_Ok);
+         return;
+     }
+-- 
+2.56.1.windows.1
+

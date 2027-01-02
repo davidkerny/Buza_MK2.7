@@ -1,0 +1,49 @@
+From 8b7107e83527de9bba60e40f149938abb429cd71 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 16:52:24 +0100
+Subject: [PATCH 184/189] cmake: Info logs and SystemView of Prusa on again, as
+ switches
+
+The flash is not needed now and the logs help while the MK2.7 is new.
+
+- BUZA_LOG_INFO (new, default ON): OFF sets LOG_LOWEST_SEVERITY=3 as
+  the earlier commit did, ~7.8 kB less.
+- BUZA_SYSVIEW: default ON, OFF drops SystemView and the RTT log,
+  ~4.8 kB and ~2.7 kB of RAM less.
+
+With both ON the logs and SEGGER are as in Prusa's firmware, the other
+savings stay.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6a3f6b9..cf537c4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,13 +77,14 @@ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+ if(BUZA_SIM_SKIP_INIT)
+   add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+ endif()
+-# SEGGER SystemView and the RTT log are read only by a debugger on the board; Prusa links them always (2 kB of flash and a
+-# hook at every switch of the task). ON brings them back for debugging.
+-option(BUZA_SYSVIEW "Buza: SEGGER SystemView and the RTT log for a debugger" OFF)
++# SEGGER SystemView and the RTT log are read only by a debugger on the board, as Prusa has them. OFF frees ~4.8 kB of flash,
++# ~2.7 kB of RAM and the hook at every switch of the task.
++option(BUZA_SYSVIEW "Buza: SEGGER SystemView and the RTT log for a debugger, OFF = ~4.8 kB less" ON)
+ define_boolean_option(BUZA_SYSVIEW ${BUZA_SYSVIEW})
+-# Logs below warning are left out of the firmware for the printer (Prusa keeps info), 8 kB of flash. Warnings and errors
+-# still go to the USB log, syslog and Save Logs To File.
+-if(CMAKE_CROSSCOMPILING AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
++# Info logs of Prusa (serial line, syslog, Save Logs To File, RTT) help hunting bugs, OFF frees ~7.8 kB. It sets Prusa's own
++# LOG_LOWEST_SEVERITY (logging/log.hpp), so it is a define for every file and not an option header.
++option(BUZA_LOG_INFO "Buza: info logs of Prusa, OFF = only warnings and errors, ~7.8 kB less" ON)
++if(NOT BUZA_LOG_INFO)
+   add_compile_definitions(LOG_LOWEST_SEVERITY=3)
+ endif()
+ # BUZA opt-in: pack our own bootloader.bin (e.g. the BUZA splash) into the bbf instead of Prusa's and make the app's
+-- 
+2.56.1.windows.1
+

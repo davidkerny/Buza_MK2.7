@@ -1,0 +1,33 @@
+From d54647f6a18d72f7a88d6455012da93caf264721 Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 16:55:10 +0100
+Subject: [PATCH 186/189] ubl: The variance after the bed measurement in two
+ lines
+
+The status line of the printing screen has two small lines, as for
+"Probing bed" and "12/49":
+
+  MBL Variance: 0.14mm
+  Result: Flat
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp
+index d66aff1..c78fca7 100644
+--- a/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp
++++ b/lib/Marlin/Marlin/src/feature/bedlevel/ubl/ubl_G29.cpp
+@@ -826,7 +826,7 @@
+     #if BUZA_BED_MAP_PRINTING()
+       if (num_of_probed_points && !ubl.g29_probing_failed) {
+         const auto range = buza_bed_heights.range();
+-        ui.status_printf_P(0, PSTR("Variance %d.%02dmm %s"), range.variance() / 100, range.variance() % 100, range.landscape());
++        ui.status_printf_P(0, PSTR("MBL Variance: %d.%02dmm\nResult: %s"), range.variance() / 100, range.variance() % 100, range.landscape());
+       }
+     #endif
+ 
+-- 
+2.56.1.windows.1
+

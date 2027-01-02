@@ -1,0 +1,101 @@
+From f56a247e62f2b8e7d8bfcbe3a50f512e5b11d07b Mon Sep 17 00:00:00 2001
+From: build <build@localhost>
+Date: Sat, 2 Jan 2027 12:39:33 +0100
+Subject: [PATCH 175/189] logs: Only warnings and errors in the release
+ firmware
+
+LOG_LOWEST_SEVERITY=3 for the firmware of the printer (not Debug, not the
+unit tests): log_info() is compiled out like log_debug() already was.
+Warnings and errors still go to the USB log, syslog and Save Logs To File.
+None of the removed calls had side effects in its arguments (checked all
+262 log_info/log_debug calls of the build).
+
+Four functions whose parameters were used only by info logs get
+[[maybe_unused]], so the build has no new warnings.
+
+Flash -7784 B (902264 -> 894480).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ CMakeLists.txt                                       | 5 +++++
+ src/common/selftest/selftest_netstatus_interface.cpp | 2 +-
+ src/common/selftest_result_type.cpp                  | 4 ++--
+ src/connect/connect.cpp                              | 4 ++--
+ src/connect/planner.cpp                              | 2 +-
+ 5 files changed, 11 insertions(+), 6 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 89fc0f8..f9a407a 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,6 +77,11 @@ option(BUZA_SIM_SKIP_INIT "Buza: simulator-only, skip first-run screens" OFF)
+ if(BUZA_SIM_SKIP_INIT)
+   add_compile_definitions(BUZA_SIM_SKIP_INIT=1)
+ endif()
++# Logs below warning are left out of the firmware for the printer (Prusa keeps info), 8 kB of flash. Warnings and errors
++# still go to the USB log, syslog and Save Logs To File.
++if(CMAKE_CROSSCOMPILING AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
++  add_compile_definitions(LOG_LOWEST_SEVERITY=3)
++endif()
+ # BUZA opt-in: pack our own bootloader.bin (e.g. the BUZA splash) into the bbf instead of Prusa's and make the app's
+ # bootloader_update require its version. Both empty (default) = Prusa's bootloader, byte-identical build. TEST only.
+ set(BUZA_BOOTLOADER_BIN
+diff --git a/src/common/selftest/selftest_netstatus_interface.cpp b/src/common/selftest/selftest_netstatus_interface.cpp
+index 84b7571..0b7998c 100644
+--- a/src/common/selftest/selftest_netstatus_interface.cpp
++++ b/src/common/selftest/selftest_netstatus_interface.cpp
+@@ -25,7 +25,7 @@ static TestResultNet convert(netdev_status_t status) {
+     return TestResultNet::unlinked; // did not use Unknown, because it means test did not run
+ }
+ 
+-static const char *to_string(netdev_status_t status) {
++[[maybe_unused]] static const char *to_string(netdev_status_t status) { // only for info logs
+     switch (status) {
+     case NETDEV_UNLINKED:
+         return "Unlinked";
+diff --git a/src/common/selftest_result_type.cpp b/src/common/selftest_result_type.cpp
+index 52c5bd0..f0a5590 100644
+--- a/src/common/selftest_result_type.cpp
++++ b/src/common/selftest_result_type.cpp
+@@ -12,8 +12,8 @@
+ 
+ LOG_COMPONENT_REF(Selftest);
+ 
+-void SelftestResult_Log(const SelftestResult &results) {
+-    for (auto tool : PhysicalToolIndex::all()) {
++void SelftestResult_Log([[maybe_unused]] const SelftestResult &results) { // only info logs, left out of the release build
++    for ([[maybe_unused]] auto tool : PhysicalToolIndex::all()) {
+ #if HAS_TOOLCHANGER() && HAS_DWARF()
+         if (buddy::puppies::dwarfs[tool].is_enabled() == false) {
+             continue;
+diff --git a/src/connect/connect.cpp b/src/connect/connect.cpp
+index 7db7b87..c7f39a7 100644
+--- a/src/connect/connect.cpp
++++ b/src/connect/connect.cpp
+@@ -281,8 +281,8 @@ namespace {
+     public:
+         uint32_t id;
+         bool started = false;
+-        CommResult flush(const uint8_t *buffer, size_t size, bool) {
+-            const char *fmt = started ? "Msg from server: %.*s" : "Msg from server (cont): %.*s";
++        CommResult flush([[maybe_unused]] const uint8_t *buffer, [[maybe_unused]] size_t size, bool) { // info log only
++            [[maybe_unused]] const char *fmt = started ? "Msg from server: %.*s" : "Msg from server (cont): %.*s";
+             log_info(connect, fmt, static_cast<int>(size), reinterpret_cast<const char *>(buffer));
+             started = true;
+             return monostate {};
+diff --git a/src/connect/planner.cpp b/src/connect/planner.cpp
+index f574e93..f5e0a13 100644
+--- a/src/connect/planner.cpp
++++ b/src/connect/planner.cpp
+@@ -1215,7 +1215,7 @@ void Planner::transfer_recovery_finished(std::optional<const char *> transfer_de
+         recovery_result);
+ }
+ 
+-void Planner::download_done(Transfer::State result) {
++void Planner::download_done([[maybe_unused]] Transfer::State result) { // used by the info log only
+     // Similar reasons as with background_done
+     log_info(connect, "Download done, result %i", static_cast<int>(result));
+     debug_assert(transfer.has_value());
+-- 
+2.56.1.windows.1
+
