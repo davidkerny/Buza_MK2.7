@@ -6,7 +6,7 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 | What | Where |
 |---|---|
-| **Firmware R7** (pre-release, tested on HW) | [Releases](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR7): `…buzaR7-200_BL2.6.53.bbf` for 1.8° X/Y motors, `-400` for 0.9° |
+| **Firmware R8** (pre-release, tested on HW) | [Releases](https://github.com/davidkerny/Buza_MK2.7/releases/tag/fw-9.2.0-buzaR8): `…buzaR8_BL2.6.53.bbf` for 1.8° X/Y motors, `…buzaR8-400_BL2.6.53.bbf` for 0.9° |
 | Last full release R3 | [`BUZA_MK2.7_9.2.0/`](BUZA_MK2.7_9.2.0/) |
 | **Slicer** | [PrusaSlicer bundle v3.7](PrusaSlicer_config_bundle_buza_MK2.7_v3.7.ini): File → Import → Import Config Bundle |
 | Flashing, checks after | [README of 9.2.0](BUZA_MK2.7_9.2.0/README.md#flash-it) |
@@ -14,7 +14,7 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 ⚠ Firmware older than 4.4 in the board: flash [Prusa's 4.4](https://help.prusa3d.com/downloads/mini-2?versions=all) first (bootloader 2.0), then ours.
 
-## 🆕 R7, new since R3
+## 🆕 R8, new since R3
 
 * Landscape GUI, two home screens, thumbnails everywhere
 * Bůža Sans® font, 7–8 menu rows
@@ -23,6 +23,8 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 * G-code editor on the printer
 * Filament drying on the bed, 1–24 h
 * 3D bed level map, live at the start of each print
+* Homing in 3D on the printing screen
+* Steel sheet: hold the knob for Back / Manage
 * Align Z against the top stops
 * Hotend fan speed, nozzle and bed PID in the menu
 * MK2.7 defaults built in: G-code checks off, input shaper X 50 Hz, Y 39 Hz
@@ -32,7 +34,7 @@ Prusa MINI Buddy board in an older Prusa MK2/MK3 frame.
 
 All changes (Czech): [`docs/ZMENY.md`](docs/ZMENY.md)
 
-<img src="images/buzaR7/home_tiles.png" width="160"> <img src="images/buzaR7/bed_map_rotate.gif" width="160"> <img src="images/buzaR7/printing.png" width="160"> <img src="images/buzaR7/file_menu.png" width="160"> <img src="images/buzaR7/drying.png" width="160">
+<img src="images/buzaR8/homing.gif" width="160"> <img src="images/buzaR8/steel_hold_3_manage.png" width="160"> <img src="images/buzaR7/home_tiles.png" width="160"> <img src="images/buzaR7/bed_map_rotate.gif" width="160"> <img src="images/buzaR7/printing.png" width="160"> <img src="images/buzaR7/file_menu.png" width="160"> <img src="images/buzaR7/drying.png" width="160">
 
 ## 🔧 After flashing
 
@@ -49,26 +51,25 @@ Every function can be left out: `cmake -DBUZA_QR_CODES=OFF …`. Flash is the ap
 | `BUZA_GCODE_EDITOR` | ON | G-code editor on the printer | ~13 kB |
 | `BUZA_BED_MAP` | ON | 3D bed level map, Control → Bed level map | ~5.1 kB |
 | `BUZA_BED_MAP_PRINTING` | ON | the map on the printing screen while it measures | ~0.6 kB |
-| `BUZA_HOMING_VIEW` ¹ | ON | axes in 3D on the printing screen while it homes | ~2.7 kB |
+| `BUZA_HOMING_VIEW` | ON | axes in 3D on the printing screen while it homes | ~2.7 kB |
 | `BUZA_QR_CODES` | ON | all QR codes (only texts without them) | ~5.0 kB |
 | `BUZA_DRYING` | ON | filament drying | ~2.0 kB |
 | `BUZA_PID` | ON | nozzle and bed PID in the menu | ~1.8 kB |
 | `BUZA_STALLGUARD_MENU` | ON | StallGuard and crash thresholds in Experimental | ~1.1 kB |
 | `BUZA_HOME_ICONS` | ON | second home screen, Icons | ~0.5 kB |
 | `BUZA_HOTEND_FAN` | ON | hotend fan speed | ~0.2 kB |
-| `BUZA_LOG_INFO` ¹ | ON | Prusa's info logs (OFF = warnings and errors only) | ~7.8 kB |
-| `BUZA_SYSVIEW` ¹ | ON | SEGGER SystemView and RTT log, for a debugger on the board | ~4.8 kB, 2.7 kB RAM |
+| `BUZA_LOG_INFO` | ON | Prusa's info logs (OFF = warnings and errors only) | ~7.8 kB |
+| `BUZA_SYSVIEW` | ON | SEGGER SystemView and RTT log, for a debugger on the board | ~4.8 kB, 2.7 kB RAM |
 | `BUZA_SCREENSHOT` | OFF | hold the knob, turn left = display saved to USB | ON costs ~0.5 kB |
 | `BUZA_XY_MOTOR_STEPS` | 200 | 200 = 1.8° X/Y motors, 400 = 0.9° | 0 |
 
-¹ next release. Test builds only: `BUZA_QUIET`, `BUZA_DRAW_TIMING`, `BUZA_ROT90_SWEMU`, `BUZA_SIM_SKIP_INIT`.
+Test builds only: `BUZA_QUIET`, `BUZA_DRAW_TIMING`, `BUZA_ROT90_SWEMU`, `BUZA_SIM_SKIP_INIT`.
 
 | Flash of 916 kB | Used | Free |
 |---|---|---|
+| R8 | 892 kB | 25 kB |
+| R8, every switch OFF | ~847 kB | ~70 kB |
 | R7 | 902 kB | 14 kB |
-| R7, every switch OFF | ~873 kB | ~43 kB |
-| next release ¹ | ~892 kB | ~25 kB |
-| next release, every switch OFF ¹ | ~847 kB | ~70 kB |
 
 <details>
 <summary>🔌 <b>Hardware</b>: what you need, what to rewire (⚠ fuse of the bed)</summary>
